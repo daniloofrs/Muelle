@@ -3232,7 +3232,7 @@ impl MenuBar {
             if status.battery_percentage || look.battery_hover {
                 battery_label = Some((
                     items.len(),
-                    gfx.text_brush(&format!("{}%", battery.percent), scale, false, ink)?,
+                    gfx.text_brush(&format_battery_label(battery), scale, false, ink)?,
                 ));
             }
             items.push((
@@ -5400,6 +5400,22 @@ impl Drop for MenuBar {
     }
 }
 
+fn format_battery_label(battery: Battery) -> String {
+    if !battery.charging
+        && let Some(minutes) = battery.remaining_minutes
+    {
+        return match minutes {
+            0 => format!("{}% · <1m", battery.percent),
+            1..=59 => format!("{}% · {minutes}m", battery.percent),
+            _ if minutes.is_multiple_of(60) => {
+                format!("{}% · {}h", battery.percent, minutes / 60)
+            }
+            _ => format!("{}% · {}h {}m", battery.percent, minutes / 60, minutes % 60),
+        };
+    }
+    format!("{}%", battery.percent)
+}
+
 #[cfg(test)]
 mod island_tests {
     use super::*;
@@ -5642,6 +5658,7 @@ mod island_tests {
             percent: 75,
             charging: false,
             saver: false,
+            remaining_minutes: None,
         });
         look.accessories = [None, None];
         look.status.bluetooth_on = false;
@@ -7493,5 +7510,32 @@ mod mascot_tests {
         after.providers[Provider::Claude as usize].local_account = None;
         assert!(usage_moment(&before, &after, &active).is_none());
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod battery_label_tests {
+    use super::{Battery, format_battery_label};
+
+    fn battery(charging: bool, remaining_minutes: Option<u32>) -> Battery {
+        Battery {
+            percent: 75,
+            charging,
+            saver: false,
+            remaining_minutes,
+        }
+    }
+
+    #[test]
+    fn format_battery_label_covers_charging_and_estimates() {
+        assert_eq!(format_battery_label(battery(true, Some(90))), "75%");
+        assert_eq!(format_battery_label(battery(false, None)), "75%");
+        assert_eq!(format_battery_label(battery(false, Some(0))), "75% · <1m");
+        assert_eq!(format_battery_label(battery(false, Some(45))), "75% · 45m");
+        assert_eq!(format_battery_label(battery(false, Some(120))), "75% · 2h");
+        assert_eq!(
+            format_battery_label(battery(false, Some(135))),
+            "75% · 2h 15m"
+        );
     }
 }
