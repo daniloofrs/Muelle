@@ -1,10 +1,12 @@
 //! Installed keyboard layouts and a nonblocking change request to the window
 //! the user was typing in before opening Muelle's menu.
 
+use std::{collections::HashMap, sync::Mutex};
+
 use windows::{
     Win32::{
         Foundation::{ERROR_INVALID_PARAMETER, ERROR_INVALID_WINDOW_HANDLE, LPARAM, WPARAM},
-        Globalization::{GetLocaleInfoW, LOCALE_SLOCALIZEDDISPLAYNAME},
+        Globalization::{GetLocaleInfoW, LCIDToLocaleName, LOCALE_SLOCALIZEDDISPLAYNAME},
         System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW},
         UI::{
             Input::KeyboardAndMouse::{GetKeyboardLayout, GetKeyboardLayoutList, HKL},
@@ -165,18 +167,39 @@ fn direct_key(handle: isize) -> Option<String> {
     ))
 }
 
-fn layout_name(handle: isize) -> Option<String> {
+fn pick_klid_for_variant<'a>(
+    candidates: &[(u32, u32, &'a str)],
+    target_lang: u32,
+    target_variant: u32,
+) -> Option<&'a str> {
+    let mut cross_lang = None;
+    for &(id, variant, name) in candidates {
+        if variant == target_variant {
+            if id & 0xFFFF == target_lang {
+                return Some(name);
+            }
+            if cross_lang.is_none() {
+                cross_lang = Some(name);
+            }
+        }
+    }
+    cross_lang
+}
+
+fn klid_for_handle(handle: isize) -> Option<String> {
     if let Some(key) = direct_key(handle) {
-        return display_name(&key);
+        return Some(key);
     }
     use windows::{
         Win32::System::Registry::{HKEY, KEY_READ, RegCloseKey, RegEnumKeyExW, RegOpenKeyExW},
         core::PWSTR,
     };
     let mut key = HKEY::default();
+    let target_variant = (handle as u32 >> 16) & 0xFFF;
+    let target_lang = handle as u32 & 0xFFFF;
     // Device identifiers Fxxx refer to a registry "Layout Id", not a KLID.
-    // Enumerate only when such a variant is present, and only when opening
-    // the menu. No registry work runs on mouse moves or the menu bar clock.
+    // Prefer a KLID under the same language, but allow cross-language layouts
+    // (such as US International installed under pt-BR: 0416:00020409).
     unsafe {
         RegOpenKeyExW(
             HKEY_LOCAL_MACHINE,
@@ -187,7 +210,8 @@ fn layout_name(handle: isize) -> Option<String> {
         )
         .ok()
         .ok()?;
-        let result = (|| {
+        let result = {
+            let mut entries = Vec::new();
             for index in 0..1024 {
                 let mut name = [0u16; 32];
                 let mut len = name.len() as u32;
@@ -206,21 +230,129 @@ fn layout_name(handle: isize) -> Option<String> {
                     break;
                 }
                 let name = String::from_utf16_lossy(&name[..len as usize]);
-                let id = u32::from_str_radix(&name, 16).ok();
-                if id.is_none_or(|id| id & 0xFFFF != handle as u32 & 0xFFFF) {
+                let Some(id) = u32::from_str_radix(&name, 16).ok() else {
                     continue;
-                }
-                let variant = registry_text(&name, "Layout Id")
-                    .and_then(|id| u32::from_str_radix(&id, 16).ok());
-                if variant == Some((handle as u32 >> 16) & 0xFFF) {
-                    return display_name(&name);
+                };
+                if let Some(variant) = registry_text(&name, "Layout Id")
+                    .and_then(|id| u32::from_str_radix(&id, 16).ok())
+                {
+                    entries.push((id, variant, name));
                 }
             }
-            None
-        })();
+            let refs: Vec<(u32, u32, &str)> = entries
+                .iter()
+                .map(|(id, variant, name)| (*id, *variant, name.as_str()))
+                .collect();
+            pick_klid_for_variant(&refs, target_lang, target_variant).map(str::to_owned)
+        };
         let _ = RegCloseKey(key);
         result
     }
+}
+
+fn layout_name(handle: isize) -> Option<String> {
+    klid_for_handle(handle).and_then(|key| display_name(&key))
+}
+
+#[must_use]
+pub(crate) fn short_layout_tag(klid: &str) -> Option<&'static str> {
+    match klid.to_ascii_uppercase().as_str() {
+        "00000416" => Some("ABNT"),
+        "00010416" => Some("ABNT2"),
+        "00020409" => Some("INTL"),
+        "00000409" => Some("US"),
+        "00000809" => Some("UK"),
+        "00000816" => Some("PT"),
+        "0000040A" => Some("ES"),
+        "0000080A" => Some("LA"),
+        "0000040C" => Some("FR"),
+        "00000407" => Some("DE"),
+        _ => None,
+    }
+}
+
+fn abbreviate_layout_name(name: &str) -> Option<String> {
+    let tag: String = name
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .take(4)
+        .collect::<String>()
+        .to_uppercase();
+    (!tag.is_empty()).then_some(tag)
+}
+
+fn language_code(handle: isize) -> Option<String> {
+    let language = (handle as usize & 0xFFFF) as u32;
+    let mut name = [0u16; 85];
+    // SAFETY: Read-only locale query into a fixed UTF-16 buffer.
+    let len = unsafe { usize::try_from(LCIDToLocaleName(language, Some(&mut name), 0)).ok()? };
+    let tag = String::from_utf16_lossy(name.get(..len.checked_sub(1)?)?);
+    let code = tag.split('-').next()?.to_uppercase();
+    (!code.is_empty()).then_some(code)
+}
+
+fn indicator_for_handle(
+    handle: isize,
+    installed: &[isize],
+    resolve_klid: impl Fn(isize) -> Option<String>,
+    resolve_name: impl Fn(isize) -> Option<String>,
+    resolve_lang: impl Fn(isize) -> Option<String>,
+) -> Option<String> {
+    if installed.len() < 2 {
+        return None;
+    }
+    let lang = handle & 0xFFFF;
+    let same_lang_count = installed.iter().filter(|&&h| h & 0xFFFF == lang).count();
+    if same_lang_count > 1
+        && let Some(tag) = resolve_klid(handle)
+            .as_deref()
+            .and_then(short_layout_tag)
+            .map(str::to_owned)
+            .or_else(|| resolve_name(handle).and_then(|n| abbreviate_layout_name(&n)))
+    {
+        return Some(tag);
+    }
+    resolve_lang(handle)
+}
+
+type IndicatorCache = Option<(Vec<isize>, HashMap<isize, String>)>;
+static INDICATOR_CACHE: Mutex<IndicatorCache> = Mutex::new(None);
+
+#[must_use]
+pub fn current_indicator() -> Option<String> {
+    let installed = handles();
+    if installed.len() < 2 {
+        return None;
+    }
+    let handle = Context::current()?.layout;
+    if let Ok(mut guard) = INDICATOR_CACHE.lock() {
+        let map = match guard.as_mut() {
+            Some((cached_list, map)) if *cached_list == installed => map,
+            _ => {
+                *guard = Some((installed.clone(), HashMap::new()));
+                &mut guard.as_mut()?.1
+            }
+        };
+        if let Some(cached) = map.get(&handle) {
+            return Some(cached.clone());
+        }
+        let indicator = indicator_for_handle(
+            handle,
+            &installed,
+            klid_for_handle,
+            layout_name,
+            language_code,
+        )?;
+        map.insert(handle, indicator.clone());
+        return Some(indicator);
+    }
+    indicator_for_handle(
+        handle,
+        &installed,
+        klid_for_handle,
+        layout_name,
+        language_code,
+    )
 }
 
 fn display_name(key: &str) -> Option<String> {
@@ -344,5 +476,75 @@ mod tests {
             assert_eq!(GetKeyboardLayout(0).0 as isize, layout);
             Ok(())
         }
+    }
+
+    #[test]
+    fn short_layout_tag_maps_abnt_abnt2_intl_us_uk() {
+        assert_eq!(short_layout_tag("00000416"), Some("ABNT"));
+        assert_eq!(short_layout_tag("00010416"), Some("ABNT2"));
+        assert_eq!(short_layout_tag("00020409"), Some("INTL"));
+        assert_eq!(short_layout_tag("00000409"), Some("US"));
+        assert_eq!(short_layout_tag("00000809"), Some("UK"));
+    }
+
+    #[test]
+    fn indicator_uses_two_letter_code_when_languages_are_distinct() {
+        let installed = [0x0416_0416_isize, 0x0409_0409_isize];
+        let pt = indicator_for_handle(
+            0x0416_0416,
+            &installed,
+            |_| Some("00000416".into()),
+            |_| None,
+            |_| Some("PT".into()),
+        );
+        let en = indicator_for_handle(
+            0x0409_0409,
+            &installed,
+            |_| Some("00000409".into()),
+            |_| None,
+            |_| Some("EN".into()),
+        );
+        assert_eq!(pt.as_deref(), Some("PT"));
+        assert_eq!(en.as_deref(), Some("EN"));
+    }
+
+    #[test]
+    fn indicator_uses_ultra_compact_tag_when_same_language_has_multiple_layouts() {
+        let abnt = 0x0416_0416_isize;
+        let intl = 0xF001_0416_u32 as isize;
+        let installed = [abnt, intl];
+        let abnt_ind = indicator_for_handle(
+            abnt,
+            &installed,
+            |_| Some("00000416".into()),
+            |_| Some("Português (Brasil ABNT)".into()),
+            |_| Some("PT".into()),
+        );
+        let intl_ind = indicator_for_handle(
+            intl,
+            &installed,
+            |_| Some("00020409".into()),
+            |_| Some("Estados Unidos (Internacional)".into()),
+            |_| Some("PT".into()),
+        );
+        assert_eq!(abnt_ind.as_deref(), Some("ABNT"));
+        assert_eq!(intl_ind.as_deref(), Some("INTL"));
+    }
+
+    #[test]
+    fn pick_klid_prefers_same_language_and_falls_back_cross_language() {
+        let candidates = [
+            (0x0002_0409, 0x0001, "00020409"),
+            (0x0001_0416, 0x0002, "00010416"),
+        ];
+        assert_eq!(
+            pick_klid_for_variant(&candidates, 0x0416, 0x0002),
+            Some("00010416")
+        );
+        assert_eq!(
+            pick_klid_for_variant(&candidates, 0x0416, 0x0001),
+            Some("00020409")
+        );
+        assert_eq!(pick_klid_for_variant(&candidates, 0x0416, 0x0099), None);
     }
 }
