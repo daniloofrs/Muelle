@@ -159,6 +159,9 @@ impl App {
     pub(super) fn rebuild(&mut self) -> Result<()> {
         self.close_group_view();
         self.stage = None;
+        for mirror in &mut self.mirrors {
+            mirror.stage = None;
+        }
         self.refresh()
     }
 
@@ -175,17 +178,19 @@ impl App {
     /// The dock alone, without redrawing the menu bar: moving the dock to
     /// another display changes nothing on the bar, and redrawing it took
     /// 25-50 ms of that move.
-    pub(super) fn refresh_dock(&mut self) -> Result<()> {
-        let monitor = self
-            .dock_monitor()
-            .context("no se pudo consultar el monitor del dock")?;
-        let edge = self.position();
-        let key = StageKey {
+    pub(super) fn stage_key_for(
+        &self,
+        screen: RECT,
+        scale: f32,
+        edge: DockEdge,
+        top_inset: i32,
+    ) -> StageKey {
+        StageKey {
             edge_gap: self.config.dock_edge_gap,
-            screen: monitor.screen,
+            screen,
             edge,
-            top_inset: self.menu_bar_inset(monitor.screen, edge),
-            scale: monitor.scale,
+            top_inset,
+            scale,
             look: crate::appearance::current(),
             bin_full: self.bin_full,
             auto_hide: self.config.auto_hide,
@@ -196,9 +201,27 @@ impl App {
             indicators: self.config.show_indicators,
             weather: self.config.weather,
             entries: self.current_entries(),
-        };
-        if self.stage.as_ref().is_some_and(|stage| stage.key == key) {
-            return Ok(());
+        }
+    }
+
+    pub(super) fn refresh_dock(&mut self) -> Result<()> {
+        let monitor = self
+            .dock_monitor()
+            .context("no se pudo consultar el monitor del dock")?;
+        self.sync_dock_mirrors()?;
+        let edge = self.position();
+        let wanted_asset_scale = super::mirrors::max_display_scale(monitor.scale, &self.mirrors);
+        let key = self.stage_key_for(
+            monitor.screen,
+            monitor.scale,
+            edge,
+            self.menu_bar_inset(monitor.screen, edge),
+        );
+        let assets_scale_changed = self
+            .assets_for
+            .is_none_or(|(s, ..)| (s - wanted_asset_scale).abs() > f32::EPSILON);
+        if !assets_scale_changed && self.stage.as_ref().is_some_and(|stage| stage.key == key) {
+            return self.refresh_mirrors();
         }
         self.close_preview();
         // Retained popups belong to the material/DPI/display they opened with.
@@ -219,7 +242,55 @@ impl App {
             self.close_group_view();
         }
 
-        let scale = monitor.scale;
+        let previous = self.stage.take();
+        let (stage, strip) = self.build_stage_for(
+            key,
+            previous.as_ref(),
+            self.fullscreen,
+            self.cursor,
+            self.amount.value,
+            true,
+        )?;
+        self.target.SetRoot(&stage.scene.root)?;
+        let screen = stage.key.screen;
+        self.stage = Some(stage);
+        self.update_smart_hiding()?;
+        self.sync_badge_visuals()?;
+        self.place_windows()?;
+        self.schedule_trim();
+        self.render()?;
+        // Last: reserving space is a synchronous call to Explorer (40-60 ms
+        // measured), and the dock is already on screen meanwhile.
+        let automatic = self.config.hides_automatically();
+        if let Some(appbar) = &mut self.appbar {
+            // Auto-hide reserves zero height. Moving the dock must never
+            // change the destination monitor's work area.
+            let reservation = if automatic {
+                primary_monitor().map_or(screen, |primary| primary.screen)
+            } else {
+                screen
+            };
+            let side = match edge {
+                DockEdge::Bottom => Edge::Bottom,
+                DockEdge::Left => Edge::Left,
+                DockEdge::Right => Edge::Right,
+            };
+            appbar.reserve(side, reservation, strip);
+        }
+        self.refresh_mirrors()
+    }
+
+    pub(super) fn build_stage_for(
+        &mut self,
+        key: StageKey,
+        previous: Option<&Stage>,
+        fullscreen: bool,
+        cursor: f32,
+        amount_value: f32,
+        prepare_shared_assets: bool,
+    ) -> Result<(Stage, i32)> {
+        let edge = key.edge;
+        let scale = key.scale;
         let max_scale = key.max_scale;
         let (gap, padding) = key.density.spacing();
         let mut metrics = Metrics {
@@ -231,7 +302,7 @@ impl App {
         .scaled(scale);
         let theme = Theme::new(key.look);
         let px = |logical: f32| (logical * scale).round();
-        let screen = monitor.screen;
+        let screen = key.screen;
         let screen_width = (screen.right - screen.left) as f32;
         // On a side, the dock runs down the height left under the menu bar.
         let span_start = (screen.top + key.top_inset) as f32;
@@ -275,13 +346,18 @@ impl App {
         }
         dock.height = dock.height.round();
 
-        self.entries = key.entries.clone();
-        self.prepare_assets(
-            (metrics.icon * max_scale).round().max(1.0) as u32,
-            scale,
-            key.look,
-            edge,
-        );
+        if prepare_shared_assets {
+            self.entries = key.entries.clone();
+            let asset_scale = super::mirrors::max_display_scale(scale, &self.mirrors);
+            self.prepare_assets(
+                (key.icon_size as f32 * asset_scale * max_scale)
+                    .round()
+                    .max(1.0) as u32,
+                asset_scale,
+                key.look,
+                edge,
+            );
+        }
 
         let magnifier = Magnifier {
             range: RANGE_IN_ICONS * (metrics.icon + metrics.gap),
@@ -397,9 +473,9 @@ impl App {
                 remove_label: self.remove_label.as_ref(),
             },
         )?;
-        let reorder = self.stage.as_ref().and_then(|previous| {
+        let reorder = previous.and_then(|previous| {
             // Do not interpolate between monitors or on a theme-only rebuild.
-            if self.fullscreen
+            if fullscreen
                 || previous.key.screen != key.screen
                 || previous.key.edge != key.edge
                 || previous.scale != scale
@@ -413,7 +489,7 @@ impl App {
             {
                 return None;
             }
-            let state = magnify(&dock, self.cursor, self.amount.value, &magnifier);
+            let state = magnify(&dock, cursor, amount_value, &magnifier);
             let offsets: Vec<f32> = key
                 .entries
                 .iter()
@@ -453,7 +529,6 @@ impl App {
                     offsets,
                 })
         });
-        self.target.SetRoot(&scene.root)?;
 
         let (enter, leave) = (px(ENTER_HALO), px(LEAVE_HALO));
         let stage = Stage {
@@ -500,31 +575,7 @@ impl App {
             weather_place: None,
             layout: dock,
         };
-        self.stage = Some(stage);
-        self.update_smart_hiding()?;
-        self.sync_badge_visuals()?;
-        self.place_windows()?;
-        self.schedule_trim();
-        self.render()?;
-        // Last: reserving space is a synchronous call to Explorer (40-60 ms
-        // measured), and the dock is already on screen meanwhile.
-        let automatic = self.config.hides_automatically();
-        if let Some(appbar) = &mut self.appbar {
-            // Auto-hide reserves zero height. Moving the dock must never
-            // change the destination monitor's work area.
-            let reservation = if automatic {
-                primary_monitor().map_or(screen, |primary| primary.screen)
-            } else {
-                screen
-            };
-            let side = match edge {
-                DockEdge::Bottom => Edge::Bottom,
-                DockEdge::Left => Edge::Left,
-                DockEdge::Right => Edge::Right,
-            };
-            appbar.reserve(side, reservation, strip);
-        }
-        Ok(())
+        Ok((stage, strip))
     }
 
     pub(super) fn place_windows(&self) -> Result<()> {
@@ -546,7 +597,7 @@ impl App {
         if let Some(card) = &self.weather.card {
             card.raise();
         }
-        Ok(())
+        self.place_mirror_windows()
     }
 
     pub(super) fn schedule_trim(&self) {
@@ -689,7 +740,7 @@ impl App {
             }
         }
         self.sync_weather();
-        Ok(())
+        self.draw_mirrors(now)
     }
 }
 

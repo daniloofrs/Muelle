@@ -168,6 +168,7 @@ pub fn run() -> Result<()> {
             lpszClassName: class,
             ..Default::default()
         });
+        super::mirrors::register_mirror_class()?;
 
         let base = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
         let create = |extra: WINDOW_EX_STYLE| {
@@ -281,6 +282,7 @@ pub fn run() -> Result<()> {
             flights: Vec::new(),
             snapshots: Vec::new(),
             menubar: None,
+            mirrors: Vec::new(),
             edge_watch: None,
             dock_display,
             names: HashMap::new(),
@@ -558,6 +560,7 @@ impl App {
         let dt = now.duration_since(self.last_frame).as_secs_f32();
         self.amount.step(dt);
         self.slide.step(dt);
+        self.tick_mirrors(dt);
         self.last_frame = now;
         if self
             .moving_since
@@ -643,10 +646,17 @@ impl App {
         if rebuild {
             self.appbar = None;
             self.appbar = AppBar::register(self.visual, APPBAR_CALLBACK);
+            for mirror in &mut self.mirrors {
+                mirror.appbar = None;
+                mirror.appbar = AppBar::register(mirror.visual, APPBAR_CALLBACK);
+            }
             self.menubar = None;
             self.apply_menu_bar_setting();
         }
         self.stage = None;
+        for mirror in &mut self.mirrors {
+            mirror.stage = None;
+        }
         self.refresh()
     }
 
@@ -660,5 +670,9 @@ impl App {
             || !self.bounces.is_empty()
             || !self.flights.is_empty()
             || self.moving_since.is_some()
+            || self
+                .mirrors
+                .iter()
+                .any(super::mirrors::DockMirror::is_animating)
     }
 }

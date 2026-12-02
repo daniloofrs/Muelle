@@ -162,10 +162,11 @@ impl App {
         };
         self.weather_after_menu(pointer);
         if pointer == self.input {
-            self.on_mouse_move()
+            self.on_mouse_move()?;
         } else {
-            self.on_mouse_leave()
+            self.on_mouse_leave()?;
         }
+        self.after_menu_mirrors(pointer)
     }
 
     pub(super) fn on_tracked_mouse_leave(&mut self) -> Result<()> {

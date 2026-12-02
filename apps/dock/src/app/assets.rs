@@ -201,6 +201,9 @@ impl App {
             self.assets.remove(id);
         }
         self.stage = None;
+        for mirror in &mut self.mirrors {
+            mirror.stage = None;
+        }
         self.refresh()?;
         self.update_menu_bar_app()
     }

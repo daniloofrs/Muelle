@@ -115,6 +115,9 @@ impl App {
             &[]
         };
         self.thumbnails.sync(shown);
+        for mirror in &mut self.mirrors {
+            mirror.thumbnails.sync(shown);
+        }
     }
 
     /// Turns off the system's transitions for every tracked window. Windows

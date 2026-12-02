@@ -658,6 +658,25 @@ impl App {
                 ),
             )?;
         }
+        for mirror in &mut self.mirrors {
+            if let Some(stage) = &mut mirror.stage {
+                stage
+                    .scene
+                    .set_overlays(&self.gfx, overlays.iter().cloned())?;
+                stage.scene.set_counts(&self.gfx, counts.iter().copied())?;
+                stage.scene.set_attention(
+                    &self.gfx,
+                    self.entries.iter().zip(&native_overlays).zip(&counts).map(
+                        |((entry, overlay), count)| {
+                            shown
+                                && overlay.is_none()
+                                && count.is_none()
+                                && entry_has_attention(&self.attention, &self.windows, entry)
+                        },
+                    ),
+                )?;
+            }
+        }
         if let Some(view) = &mut self.group_view {
             view.set_attention(&self.gfx, |id| {
                 self.attention_enabled && app_has_attention(&self.attention, &self.windows, id)

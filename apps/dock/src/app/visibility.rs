@@ -40,7 +40,7 @@ use super::{
 /// launcher such as Command Palette, mostly opened from the menu bar) comes
 /// and goes over the app that stays, so it keeps the dock as it was instead
 /// of bringing it up over that app.
-fn smart_covered(app_overlap: Option<bool>, desktop: bool, was_hidden: bool) -> bool {
+pub(super) fn smart_covered(app_overlap: Option<bool>, desktop: bool, was_hidden: bool) -> bool {
     match app_overlap {
         Some(overlaps) => overlaps,
         None if desktop => false,
@@ -179,7 +179,9 @@ impl App {
             monitors
                 .into_iter()
                 .filter(|screen| {
-                    self.config.dock_monitor.is_none() || Some(*screen) == self.dock_display
+                    self.config.dock_all_displays
+                        || self.config.dock_monitor.is_none()
+                        || Some(*screen) == self.dock_display
                 })
                 .collect()
         } else {
@@ -310,6 +312,9 @@ impl App {
             }
             return Ok(());
         }
+        if self.config.dock_all_displays && self.reveal_mirror_at(screen, point)? {
+            return Ok(());
+        }
         let switched = self
             .stage
             .as_ref()
@@ -432,6 +437,7 @@ impl App {
             self.hide_if_unused()?;
             self.render()?;
         }
+        self.update_mirrors_visibility()?;
         Ok(())
     }
 
@@ -492,11 +498,16 @@ impl App {
                 }
             }
         }
+        self.update_mirrors_visibility()?;
+        let dock_mirror_fullscreen = self.mirrors.iter().any(|mirror| mirror.fullscreen);
         // Windows sometimes omits the shell event when a full-screen app
         // closes or switches desktops. Poll only while our UI is hidden.
         // SAFETY: `self.input` is a live window on this UI thread.
         unsafe {
-            if fullscreen || ((bar_fullscreen || mirror_fullscreen) && self.menubar.is_some()) {
+            if fullscreen
+                || dock_mirror_fullscreen
+                || ((bar_fullscreen || mirror_fullscreen) && self.menubar.is_some())
+            {
                 SetTimer(
                     Some(self.input),
                     FULLSCREEN_TIMER,

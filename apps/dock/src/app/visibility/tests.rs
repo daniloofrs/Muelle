@@ -118,6 +118,7 @@ impl Fixture {
             flights: Vec::new(),
             snapshots: Vec::new(),
             menubar: None,
+            mirrors: Vec::new(),
             edge_watch: None,
             dock_display: None,
             names: HashMap::new(),

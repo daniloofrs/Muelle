@@ -210,9 +210,13 @@ impl App {
             || config.smart_hide != self.config.smart_hide;
         let workspaces_changed = config.show_other_workspaces != self.config.show_other_workspaces;
         let moved = config.dock_position != self.config.dock_position
-            || config.dock_monitor != self.config.dock_monitor;
+            || config.dock_monitor != self.config.dock_monitor
+            || config.dock_all_displays != self.config.dock_all_displays;
         apply_explorer_pin(&mut self.roster, config.pin_explorer);
         self.slide.omega = config.dock_auto_hide_speed.omega();
+        for mirror in &mut self.mirrors {
+            mirror.slide.omega = self.slide.omega;
+        }
         // Turned always visible (or the mascot turned on with it): hello.
         let greet = config.mascot
             && config.mascot_always_visible
@@ -438,7 +442,8 @@ impl App {
         match &mut self.menubar {
             Some(bar) => {
                 bar.set_app_name(&self.gfx, name)?;
-                bar.set_active_display(&self.gfx, display)
+                bar.set_active_display(&self.gfx, display)?;
+                bar.refresh(&self.gfx)
             }
             None => Ok(()),
         }
