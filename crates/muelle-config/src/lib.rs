@@ -66,6 +66,9 @@ pub struct Config {
     pub dock_position: DockPosition,
     /// Fixed display interface identity; None preserves automatic edge switching.
     pub dock_monitor: Option<String>,
+    /// Show the dock on every connected display simultaneously.
+    #[serde(default)]
+    pub dock_all_displays: bool,
     /// Distance from the chosen screen edge, in logical pixels.
     pub dock_edge_gap: u32,
     pub dock_density: DockDensity,
@@ -550,6 +553,7 @@ impl Default for Config {
             smart_hide: true,
             icon_size: 48,
             dock_monitor: None,
+            dock_all_displays: false,
             dock_edge_gap: 8,
             magnification: true,
             dock_position: DockPosition::Bottom,
@@ -1450,6 +1454,18 @@ mod tests {
         }
         .sanitized();
         assert!(empty.dock_monitor.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn dock_all_displays_defaults_to_false_and_round_trips() -> Result<(), serde_json::Error> {
+        assert!(!Config::default().dock_all_displays);
+        let legacy: Config = serde_json::from_str("{}")?;
+        assert!(!legacy.dock_all_displays);
+        let enabled: Config = serde_json::from_str(r#"{"dockAllDisplays":true}"#)?;
+        assert!(enabled.dock_all_displays);
+        let round_trip: Config = serde_json::from_str(&serde_json::to_string(&enabled)?)?;
+        assert!(round_trip.dock_all_displays);
         Ok(())
     }
 
