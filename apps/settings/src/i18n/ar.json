@@ -3,6 +3,8 @@
   "dockMonitorAutomatic": "تلقائي",
   "dockMonitorPrimary": "الرئيسية",
   "dockMonitorDisconnected": "الشاشة المحددة (غير متصلة)",
+  "dockAllDisplays": "على كل الشاشات",
+  "dockAllDisplaysHint": "يعرض شريط Dock على كل شاشة.",
   "dockEdgeGap": "المسافة من الحافة",
   "dock": "Dock",
   "dockDensity": "التباعد",

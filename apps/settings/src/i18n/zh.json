@@ -3,6 +3,8 @@
   "dockMonitorAutomatic": "自动",
   "dockMonitorPrimary": "主显示器",
   "dockMonitorDisconnected": "所选显示器（已断开）",
+  "dockAllDisplays": "在所有显示器上",
+  "dockAllDisplaysHint": "在每个屏幕上显示程序坞。",
   "dockEdgeGap": "距屏幕边缘",
   "dock": "程序坞",
   "dockDensity": "间距",

@@ -3,6 +3,8 @@
   "dockMonitorAutomatic": "Автоматически",
   "dockMonitorPrimary": "Основной",
   "dockMonitorDisconnected": "Выбранный экран (отключен)",
+  "dockAllDisplays": "На всех экранах",
+  "dockAllDisplaysHint": "Показывать док на каждом экране.",
   "dockEdgeGap": "Дистанция от края",
   "dock": "Док-панель",
   "dockDensity": "Отступы",

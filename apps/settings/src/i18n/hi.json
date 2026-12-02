@@ -3,6 +3,8 @@
   "dockMonitorAutomatic": "स्वचालित",
   "dockMonitorPrimary": "मुख्य",
   "dockMonitorDisconnected": "चुना गया डिस्प्ले (डिस्कनेक्ट)",
+  "dockAllDisplays": "सभी डिस्प्ले पर",
+  "dockAllDisplaysHint": "हर स्क्रीन पर डॉक दिखाता है।",
   "dockEdgeGap": "किनारे से दूरी",
   "dock": "डॉक",
   "dockDensity": "अंतराल",

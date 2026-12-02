@@ -3,6 +3,8 @@
   "dockMonitorAutomatic": "Automatique",
   "dockMonitorPrimary": "Principal",
   "dockMonitorDisconnected": "Écran choisi (déconnecté)",
+  "dockAllDisplays": "Sur tous les écrans",
+  "dockAllDisplaysHint": "Affiche le dock sur chaque écran.",
   "dockEdgeGap": "Distance du bord",
   "dock": "Dock",
   "dockDensity": "Espacement",

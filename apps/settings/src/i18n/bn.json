@@ -3,6 +3,8 @@
   "dockMonitorAutomatic": "স্বয়ংক্রিয়",
   "dockMonitorPrimary": "প্রধান",
   "dockMonitorDisconnected": "নির্বাচিত ডিসপ্লে (বিচ্ছিন্ন)",
+  "dockAllDisplays": "সব ডিসপ্লেতে",
+  "dockAllDisplaysHint": "প্রতিটি স্ক্রিনে ডক দেখায়।",
   "dockEdgeGap": "প্রান্ত থেকে দূরত্ব",
   "dock": "ডক",
   "dockDensity": "ব্যবধান",

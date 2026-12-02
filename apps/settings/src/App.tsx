@@ -476,10 +476,19 @@ export function App() {
                   ]}
                   onChange={(dockPosition) => update({ dockPosition })}
                 />
-                <Row label={t.dockMonitor}>
-                  <Select label={t.dockMonitor} value={selectedDisplay?.id ?? config.dockMonitor ?? ""}
-                    options={monitorChoices} onChange={(dockMonitor) => update({ dockMonitor: dockMonitor || null })} />
+                <Row label={t.dockAllDisplays} hint={t.dockAllDisplaysHint}>
+                  <Toggle
+                    label={t.dockAllDisplays}
+                    checked={config.dockAllDisplays ?? false}
+                    onChange={(dockAllDisplays) => update({ dockAllDisplays })}
+                  />
                 </Row>
+                {!(config.dockAllDisplays ?? false) && (
+                  <Row label={t.dockMonitor}>
+                    <Select label={t.dockMonitor} value={selectedDisplay?.id ?? config.dockMonitor ?? ""}
+                      options={monitorChoices} onChange={(dockMonitor) => update({ dockMonitor: dockMonitor || null })} />
+                  </Row>
+                )}
                 <Row label={t.dockEdgeGap}>
                   <Slider label={t.dockEdgeGap} value={config.dockEdgeGap ?? 8}
                     min={DOCK_EDGE_GAP.min} max={DOCK_EDGE_GAP.max}
