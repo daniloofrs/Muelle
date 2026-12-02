@@ -33,10 +33,10 @@ use super::{
     HSHELL_FLASH, HSHELL_LANGUAGE, HSHELL_REDRAW, HSHELL_RUDEAPPACTIVATED, HSHELL_WINDOWACTIVATED,
     HSHELL_WINDOWDESTROYED, LAST_FRONT, LEAVE_TIMER, MASCOT_TIMER, MENU_BAR_START, Outside,
     PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMEAUTOMATIC, PBT_POWERSETTINGCHANGE, PINS_CHANGED,
-    PINS_DELAY_MS, PINS_TIMER, PREVIEW_TIMER, REFRESH_DELAY_MS, REFRESH_TIMER, SHELL_HOOK,
-    SPI_SETWORKAREA, SPRING_TIMER, SWITCHER_TIMER, SYNC_DELAY_MS, SYNC_TIMER, TASKBAR_CREATED,
-    TASKBAR_DELAY_MS, TASKBAR_PREFS_CHANGED, TASKBAR_TAKEN, TASKBAR_TIMER, TRIM_TIMER,
-    UPDATE_TIMER, WELCOME_TIMER, WM_MOUSELEAVE, WM_POWERBROADCAST,
+    PINS_DELAY_MS, PINS_TIMER, PREVIEW_TIMER, REFRESH_DELAY_MS, REFRESH_TIMER, RETAKE_TASKBAR,
+    SHELL_HOOK, SPI_SETWORKAREA, SPRING_TIMER, SWITCHER_TIMER, SYNC_DELAY_MS, SYNC_TIMER,
+    TASKBAR_CREATED, TASKBAR_DELAY_MS, TASKBAR_PREFS_CHANGED, TASKBAR_TAKEN, TASKBAR_TIMER,
+    TRIM_TIMER, UPDATE_TIMER, WELCOME_TIMER, WM_MOUSELEAVE, WM_POWERBROADCAST,
     feedback::query_bin_in_background,
     lifecycle::{is_tracked, main_window},
     with_app, with_app_then,
@@ -549,6 +549,10 @@ pub(super) unsafe extern "system" fn wndproc(
         HEALTH_CHECK => with_app("estado del dispositivo gráfico", |app| {
             app.gfx.check_device()
         }),
+        RETAKE_TASKBAR => with_app("recuperar barra tras pausa", |app| {
+            app.taskbar_attempts = 0;
+            app.request_taskbar(true)
+        }),
         WM_MOUSEACTIVATE => {
             let mouse = ((l.0 >> 16) & 0xFFFF) as u32;
             let activate = matches!(mouse, WM_LBUTTONDOWN | WM_MBUTTONDOWN)
@@ -737,6 +741,14 @@ pub(super) unsafe extern "system" fn wndproc(
                 app.arm_welcome();
                 Ok(())
             });
+            if taskbar::needs_visibility_repair() {
+                with_app("reanudar barra tras desbloqueo", |app| {
+                    app.taskbar_attempts = 0;
+                    Ok(())
+                });
+                // SAFETY: `hwnd` is this live window on its owning UI thread.
+                unsafe { SetTimer(Some(hwnd), TASKBAR_TIMER, TASKBAR_DELAY_MS, None) };
+            }
         }
         edge_watch::CHANGED => with_app("borde de pantalla", App::edge_changed),
         WM_TIMER if w.0 == EDGE_TIMER => with_app("mostrar al llegar al borde", App::edge_rested),

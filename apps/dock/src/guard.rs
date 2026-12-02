@@ -12,7 +12,7 @@ use muelle_shell::{
 };
 use windows::{
     Win32::{
-        Foundation::{HANDLE, LPARAM, WAIT_OBJECT_0, WAIT_TIMEOUT, WPARAM},
+        Foundation::{HANDLE, HWND, LPARAM, WAIT_OBJECT_0, WAIT_TIMEOUT, WPARAM},
         System::Threading::{
             CreateEventW, EVENT_MODIFY_STATE, GetExitCodeProcess, NORMAL_PRIORITY_CLASS,
             OpenEventW, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
@@ -34,7 +34,7 @@ pub const FLAG: &str = "--guard";
 const DETACHED_PROCESS: u32 = 0x0000_0008;
 const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 const HEALTH_INTERVAL_MS: u32 = 5_000;
-const PING_TIMEOUT_MS: u32 = 250;
+const PING_TIMEOUT_MS: u32 = 1_000;
 const MISSES_BEFORE_RESTORE: u8 = 4;
 const CLOSE_TIMEOUT_MS: u32 = 8_000;
 
@@ -94,6 +94,13 @@ pub fn recover_existing() -> Result<()> {
     anyhow::bail!("Muelle aún está iniciándose o cerrándose; vuelve a abrirlo en unos segundos")
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HealthTransition {
+    None,
+    Hung,
+    Recovered,
+}
+
 #[derive(Default)]
 struct Health {
     missed: u8,
@@ -101,18 +108,20 @@ struct Health {
 }
 
 impl Health {
-    fn observe(&mut self, responsive: bool) -> bool {
+    fn observe(&mut self, responsive: bool) -> HealthTransition {
         if responsive {
             self.missed = 0;
-            self.restored = false;
-            return false;
+            if std::mem::replace(&mut self.restored, false) {
+                return HealthTransition::Recovered;
+            }
+            return HealthTransition::None;
         }
         self.missed = self.missed.saturating_add(1);
         if self.missed >= MISSES_BEFORE_RESTORE && !self.restored {
             self.restored = true;
-            return true;
+            return HealthTransition::Hung;
         }
-        false
+        HealthTransition::None
     }
 }
 
@@ -281,15 +290,48 @@ fn watch(pid: u32, process: HANDLE, recovery: HANDLE) -> Result<bool> {
         if wait != WAIT_TIMEOUT {
             anyhow::bail!("el guardián no pudo esperar al dock: {wait:?}");
         }
-        if health.observe(ui_responds(pid)) {
-            muelle_shell::log::line(
-                "la interfaz dejó de responder; se restaura la barra de Windows",
+        match health.observe(ui_responds(pid)) {
+            HealthTransition::None => {}
+            HealthTransition::Hung => {
+                muelle_shell::log::line(
+                    "la interfaz dejó de responder; se restaura la barra de Windows",
+                );
+                // Keep monitoring this process. An unrelated hung app must not
+                // hold the guard in window enumeration while it repairs the shell.
+                taskbar::give_back_on_exit();
+                // Apps must not wait on a hung window for their overlay calls.
+                muelle_shell::taskband::restore_after_exit();
+            }
+            HealthTransition::Recovered => {
+                muelle_shell::log::line(
+                    "la interfaz volvió a responder; se solicita ocultar la barra de Windows",
+                );
+                notify_recovered(pid);
+            }
+        }
+    }
+}
+
+fn dock_window(pid: u32) -> Option<HWND> {
+    // SAFETY: Read-only window lookup verifying PID ownership.
+    unsafe {
+        let window = FindWindowW(DOCK_WINDOW_CLASS, None).ok()?;
+        let mut owner = 0u32;
+        GetWindowThreadProcessId(window, Some(&mut owner));
+        (owner == pid).then_some(window)
+    }
+}
+
+fn notify_recovered(pid: u32) {
+    if let Some(window) = dock_window(pid) {
+        // SAFETY: Non-blocking scalar message posted to the verified dock UI window.
+        unsafe {
+            let _ = PostMessageW(
+                Some(window),
+                crate::app::RETAKE_TASKBAR,
+                WPARAM(0),
+                LPARAM(0),
             );
-            // Keep monitoring this process. An unrelated hung app must not
-            // hold the guard in window enumeration while it repairs the shell.
-            taskbar::give_back_on_exit();
-            // Apps must not wait on a hung window for their overlay calls.
-            muelle_shell::taskband::restore_after_exit();
         }
     }
 }
@@ -298,12 +340,8 @@ fn watch(pid: u32, process: HANDLE, recovery: HANDLE) -> Result<bool> {
 /// close first; a wedged renderer, destructor or Explorer worker has a deadline.
 fn stop_dock(pid: u32, process: HANDLE, timeout: u32) -> Result<bool> {
     unsafe {
-        if let Ok(window) = FindWindowW(DOCK_WINDOW_CLASS, None) {
-            let mut owner = 0;
-            GetWindowThreadProcessId(window, Some(&mut owner));
-            if owner == pid {
-                let _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0));
-            }
+        if let Some(window) = dock_window(pid) {
+            let _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0));
         }
         match WaitForSingleObject(process, timeout) {
             WAIT_OBJECT_0 => Ok(true),
@@ -324,17 +362,12 @@ fn stop_dock(pid: u32, process: HANDLE, timeout: u32) -> Result<bool> {
 }
 
 fn ui_responds(pid: u32) -> bool {
+    let Some(window) = dock_window(pid) else {
+        return false;
+    };
     // SAFETY: The scalar-only health message runs on the dock's UI thread.
     // The timeout bounds an unresponsive peer; no COM call crosses threads.
     unsafe {
-        let Ok(window) = FindWindowW(DOCK_WINDOW_CLASS, None) else {
-            return false;
-        };
-        let mut owner = 0u32;
-        GetWindowThreadProcessId(window, Some(&mut owner));
-        if owner != pid {
-            return false;
-        }
         SendMessageTimeoutW(
             window,
             crate::app::HEALTH_CHECK,
@@ -530,11 +563,11 @@ mod tests {
     fn intermittent_delay_does_not_restore_the_taskbar() {
         let mut health = Health::default();
         for _ in 0..3 {
-            assert!(!health.observe(false));
+            assert_eq!(health.observe(false), HealthTransition::None);
         }
-        assert!(!health.observe(true));
+        assert_eq!(health.observe(true), HealthTransition::None);
         for _ in 0..3 {
-            assert!(!health.observe(false));
+            assert_eq!(health.observe(false), HealthTransition::None);
         }
     }
 
@@ -542,14 +575,15 @@ mod tests {
     fn sustained_hang_restores_once_until_recovery() {
         let mut health = Health::default();
         for _ in 0..3 {
-            assert!(!health.observe(false));
+            assert_eq!(health.observe(false), HealthTransition::None);
         }
-        assert!(health.observe(false));
-        assert!(!health.observe(false));
-        assert!(!health.observe(true));
+        assert_eq!(health.observe(false), HealthTransition::Hung);
+        assert_eq!(health.observe(false), HealthTransition::None);
+        assert_eq!(health.observe(true), HealthTransition::Recovered);
+        assert_eq!(health.observe(true), HealthTransition::None);
         for _ in 0..3 {
-            assert!(!health.observe(false));
+            assert_eq!(health.observe(false), HealthTransition::None);
         }
-        assert!(health.observe(false));
+        assert_eq!(health.observe(false), HealthTransition::Hung);
     }
 }

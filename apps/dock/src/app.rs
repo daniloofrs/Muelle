@@ -144,6 +144,9 @@ const PINS_CHANGED: u32 = WM_APP + 7;
 const ASSETS_READY: u32 = WM_APP + 8;
 /// The guard also checks graphics health while the scene is otherwise idle.
 pub(crate) const HEALTH_CHECK: u32 = WM_APP + 9;
+/// Posted by the guard when the UI responds again after a temporary hang
+/// (for example, while waking from Modern Standby or the lock screen).
+pub(crate) const RETAKE_TASKBAR: u32 = WM_APP + 16;
 /// The dock's content for its new display has reached the compositor, so its
 /// window can show again (see `App::reveal_dock`).
 const DOCK_MOVED: u32 = WM_APP + 13;
