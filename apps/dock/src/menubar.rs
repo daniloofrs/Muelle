@@ -325,6 +325,7 @@ struct Look {
     panel: Option<Island>,
     usage_refreshing: bool,
     track: Option<Track>,
+    battery_hover: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -703,6 +704,8 @@ pub struct MenuBar {
     /// The display of the window in front, when known: the app name is
     /// dimmed on the bars of the other displays.
     active_display: Option<RECT>,
+    /// Pointer is currently hovering over the battery icon.
+    battery_hover: bool,
 }
 
 /// What a copy of the bar on another display needs of its own.
@@ -1558,6 +1561,7 @@ impl MenuBar {
             mirror,
             mirrors: Vec::new(),
             active_display: None,
+            battery_hover: false,
         };
         // A copy draws once the primary bar gives it something to draw.
         if primary {
@@ -1732,6 +1736,7 @@ impl MenuBar {
         look.scale = monitor.scale;
         // Its own popup, if open there.
         look.panel = self.panel;
+        look.battery_hover = self.battery_hover;
         look.dim_app = active.is_some_and(|active| active != display);
         mirror.source = Some(look.clone());
         // Whether there is a volume to slide, as on the primary bar.
@@ -1972,6 +1977,10 @@ impl MenuBar {
         if !inside && self.panel.take().is_some() {
             self.refresh(gfx)?;
         }
+        if !inside && self.battery_hover {
+            self.battery_hover = false;
+            self.refresh(gfx)?;
+        }
         if !self.auto_hide || self.revealed == inside {
             return Ok(());
         }
@@ -2172,6 +2181,15 @@ impl MenuBar {
             self.hover(gfx, true)?;
         } else if !within_bar && !within_panel {
             self.hover(gfx, false)?;
+        } else if self.battery_hover {
+            // SAFETY: Read-only hit check when another window covers the bar.
+            let over_bar = unsafe {
+                windows::Win32::UI::WindowsAndMessaging::WindowFromPoint(point) == self.hwnd
+            };
+            if !over_bar {
+                self.battery_hover = false;
+                self.refresh(gfx)?;
+            }
         }
         Ok(())
     }
@@ -2197,6 +2215,28 @@ impl MenuBar {
         };
         if self.panel.is_some() && (x < span.left || x >= span.right) {
             self.dismiss_island(gfx)?;
+        }
+        let bar_height = (self.bounds.bottom - self.bounds.top) as f32;
+        let over_battery = !self.status.battery_percentage
+            && y >= 0.0
+            && y < bar_height
+            && self
+                .zones
+                .iter()
+                .any(|(left, right, action)| *action == Action::Power && x >= *left && x < *right);
+        if over_battery != self.battery_hover {
+            self.battery_hover = over_battery;
+            if over_battery {
+                let mut track = TRACKMOUSEEVENT {
+                    cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE,
+                    hwndTrack: self.hwnd,
+                    dwHoverTime: 0,
+                };
+                // SAFETY: `track` describes our live window.
+                unsafe { TrackMouseEvent(&mut track)? };
+            }
+            self.refresh(gfx)?;
         }
         self.hover(gfx, true)
     }
@@ -2654,6 +2694,7 @@ impl MenuBar {
             return match mirror.source.clone() {
                 Some(mut look) => {
                     look.panel = self.panel;
+                    look.battery_hover = self.battery_hover;
                     self.apply_look(gfx, look)
                 }
                 None => Ok(()),
@@ -2719,6 +2760,7 @@ impl MenuBar {
             panel: self.panel,
             usage_refreshing: self.usage.as_ref().is_some_and(UsageMonitor::is_refreshing),
             track,
+            battery_hover: self.battery_hover,
         };
         self.apply_look(gfx, look)
     }
@@ -3187,7 +3229,7 @@ impl MenuBar {
         }
         let mut battery_label = None;
         if let Some(battery) = look.battery {
-            if status.battery_percentage {
+            if status.battery_percentage || look.battery_hover {
                 battery_label = Some((
                     items.len(),
                     gfx.text_brush(&format!("{}%", battery.percent), scale, false, ink)?,
