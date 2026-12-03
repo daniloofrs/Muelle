@@ -1,9 +1,15 @@
 # Builds the one-step installer: Muelle_<version>_x64-setup.exe.
-# Usage: scripts/build-installer.ps1   (from any folder)
+# Usage: scripts/build-installer.ps1 [-WithSymbols]   (from any folder)
+#
+# With -WithSymbols, generates external PDB symbols (target/release/muelle.pdb)
+# without changing Cargo.toml so crash dumps can be symbolized locally.
 #
 # With TAURI_SIGNING_PRIVATE_KEY (and TAURI_SIGNING_PRIVATE_KEY_PASSWORD) set,
 # it also writes the updater signature (<installer>.sig). Without them it
 # builds an unsigned installer, fine for local testing.
+param(
+    [switch]$WithSymbols
+)
 
 # Not 'Stop': Windows PowerShell turns cargo's progress on stderr into errors;
 # each native step checks $LASTEXITCODE instead.
@@ -11,6 +17,10 @@ $ErrorActionPreference = 'Continue'
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
 try {
+    if ($WithSymbols) {
+        $env:CARGO_PROFILE_RELEASE_DEBUG = 'line-tables-only'
+        $env:CARGO_PROFILE_RELEASE_STRIP = 'none'
+    }
     $target = (cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).target_directory
     $triple = 'x86_64-pc-windows-msvc'
 
@@ -38,4 +48,10 @@ try {
 
     Get-ChildItem (Join-Path $target 'release/bundle/nsis/*-setup.exe*') |
         Select-Object FullName, @{ n = 'MB'; e = { [math]::Round($_.Length / 1MB, 2) } }
+    if ($WithSymbols) {
+        $pdb = Join-Path $target 'release/muelle.pdb'
+        if (Test-Path $pdb) {
+            Get-Item $pdb | Select-Object FullName, @{ n = 'MB'; e = { [math]::Round($_.Length / 1MB, 2) } }
+        }
+    }
 } finally { Pop-Location }
