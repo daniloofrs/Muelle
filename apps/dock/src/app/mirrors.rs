@@ -876,6 +876,8 @@ mod tests {
     fn secondary_displays_is_empty_when_disabled_or_single_monitor() {
         let primary = monitor(0, 1920, 1.0);
         let second = monitor(1920, 3840, 1.25);
+        assert!(secondary_displays(&[], primary.screen, false).is_empty());
+        assert!(secondary_displays(&[], primary.screen, true).is_empty());
         assert!(secondary_displays(&[primary, second], primary.screen, false).is_empty());
         assert!(secondary_displays(&[primary], primary.screen, true).is_empty());
     }
