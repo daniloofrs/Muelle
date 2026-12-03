@@ -55,11 +55,11 @@ pub struct Theme {
 /// Highlights at opposing edges and a quiet centre approximate curved glass.
 /// These compositor stops are allocated only when a surface is built.
 const LENS_COATING: [(f32, Color); 5] = [
-    (0.0, rgba(255, 255, 255, 76)),
-    (0.22, rgba(255, 255, 255, 12)),
-    (0.48, rgba(255, 255, 255, 0)),
-    (0.76, rgba(0, 0, 0, 24)),
-    (1.0, rgba(255, 255, 255, 48)),
+    (0.0, rgba(255, 255, 255, 28)),
+    (0.18, rgba(255, 255, 255, 6)),
+    (0.50, rgba(255, 255, 255, 0)),
+    (0.84, rgba(255, 255, 255, 4)),
+    (1.0, rgba(255, 255, 255, 18)),
 ];
 
 impl Theme {
@@ -101,9 +101,9 @@ impl Theme {
             (Material::Frosted, false) => pick(rgba(34, 38, 46, 144), rgba(40, 44, 52, 255)),
             (Material::Clear, _) => pick(rgba(255, 255, 255, 14), rgba(38, 40, 46, 255)),
             (Material::LiquidGlass, true) => {
-                pick(rgba(245, 249, 255, 36), rgba(230, 234, 240, 255))
+                pick(rgba(245, 249, 255, 26), rgba(230, 234, 240, 255))
             }
-            (Material::LiquidGlass, false) => pick(rgba(22, 28, 38, 68), rgba(34, 40, 50, 255)),
+            (Material::LiquidGlass, false) => pick(rgba(28, 34, 44, 38), rgba(34, 40, 50, 255)),
         };
         let (sheen, rim) = match (material, light) {
             (Material::Standard, _) => (38, [150, 40, 30, 105]),
@@ -112,8 +112,8 @@ impl Theme {
             // All the light is on the edge, like a lens.
             (Material::Clear, _) => (56, [235, 80, 60, 190]),
             (Material::LiquidGlass, _) if !glass => (0, [100, 30, 25, 70]),
-            (Material::LiquidGlass, true) => (76, [245, 95, 25, 220]),
-            (Material::LiquidGlass, false) => (60, [220, 70, 20, 185]),
+            (Material::LiquidGlass, true) => (34, [220, 80, 32, 170]),
+            (Material::LiquidGlass, false) => (22, [180, 62, 28, 140]),
         };
         let panel_tint = match (material, light) {
             // A single translucent coating over the native blur. Do not add

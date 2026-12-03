@@ -734,6 +734,7 @@ pub(super) unsafe extern "system" fn wndproc(
             });
         }
         WM_WTSSESSION_CHANGE if w.0 == WTS_SESSION_UNLOCK as usize => {
+            queue_backdrop_refresh(main_window());
             with_app("desbloqueo", |app| {
                 app.companion_locked(false);
                 app.weather_locked(false);
@@ -816,6 +817,7 @@ pub(super) unsafe extern "system" fn wndproc(
             });
         }
         WM_POWERBROADCAST if w.0 == PBT_APMRESUMEAUTOMATIC => {
+            queue_backdrop_refresh(main_window());
             with_app("reanudar reserva de espacio", |app| {
                 app.taskbar_attempts = 0;
                 app.weather_suspended(false);

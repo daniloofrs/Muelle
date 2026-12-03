@@ -303,5 +303,7 @@ fn liquid_glass_has_a_quieter_centre_and_readable_panels_in_both_palettes() {
         assert!(liquid.panel_tint.A < frosted.panel_tint.A);
         assert!(liquid.lens && Theme::for_bar(look).lens);
         assert!(!frosted.lens);
+        assert!(u16::from(LENS_COATING[0].1.A) + u16::from(liquid.sheen) <= 110);
+        assert_eq!(LENS_COATING[2].1.A, 0);
     }
 }

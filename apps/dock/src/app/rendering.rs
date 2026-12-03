@@ -14,7 +14,14 @@ use muelle_shell::{
     power, recycle_bin,
     system::{animations_enabled, primary_monitor},
 };
-use windows::Win32::{Foundation::RECT, UI::WindowsAndMessaging::SetTimer};
+use windows::{
+    Win32::{
+        Foundation::{HWND, RECT},
+        Graphics::Dwm::{DWMWA_USE_HOSTBACKDROPBRUSH, DwmSetWindowAttribute},
+        UI::WindowsAndMessaging::SetTimer,
+    },
+    core::BOOL,
+};
 
 use crate::scene::{Drag, Frame, Scene, SceneInput, SlotContent, Theme};
 
@@ -24,6 +31,20 @@ use super::{
     SIDE_LABEL_MAX, START_ID, Stage, StageKey, TRIM_DELAY_MS, TRIM_TIMER, place, window_id,
     window_of,
 };
+
+/// Re-enables DWM host backdrop sampling on a dock visual window.
+fn enable_host_backdrop(hwnd: HWND) {
+    let enable = BOOL::from(true);
+    // SAFETY: `hwnd` is a live dock visual window on this UI thread.
+    let _ = unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_HOSTBACKDROPBRUSH,
+            (&raw const enable).cast(),
+            size_of::<BOOL>() as u32,
+        )
+    };
+}
 
 /// One geometry source for every edge; the gap is already DPI-scaled by the caller.
 fn dock_origin(
@@ -130,8 +151,15 @@ impl App {
     /// A wallpaper change does not change scene keys. Refresh the host samples
     /// in place, preserving magnification, drag state and open previews/panels.
     pub(super) fn refresh_backdrops(&mut self) -> Result<()> {
+        enable_host_backdrop(self.visual);
         if let Some(stage) = &self.stage {
             self.gfx.refresh_backdrops(&stage.scene.root)?;
+        }
+        for mirror in &self.mirrors {
+            enable_host_backdrop(mirror.visual);
+            if let Some(stage) = &mirror.stage {
+                self.gfx.refresh_backdrops(&stage.scene.root)?;
+            }
         }
         if let Some(bar) = &self.menubar {
             bar.refresh_backdrops(&self.gfx)?;
