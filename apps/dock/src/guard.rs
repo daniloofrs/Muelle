@@ -586,4 +586,23 @@ mod tests {
         }
         assert_eq!(health.observe(false), HealthTransition::Hung);
     }
+
+    #[test]
+    fn ping_timeout_tolerates_modern_standby_wake() {
+        assert!(PING_TIMEOUT_MS >= 1_000);
+    }
+
+    #[test]
+    fn repeated_sleep_hang_and_recovery_cycles_emit_exact_transitions() {
+        let mut health = Health::default();
+        for _ in 0..2 {
+            for _ in 0..(MISSES_BEFORE_RESTORE - 1) {
+                assert_eq!(health.observe(false), HealthTransition::None);
+            }
+            assert_eq!(health.observe(false), HealthTransition::Hung);
+            assert_eq!(health.observe(false), HealthTransition::None);
+            assert_eq!(health.observe(true), HealthTransition::Recovered);
+            assert_eq!(health.observe(true), HealthTransition::None);
+        }
+    }
 }
