@@ -589,7 +589,7 @@ mod tests {
 
     #[test]
     fn ping_timeout_tolerates_modern_standby_wake() {
-        assert!(PING_TIMEOUT_MS >= 1_000);
+        const { assert!(PING_TIMEOUT_MS >= 1_000) };
     }
 
     #[test]
