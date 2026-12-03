@@ -1,15 +1,25 @@
 //! UI Automation stays on its owning MTA thread, including actions and teardown.
+use std::{
+    ffi::c_void,
+    mem::ManuallyDrop,
+    ptr,
+    sync::atomic::{AtomicU32, Ordering, fence},
+};
+
 use super::Signal;
 use windows::{
     Win32::{
-        Foundation::{HWND, LPARAM, RECT},
-        System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, SAFEARRAY},
+        Foundation::{E_NOINTERFACE, HWND, LPARAM, RECT, S_OK},
+        System::{
+            Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, SAFEARRAY},
+            Variant::VARIANT,
+        },
         UI::{
             Accessibility::*,
             WindowsAndMessaging::{EnumChildWindows, FindWindowW, GetClassNameW},
         },
     },
-    core::{BOOL, Interface, Ref, implement, w},
+    core::{BOOL, GUID, HRESULT, IUnknown, IUnknown_Vtbl, Interface, Ref, implement, w},
 };
 
 #[implement(IUIAutomationStructureChangedEventHandler)]
@@ -26,25 +36,116 @@ impl IUIAutomationStructureChangedEventHandler_Impl for Changed_Impl {
     }
 }
 
-#[implement(IUIAutomationPropertyChangedEventHandler)]
-struct PropertyChanged(Signal);
-impl IUIAutomationPropertyChangedEventHandler_Impl for PropertyChanged_Impl {
-    fn HandlePropertyChangedEvent(
-        &self,
-        sender: Ref<IUIAutomationElement>,
-        _: UIA_PROPERTY_ID,
-        _: &windows::Win32::System::Variant::VARIANT,
-    ) -> windows::core::Result<()> {
-        // Cached event data only: callbacks never call back into Explorer.
-        if sender.as_ref().is_some_and(|element| unsafe {
+/// Custom COM vtable for `IUIAutomationPropertyChangedEventHandler`.
+///
+/// `windows` 0.62's `#[implement]` wrapper takes the `[in] VARIANT` parameter
+/// by value and drops (`VariantClear`s) it when the callback returns, causing a
+/// double-free (`0xC0000374` `STATUS_HEAP_CORRUPTION`) when `UIAutomationCore`
+/// frees its own `BSTR` `VARIANT`. Wrapping it in `ManuallyDrop` preserves the
+/// Win32 ABI without taking ownership.
+#[repr(C)]
+struct PropertyChangedVtbl {
+    base: IUnknown_Vtbl,
+    handle_property_changed_event: unsafe extern "system" fn(
+        this: *mut c_void,
+        sender: *mut c_void,
+        property_id: UIA_PROPERTY_ID,
+        new_value: ManuallyDrop<VARIANT>,
+    ) -> HRESULT,
+}
+
+#[repr(C)]
+struct PropertyChangedCom {
+    vtable: *const PropertyChangedVtbl,
+    ref_count: AtomicU32,
+    signal: Signal,
+}
+
+const PROPERTY_CHANGED_VTBL: PropertyChangedVtbl = PropertyChangedVtbl {
+    base: IUnknown_Vtbl {
+        QueryInterface: property_changed_query_interface,
+        AddRef: property_changed_add_ref,
+        Release: property_changed_release,
+    },
+    handle_property_changed_event: property_changed_handle,
+};
+
+unsafe extern "system" fn property_changed_query_interface(
+    this: *mut c_void,
+    iid: *const GUID,
+    interface: *mut *mut c_void,
+) -> HRESULT {
+    if interface.is_null() {
+        return E_NOINTERFACE;
+    }
+    // SAFETY: Caller provides a valid `iid` pointer and non-null `interface` out pointer.
+    unsafe {
+        if !iid.is_null()
+            && (*iid == IUnknown::IID || *iid == IUIAutomationPropertyChangedEventHandler::IID)
+        {
+            property_changed_add_ref(this);
+            *interface = this;
+            return S_OK;
+        }
+        *interface = ptr::null_mut();
+    }
+    E_NOINTERFACE
+}
+
+unsafe extern "system" fn property_changed_add_ref(this: *mut c_void) -> u32 {
+    // SAFETY: `this` points to a live `PropertyChangedCom` allocated via `Box`.
+    unsafe {
+        (*this.cast::<PropertyChangedCom>())
+            .ref_count
+            .fetch_add(1, Ordering::Relaxed)
+            + 1
+    }
+}
+
+unsafe extern "system" fn property_changed_release(this: *mut c_void) -> u32 {
+    // SAFETY: `this` points to a live `PropertyChangedCom` allocated via `Box`.
+    unsafe {
+        let prev = (*this.cast::<PropertyChangedCom>())
+            .ref_count
+            .fetch_sub(1, Ordering::Release);
+        if prev == 1 {
+            fence(Ordering::Acquire);
+            drop(Box::from_raw(this.cast::<PropertyChangedCom>()));
+        }
+        prev - 1
+    }
+}
+
+unsafe extern "system" fn property_changed_handle(
+    this: *mut c_void,
+    sender: *mut c_void,
+    _: UIA_PROPERTY_ID,
+    _new_value: ManuallyDrop<VARIANT>,
+) -> HRESULT {
+    // SAFETY: `this` is a live `PropertyChangedCom`, `sender` is borrowed for
+    // the call duration, and `_new_value` is caller-owned (`ManuallyDrop`).
+    unsafe {
+        let sender: Ref<IUIAutomationElement> = std::mem::transmute_copy(&sender);
+        if sender.as_ref().is_some_and(|element| {
             element
                 .CachedAutomationId()
                 .is_ok_and(|id| id == "NotifyItemIcon")
         }) {
-            self.0.refresh();
+            (*this.cast::<PropertyChangedCom>()).signal.refresh();
         }
-        Ok(())
     }
+    S_OK
+}
+
+fn property_changed_handler(signal: Signal) -> IUIAutomationPropertyChangedEventHandler {
+    let com = Box::new(PropertyChangedCom {
+        vtable: &PROPERTY_CHANGED_VTBL,
+        ref_count: AtomicU32::new(1),
+        signal,
+    });
+    // SAFETY: `PropertyChangedCom` begins with `*const PropertyChangedVtbl` matching
+    // `IUIAutomationPropertyChangedEventHandler` and starts with `ref_count == 1`.
+    unsafe { IUIAutomationPropertyChangedEventHandler::from_raw(Box::into_raw(com).cast()) }
 }
 
 pub(super) struct Client {
@@ -74,7 +175,7 @@ impl Client {
                 root: None,
                 event_root: None,
                 handler: Changed(sender.clone()).into(),
-                property_handler: PropertyChanged(sender).into(),
+                property_handler: property_changed_handler(sender),
             })
         }
     }
@@ -364,5 +465,69 @@ mod tests {
         assert!(!contains(first_button, second_icon));
         assert!(!contains(first_button, overflow_icon));
         assert!(!contains(first_button, oversized_icon));
+    }
+
+    #[test]
+    fn property_changed_handler_does_not_drop_caller_owned_bstr_variant() {
+        use std::sync::{Arc, atomic::AtomicBool, mpsc};
+
+        let (tx, _rx) = mpsc::sync_channel(1);
+        let signal = Signal {
+            sender: tx,
+            pending: Arc::new(AtomicBool::new(false)),
+        };
+        let handler = property_changed_handler(signal);
+        let raw = handler.as_raw();
+
+        // SAFETY: `raw` is a valid `PropertyChangedCom` pointer.
+        unsafe {
+            let vtbl = &*(*raw.cast::<*const PropertyChangedVtbl>());
+
+            // QueryInterface checks.
+            let mut unknown = ptr::null_mut();
+            assert_eq!(
+                (vtbl.base.QueryInterface)(raw, &IUnknown::IID, &mut unknown),
+                S_OK
+            );
+            assert_eq!(unknown, raw);
+            (vtbl.base.Release)(unknown);
+
+            let mut iface = ptr::null_mut();
+            assert_eq!(
+                (vtbl.base.QueryInterface)(
+                    raw,
+                    &IUIAutomationPropertyChangedEventHandler::IID,
+                    &mut iface,
+                ),
+                S_OK
+            );
+            assert_eq!(iface, raw);
+            (vtbl.base.Release)(iface);
+
+            let mut missing = raw;
+            let bogus = GUID::from_u128(0x1234_5678_9abc_def0_1234_5678_9abc_def0);
+            assert_eq!(
+                (vtbl.base.QueryInterface)(raw, &bogus, &mut missing),
+                E_NOINTERFACE
+            );
+            assert!(missing.is_null());
+            assert_eq!(
+                (vtbl.base.QueryInterface)(raw, &IUnknown::IID, ptr::null_mut()),
+                E_NOINTERFACE
+            );
+
+            // Simulate UIAutomationCore passing a caller-owned [in] BSTR VARIANT by value.
+            let owner = VARIANT::from("Task Manager Tooltip");
+            let borrowed = ManuallyDrop::new(ptr::read(&raw const owner));
+            let hr = (vtbl.handle_property_changed_event)(
+                raw,
+                ptr::null_mut(),
+                UIA_NamePropertyId,
+                borrowed,
+            );
+            assert_eq!(hr, S_OK);
+            // If the callback had called VariantClear, dropping `owner` here would double-free.
+            drop(owner);
+        }
     }
 }
