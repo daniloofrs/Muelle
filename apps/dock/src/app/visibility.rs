@@ -290,7 +290,7 @@ impl App {
             Some("botón del ratón pulsado")
         } else if monitor_at(point).is_none_or(|monitor| monitor.screen != screen) {
             Some("el puntero ya no está en esa pantalla")
-        } else if tracker::foreground_is_fullscreen(screen) {
+        } else if tracker::screen_has_fullscreen(screen) {
             Some("pantalla completa")
         } else {
             None
@@ -450,13 +450,13 @@ impl App {
         let Some(monitor) = primary_monitor() else {
             return Ok(());
         };
-        let bar_fullscreen = tracker::foreground_is_fullscreen(monitor.screen);
+        let bar_fullscreen = tracker::screen_has_fullscreen(monitor.screen);
         let mut mirror_fullscreen = false;
         let fullscreen = self.dock_monitor().map_or(bar_fullscreen, |dock| {
             if dock.screen == monitor.screen {
                 bar_fullscreen
             } else {
-                tracker::foreground_is_fullscreen(dock.screen)
+                tracker::screen_has_fullscreen(dock.screen)
             }
         });
         if let Some(bar) = &mut self.menubar {
@@ -485,7 +485,7 @@ impl App {
             .then(|| tracker::visible_rect(front))
             .flatten();
             for (display, mirror) in bar.mirrors_mut() {
-                let full = tracker::foreground_is_fullscreen(display);
+                let full = tracker::screen_has_fullscreen(display);
                 mirror_fullscreen |= full;
                 let result = mirror.set_visible(!full).and_then(|()| {
                     mirror.set_covered(

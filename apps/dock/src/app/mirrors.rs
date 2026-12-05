@@ -450,7 +450,7 @@ impl App {
 
         let mut changed = false;
         for mirror in &mut self.mirrors {
-            let fullscreen = tracker::foreground_is_fullscreen(mirror.screen);
+            let fullscreen = tracker::screen_has_fullscreen(mirror.screen);
             if fullscreen != mirror.fullscreen {
                 mirror.fullscreen = fullscreen;
                 changed = true;

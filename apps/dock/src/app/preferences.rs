@@ -372,7 +372,7 @@ impl App {
                 .and_then(|()| bar.set_widgets(&self.gfx, widgets))
                 .and_then(|()| {
                     let covered = primary_monitor()
-                        .is_some_and(|monitor| tracker::foreground_is_fullscreen(monitor.screen));
+                        .is_some_and(|monitor| tracker::screen_has_fullscreen(monitor.screen));
                     bar.set_visible(!covered)
                 })
                 .and_then(|()| {
