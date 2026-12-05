@@ -510,7 +510,7 @@ impl Gfx {
         // SAFETY: Strings and structures passed to each call remain alive for its duration.
         let (layout, metrics) = unsafe {
             let format = self.dwrite.CreateTextFormat(
-                text_font(),
+                text_font(&self.dwrite),
                 None,
                 DWRITE_FONT_WEIGHT_MEDIUM,
                 DWRITE_FONT_STYLE_NORMAL,
@@ -757,7 +757,7 @@ impl Gfx {
         // SAFETY: The string and the format live through each call.
         unsafe {
             let format = self.dwrite.CreateTextFormat(
-                text_font(),
+                text_font(&self.dwrite),
                 None,
                 DWRITE_FONT_WEIGHT_SEMI_BOLD,
                 DWRITE_FONT_STYLE_NORMAL,
@@ -793,7 +793,7 @@ impl Gfx {
         // SAFETY: Strings and structures passed to each call remain alive for its duration.
         let (layout, metrics) = unsafe {
             let format = self.dwrite.CreateTextFormat(
-                text_font(),
+                text_font(&self.dwrite),
                 None,
                 DWRITE_FONT_WEIGHT_MEDIUM,
                 DWRITE_FONT_STYLE_NORMAL,
@@ -862,7 +862,7 @@ impl Gfx {
         // SAFETY: Strings and structures passed to each call remain alive for its duration.
         let layout = unsafe {
             let format = self.dwrite.CreateTextFormat(
-                text_font(),
+                text_font(&self.dwrite),
                 None,
                 DWRITE_FONT_WEIGHT_SEMI_BOLD,
                 DWRITE_FONT_STYLE_NORMAL,
@@ -1167,7 +1167,7 @@ impl Gfx {
         // SAFETY: Strings and structures passed to each call remain alive for its duration.
         let (layout, metrics) = unsafe {
             let format = self.dwrite.CreateTextFormat(
-                text_font(),
+                text_font(&self.dwrite),
                 None,
                 weight,
                 DWRITE_FONT_STYLE_NORMAL,
@@ -1577,13 +1577,42 @@ fn draw_image_in(
     Ok(())
 }
 
-/// The interface font: Segoe UI Variable on Windows 11, Segoe UI on
-/// Windows 10, which does not have it.
-fn text_font() -> windows::core::PCWSTR {
-    if muelle_shell::system::is_windows_11() {
-        w!("Segoe UI Variable Text")
-    } else {
-        w!("Segoe UI")
+/// Whether a font family is registered in DirectWrite's system font collection.
+fn font_installed(dwrite: &IDWriteFactory, family: windows::core::PCWSTR) -> bool {
+    let mut collection = None;
+    // SAFETY: DirectWrite writes an owning `IDWriteFontCollection` into `collection`.
+    if unsafe { dwrite.GetSystemFontCollection(&mut collection, false) }.is_err() {
+        return false;
+    }
+    let Some(collection) = collection else {
+        return false;
+    };
+    let mut index = 0u32;
+    let mut exists = windows::core::BOOL::default();
+    // SAFETY: `family` is a valid null-terminated UTF-16 string and outputs live on the stack.
+    unsafe { collection.FindFamilyName(family, &mut index, &mut exists) }.is_ok()
+        && exists.as_bool()
+}
+
+/// The interface font: Apple's SF Pro Text / SF Pro Display when installed,
+/// falling back to Segoe UI Variable on Windows 11 or Segoe UI on Windows 10.
+fn text_font(dwrite: &IDWriteFactory) -> windows::core::PCWSTR {
+    static CHOICE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    match *CHOICE.get_or_init(|| {
+        if font_installed(dwrite, w!("SF Pro Text")) {
+            0
+        } else if font_installed(dwrite, w!("SF Pro Display")) {
+            1
+        } else if muelle_shell::system::is_windows_11() {
+            2
+        } else {
+            3
+        }
+    }) {
+        0 => w!("SF Pro Text"),
+        1 => w!("SF Pro Display"),
+        2 => w!("Segoe UI Variable Text"),
+        _ => w!("Segoe UI"),
     }
 }
 
@@ -1685,5 +1714,23 @@ impl Ink {
             Self::Dark => rgb(0.0, 0.0, 0.0, 0.5),
             Self::Light => rgb(1.0, 1.0, 1.0, 0.55),
         }
+    }
+}
+
+#[cfg(test)]
+mod font_tests {
+    use super::*;
+
+    #[test]
+    fn text_font_resolves_installed_family_and_rejects_missing_font() -> Result<()> {
+        // SAFETY: Read-only shared DirectWrite factory lookup.
+        let dwrite: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
+        assert!(!font_installed(&dwrite, w!("NonExistentMuelleFont12345")));
+        let chosen = unsafe { text_font(&dwrite).to_string()? };
+        assert!(matches!(
+            chosen.as_str(),
+            "SF Pro Text" | "SF Pro Display" | "Segoe UI Variable Text" | "Segoe UI"
+        ));
+        Ok(())
     }
 }
