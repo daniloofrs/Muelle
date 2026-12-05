@@ -2,24 +2,33 @@
 
 use anyhow::Result;
 use windows::{
-    UI::Composition::{CompositionBackdropBrush, ContainerVisual, SpriteVisual},
+    UI::Composition::{
+        CompositionBackdropBrush, CompositionEffectBrush, ContainerVisual, SpriteVisual,
+    },
     core::Interface,
 };
 
-use super::Gfx;
+use super::{Gfx, liquid_glass::BACKDROP_PARAM};
 
 impl Gfx {
     /// Rebinds only existing host backdrop brushes, including nested popup
-    /// surfaces. All backdrop brushes in Muelle are host brushes. Solid themes
+    /// surfaces and Direct2D Liquid Glass effect brushes. Solid themes
     /// allocate no replacement brushes. Called only on a change event.
     pub fn refresh_backdrops(&self, root: &ContainerVisual) -> Result<usize> {
         let mut refreshed = 0;
         if let Ok(sprite) = root.cast::<SpriteVisual>()
             && let Ok(brush) = sprite.Brush()
-            && brush.cast::<CompositionBackdropBrush>().is_ok()
         {
-            sprite.SetBrush(&self.compositor.CreateHostBackdropBrush()?)?;
-            refreshed += 1;
+            if brush.cast::<CompositionBackdropBrush>().is_ok() {
+                sprite.SetBrush(&self.compositor.CreateHostBackdropBrush()?)?;
+                refreshed += 1;
+            } else if let Ok(effect) = brush.cast::<CompositionEffectBrush>() {
+                effect.SetSourceParameter(
+                    BACKDROP_PARAM,
+                    &self.compositor.CreateHostBackdropBrush()?,
+                )?;
+                refreshed += 1;
+            }
         }
         for child in root.Children()? {
             if let Ok(container) = child.cast::<ContainerVisual>() {
@@ -86,6 +95,20 @@ mod tests {
         popup.Children()?.Remove(&background)?;
         assert_eq!(gfx.refresh_backdrops(&root)?, 0);
         assert_eq!(icon.Brush()?, color.cast()?);
+        let effect = c.CreateSpriteVisual()?;
+        let effect_brush = gfx.liquid_glass_brush(
+            12.0,
+            1.35,
+            Color {
+                A: 45,
+                R: 16,
+                G: 16,
+                B: 16,
+            },
+        )?;
+        effect.SetBrush(&effect_brush)?;
+        popup.Children()?.InsertAtBottom(&effect)?;
+        assert_eq!(gfx.refresh_backdrops(&root)?, 1);
         Ok(())
     }
 }
