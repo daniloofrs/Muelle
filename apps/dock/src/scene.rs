@@ -52,16 +52,6 @@ pub struct Theme {
     indicator: Color,
 }
 
-/// Highlights at opposing edges and a quiet centre approximate curved glass.
-/// These compositor stops are allocated only when a surface is built.
-const LENS_COATING: [(f32, Color); 5] = [
-    (0.0, rgba(255, 255, 255, 28)),
-    (0.18, rgba(255, 255, 255, 6)),
-    (0.50, rgba(255, 255, 255, 0)),
-    (0.84, rgba(255, 255, 255, 4)),
-    (1.0, rgba(255, 255, 255, 18)),
-];
-
 impl Theme {
     pub fn group_style(self) -> crate::gfx::GroupStyle {
         crate::gfx::GroupStyle {
@@ -101,9 +91,9 @@ impl Theme {
             (Material::Frosted, false) => pick(rgba(34, 38, 46, 144), rgba(40, 44, 52, 255)),
             (Material::Clear, _) => pick(rgba(255, 255, 255, 14), rgba(38, 40, 46, 255)),
             (Material::LiquidGlass, true) => {
-                pick(rgba(245, 249, 255, 26), rgba(230, 234, 240, 255))
+                pick(rgba(255, 255, 255, 37), rgba(230, 234, 240, 255))
             }
-            (Material::LiquidGlass, false) => pick(rgba(28, 34, 44, 38), rgba(34, 40, 50, 255)),
+            (Material::LiquidGlass, false) => pick(rgba(16, 16, 16, 45), rgba(34, 40, 50, 255)),
         };
         let (sheen, rim) = match (material, light) {
             (Material::Standard, _) => (38, [150, 40, 30, 105]),
@@ -112,8 +102,8 @@ impl Theme {
             // All the light is on the edge, like a lens.
             (Material::Clear, _) => (56, [235, 80, 60, 190]),
             (Material::LiquidGlass, _) if !glass => (0, [100, 30, 25, 70]),
-            (Material::LiquidGlass, true) => (34, [220, 80, 32, 170]),
-            (Material::LiquidGlass, false) => (22, [180, 62, 28, 140]),
+            (Material::LiquidGlass, true) => (0, [245, 80, 40, 165]),
+            (Material::LiquidGlass, false) => (0, [245, 64, 32, 144]),
         };
         let panel_tint = match (material, light) {
             // A single translucent coating over the native blur. Do not add
@@ -163,9 +153,9 @@ impl Theme {
             (Material::Frosted, false) => pick(rgba(28, 32, 40, 184), rgba(38, 42, 50, 255)),
             (Material::Clear, _) => pick(rgba(0, 0, 0, 38), rgba(30, 32, 38, 255)),
             (Material::LiquidGlass, true) => {
-                pick(rgba(245, 249, 255, 112), rgba(236, 240, 246, 255))
+                pick(rgba(255, 255, 255, 76), rgba(236, 240, 246, 255))
             }
-            (Material::LiquidGlass, false) => pick(rgba(22, 28, 38, 136), rgba(30, 36, 46, 255)),
+            (Material::LiquidGlass, false) => pick(rgba(16, 16, 16, 92), rgba(30, 36, 46, 255)),
         };
         Self {
             tint,
@@ -179,26 +169,24 @@ impl Theme {
         self.fills_on(gfx, DockEdge::Bottom)
     }
 
-    fn fills_on(&self, gfx: &Gfx, edge: DockEdge) -> Result<Vec<CompositionBrush>> {
+    fn fills_on(&self, gfx: &Gfx, _edge: DockEdge) -> Result<Vec<CompositionBrush>> {
         let c = &gfx.compositor;
-        // Leave room for GlassSurface's sheen too, so building it never grows
-        // the buffer after adding the optional coating.
-        let mut fills = Vec::with_capacity(4);
+        let mut fills = Vec::with_capacity(3);
+        if self.lens {
+            let (blur, saturation) = if self.light {
+                (10.0, 1.30)
+            } else {
+                (12.0, 1.35)
+            };
+            if let Ok(effect) = gfx.liquid_glass_brush(blur, saturation, self.tint) {
+                fills.push(effect.cast()?);
+                return Ok(fills);
+            }
+        }
         if self.glass {
             fills.push(c.CreateHostBackdropBrush()?.cast()?);
         }
         fills.push(c.CreateColorBrushWithColor(self.tint)?.cast()?);
-        if self.lens {
-            let coating = c.CreateLinearGradientBrush()?;
-            let (start, end) = reflection_axis(edge);
-            coating.SetStartPoint(start)?;
-            coating.SetEndPoint(end)?;
-            let stops = coating.ColorStops()?;
-            for (at, color) in LENS_COATING {
-                stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, color)?)?;
-            }
-            fills.push(coating.cast()?);
-        }
         Ok(fills)
     }
 
@@ -229,7 +217,11 @@ impl Theme {
         radius: f32,
         scale: f32,
     ) -> Result<ContainerVisual> {
-        let stroke = scale.max(1.0);
+        let stroke = if self.lens {
+            (2.0 * scale).round().max(1.0)
+        } else {
+            scale.max(1.0)
+        };
         let panel = Self {
             tint: self.panel_tint,
             // Keep the native blur visible without a second milky coating.
@@ -297,7 +289,12 @@ impl GlassSurface {
         rim_brush.SetEndPoint(v2(1.0, 1.0))?;
         rim_brush.SetInterpolationSpace(CompositionColorSpace::RgbLinear)?;
         let stops = rim_brush.ColorStops()?;
-        for (at, alpha) in [0.0, 0.35, 0.65, 1.0].into_iter().zip(theme.rim) {
+        let stop_positions = if theme.lens {
+            [0.0, 0.4, 0.6, 1.0]
+        } else {
+            [0.0, 0.35, 0.65, 1.0]
+        };
+        for (at, alpha) in stop_positions.into_iter().zip(theme.rim) {
             stops.Append(
                 &c.CreateColorGradientStopWithOffsetAndColor(at, rgba(255, 255, 255, alpha))?,
             )?;
@@ -877,7 +874,11 @@ impl Scene {
         shadow_host.SetShadow(&shadow)?;
         layers.InsertAtTop(&shadow_host)?;
 
-        let stroke = scale.max(1.0);
+        let stroke = if theme.lens {
+            (2.0 * scale).round().max(1.0)
+        } else {
+            scale.max(1.0)
+        };
         let GlassSurface {
             glass,
             outline,

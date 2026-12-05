@@ -188,7 +188,7 @@ fn disabling_transparency_keeps_every_palette_opaque_including_clear() {
 fn glass_materials_build_bounded_backdrop_layers_only_when_windows_allows_them() -> Result<()> {
     use windows::{
         UI::Composition::{
-            CompositionBackdropBrush, CompositionColorBrush, CompositionLinearGradientBrush,
+            CompositionBackdropBrush, CompositionColorBrush, CompositionEffectBrush,
         },
         Win32::System::WinRT::{
             CreateDispatcherQueueController, DQTAT_COM_STA, DQTYPE_THREAD_CURRENT,
@@ -229,30 +229,26 @@ fn glass_materials_build_bounded_backdrop_layers_only_when_windows_allows_them()
                     Theme::for_popup_look(look),
                 ] {
                     let fills = theme.fills(&gfx)?;
+                    let lens = material == Material::LiquidGlass && glass;
+                    let effects = fills
+                        .iter()
+                        .filter(|brush| brush.cast::<CompositionEffectBrush>().is_ok())
+                        .count();
                     let backdrops = fills
                         .iter()
                         .filter(|brush| brush.cast::<CompositionBackdropBrush>().is_ok())
                         .count();
-                    assert_eq!(backdrops, usize::from(glass));
-                    let tint = fills[usize::from(glass)]
-                        .cast::<CompositionColorBrush>()?
-                        .Color()?;
-                    assert_eq!(tint, theme.tint);
-                    assert_eq!(tint.A == 255, !glass);
-                    let lens = material == Material::LiquidGlass && glass;
-                    assert_eq!(fills.len(), 1 + usize::from(glass) + usize::from(lens));
                     if lens {
-                        let coating = fills[2].cast::<CompositionLinearGradientBrush>()?;
-                        assert_eq!(coating.ColorStops()?.Size()? as usize, LENS_COATING.len());
-                        assert_eq!(coating.EndPoint()?, v2(0.0, 1.0));
-                        for (edge, start, end) in [
-                            (DockEdge::Left, v2(1.0, 0.0), v2(0.0, 0.0)),
-                            (DockEdge::Right, v2(0.0, 0.0), v2(1.0, 0.0)),
-                        ] {
-                            let fills = theme.fills_on(&gfx, edge)?;
-                            let coating = fills[2].cast::<CompositionLinearGradientBrush>()?;
-                            assert_eq!((coating.StartPoint()?, coating.EndPoint()?), (start, end));
-                        }
+                        assert_eq!(effects, 1);
+                        assert_eq!(fills.len(), 1);
+                    } else {
+                        assert_eq!(backdrops, usize::from(glass));
+                        let tint = fills[usize::from(glass)]
+                            .cast::<CompositionColorBrush>()?
+                            .Color()?;
+                        assert_eq!(tint, theme.tint);
+                        assert_eq!(tint.A == 255, !glass);
+                        assert_eq!(fills.len(), 1 + usize::from(glass));
                     }
                     // Build the real clipped surface as well as its brushes. This
                     // catches unsupported compositor calls without touching the desktop.
@@ -260,24 +256,33 @@ fn glass_materials_build_bounded_backdrop_layers_only_when_windows_allows_them()
                     assert_eq!(panel.Children()?.Count()?, 2);
                     let mut brushes = Vec::new();
                     panel_brushes(&panel, &mut brushes)?;
-                    assert_eq!(
-                        brushes
-                            .iter()
-                            .filter(|b| b.cast::<CompositionBackdropBrush>().is_ok())
-                            .count(),
-                        usize::from(glass),
-                        "real panels must use the native backdrop directly"
-                    );
+                    let panel_effects = brushes
+                        .iter()
+                        .filter(|b| b.cast::<CompositionEffectBrush>().is_ok())
+                        .count();
+                    let panel_backdrops = brushes
+                        .iter()
+                        .filter(|b| b.cast::<CompositionBackdropBrush>().is_ok())
+                        .count();
                     let tints: Vec<_> = brushes
                         .iter()
                         .filter_map(|b| b.cast::<CompositionColorBrush>().ok())
                         .collect();
-                    assert_eq!(tints.len(), 1, "do not compound translucent tints");
-                    assert_eq!(tints[0].Color()?, theme.panel_tint);
-                    assert_eq!(
-                        brushes.len(),
-                        usize::from(glass) + 1 + 2 * usize::from(lens)
-                    );
+                    if lens {
+                        assert_eq!(panel_effects, 1);
+                        assert_eq!(panel_backdrops, 0);
+                        assert!(tints.is_empty());
+                        assert_eq!(brushes.len(), 1);
+                    } else {
+                        assert_eq!(
+                            panel_backdrops,
+                            usize::from(glass),
+                            "real panels must use the native backdrop directly"
+                        );
+                        assert_eq!(tints.len(), 1, "do not compound translucent tints");
+                        assert_eq!(tints[0].Color()?, theme.panel_tint);
+                        assert_eq!(brushes.len(), usize::from(glass) + 1);
+                    }
                 }
             }
         }
@@ -303,7 +308,7 @@ fn liquid_glass_has_a_quieter_centre_and_readable_panels_in_both_palettes() {
         assert!(liquid.panel_tint.A < frosted.panel_tint.A);
         assert!(liquid.lens && Theme::for_bar(look).lens);
         assert!(!frosted.lens);
-        assert!(u16::from(LENS_COATING[0].1.A) + u16::from(liquid.sheen) <= 110);
-        assert_eq!(LENS_COATING[2].1.A, 0);
+        assert_eq!(liquid.sheen, 0);
+        assert_eq!(liquid.rim[0], 245);
     }
 }
