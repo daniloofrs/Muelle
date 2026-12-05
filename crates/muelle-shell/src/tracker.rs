@@ -32,7 +32,8 @@ use windows::{
                 IsWindowVisible, IsZoomed, PostMessageW, SM_CXPADDEDBORDER, SM_CXSIZEFRAME,
                 SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
                 SetWindowPos, WINDOWPLACEMENT, WM_CLOSE, WPF_RESTORETOMAXIMIZED, WS_EX_APPWINDOW,
-                WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_MAXIMIZE, WS_THICKFRAME,
+                WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_MAXIMIZE,
+                WS_THICKFRAME,
             },
         },
     },
@@ -581,8 +582,11 @@ fn rect_matches_screen(rect: RECT, screen: RECT) -> bool {
         && (rect.bottom - screen.bottom).abs() <= 1
 }
 
-fn rects_intersect(a: RECT, b: RECT) -> bool {
-    a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+fn rects_overlap_substantially(a: RECT, b: RECT) -> bool {
+    const MIN_OVERLAP_PX: i32 = 16;
+    let width = a.right.min(b.right) - a.left.max(b.left);
+    let height = a.bottom.min(b.bottom) - a.top.max(b.top);
+    width > MIN_OVERLAP_PX && height > MIN_OVERLAP_PX
 }
 
 /// Returns `true` if `screen` currently has a visible top-most window filling
@@ -614,7 +618,7 @@ pub fn screen_has_fullscreen(screen: RECT) -> bool {
                 return BOOL(1);
             }
             let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
-            if ex_style & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) != 0 {
+            if ex_style & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0 | WS_EX_TRANSPARENT.0) != 0 {
                 return BOOL(1);
             }
             let mut pid = 0u32;
@@ -625,12 +629,13 @@ pub fn screen_has_fullscreen(screen: RECT) -> bool {
             if process_image(pid).is_some_and(|image| is_shell_overlay_host(&image)) {
                 return BOOL(1);
             }
-            let mut rect = RECT::default();
-            if GetWindowRect(hwnd, &mut rect).is_err()
-                || rect.right <= rect.left
-                || rect.bottom <= rect.top
-                || !rects_intersect(rect, walk.screen)
-            {
+            // Use the visible DWM frame so an adjacent monitor's maximized window
+            // (whose invisible 8px resize border bleeds into `walk.screen`) never
+            // hijacks Z-order detection for this display.
+            let Some(rect) = visible_rect(hwnd.0 as isize) else {
+                return BOOL(1);
+            };
+            if !rects_overlap_substantially(rect, walk.screen) {
                 return BOOL(1);
             }
             walk.fullscreen = fills_screen(hwnd, walk.screen);
@@ -1461,7 +1466,7 @@ mod tests {
     }
 
     #[test]
-    fn rects_intersect_treats_touching_monitors_as_disjoint() {
+    fn rects_overlap_substantially_ignores_adjacent_maximized_border_bleed() {
         let left_screen = RECT {
             left: 0,
             top: 0,
@@ -1474,8 +1479,19 @@ mod tests {
             right: 3840,
             bottom: 1080,
         };
-        assert!(!rects_intersect(left_screen, right_screen));
-        assert!(rects_intersect(
+        assert!(!rects_overlap_substantially(left_screen, right_screen));
+        // A maximized window on the right monitor bleeds 8px into the left monitor.
+        let right_maximized_with_border = RECT {
+            left: 1912,
+            top: -8,
+            right: 3848,
+            bottom: 1088,
+        };
+        assert!(!rects_overlap_substantially(
+            left_screen,
+            right_maximized_with_border,
+        ));
+        assert!(rects_overlap_substantially(
             left_screen,
             RECT {
                 left: 100,
@@ -1484,7 +1500,7 @@ mod tests {
                 bottom: 600,
             },
         ));
-        assert!(!rects_intersect(
+        assert!(!rects_overlap_substantially(
             left_screen,
             RECT {
                 left: 2000,
