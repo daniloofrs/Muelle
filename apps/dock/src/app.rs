@@ -172,6 +172,8 @@ const APP_BADGES_CHANGED: u32 = WM_APP + 14;
 /// The dock's first frame is on screen: the menu bar can start (see
 /// `App::start_menu_bar`).
 const MENU_BAR_START: u32 = WM_APP + 15;
+/// Posted by the guard when the UI responds again after a temporary pause.
+pub(crate) const RETAKE_TASKBAR: u32 = WM_APP + 16;
 /// Shows the dock's window anyway if that word never comes.
 const DOCK_MOVED_LIMIT: std::time::Duration = std::time::Duration::from_millis(400);
 const TASKBAR_PREFS_CHANGED: u32 = WM_APP + 10;

@@ -45,7 +45,7 @@ const DETACHED_PROCESS: u32 = 0x0000_0008;
 const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
 const HEALTH_INTERVAL_MS: u32 = 5_000;
-const PING_TIMEOUT_MS: u32 = 250;
+const PING_TIMEOUT_MS: u32 = 1_000;
 const MISSES_BEFORE_RESTORE: u8 = 4;
 /// About a minute in which its window exists but doesn't answer: the dock is
 /// replaced, not just covered for. A hung dock keeps its topmost windows, its
@@ -120,6 +120,8 @@ enum Verdict {
     Fine,
     /// Give the taskbar back while the dock may still recover by itself.
     RestoreTaskbar,
+    /// The UI answered again after `RestoreTaskbar`: reclaim the taskbar.
+    RetakeTaskbar,
     /// The hang has lasted too long: stop this dock.
     Replace,
 }
@@ -147,8 +149,13 @@ struct Health {
 impl Health {
     fn observe(&mut self, probe: Probe) -> Verdict {
         if probe == Probe::Answered {
+            let was_restored = self.restored;
             *self = Self::default();
-            return Verdict::Fine;
+            return if was_restored {
+                Verdict::RetakeTaskbar
+            } else {
+                Verdict::Fine
+            };
         }
         self.missed = self.missed.saturating_add(1);
         self.hung = if probe == Probe::Hung {
@@ -367,6 +374,22 @@ fn watch(pid: u32, process: HANDLE, recovery: HANDLE, recovered: bool) -> Result
         }
         match health.observe(probe(pid)) {
             Verdict::Fine => {}
+            Verdict::RetakeTaskbar => {
+                muelle_shell::log::line(
+                    "la interfaz volvió a responder; se recupera la barra de Muelle",
+                );
+                if let Some(window) = dock_window(pid) {
+                    // SAFETY: Scalar-only notification to the dock's UI window.
+                    unsafe {
+                        let _ = PostMessageW(
+                            Some(window),
+                            crate::app::RETAKE_TASKBAR,
+                            WPARAM(0),
+                            LPARAM(0),
+                        );
+                    }
+                }
+            }
             Verdict::RestoreTaskbar => {
                 muelle_shell::log::line(
                     "la interfaz dejó de responder; se restaura la barra de Windows",
@@ -408,16 +431,24 @@ fn debugger_attached(process: HANDLE) -> bool {
     present.as_bool()
 }
 
+fn dock_window(pid: u32) -> Option<windows::Win32::Foundation::HWND> {
+    // SAFETY: Read-only window lookup and process-ID check.
+    unsafe {
+        let Ok(window) = FindWindowW(DOCK_WINDOW_CLASS, None) else {
+            return None;
+        };
+        let mut owner = 0u32;
+        GetWindowThreadProcessId(window, Some(&mut owner));
+        (owner == pid).then_some(window)
+    }
+}
+
 /// Only the parent's process handle can be terminated. Try ordinary window
 /// close first; a wedged renderer, destructor or Explorer worker has a deadline.
 fn stop_dock(pid: u32, process: HANDLE, timeout: u32) -> Result<bool> {
     unsafe {
-        if let Ok(window) = FindWindowW(DOCK_WINDOW_CLASS, None) {
-            let mut owner = 0;
-            GetWindowThreadProcessId(window, Some(&mut owner));
-            if owner == pid {
-                let _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0));
-            }
+        if let Some(window) = dock_window(pid) {
+            let _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0));
         }
         match WaitForSingleObject(process, timeout) {
             WAIT_OBJECT_0 => Ok(true),
@@ -438,17 +469,12 @@ fn stop_dock(pid: u32, process: HANDLE, timeout: u32) -> Result<bool> {
 }
 
 fn probe(pid: u32) -> Probe {
+    let Some(window) = dock_window(pid) else {
+        return Probe::NoWindow;
+    };
     // SAFETY: The scalar-only health message runs on the dock's UI thread.
     // The timeout bounds an unresponsive peer; no COM call crosses threads.
     unsafe {
-        let Ok(window) = FindWindowW(DOCK_WINDOW_CLASS, None) else {
-            return Probe::NoWindow;
-        };
-        let mut owner = 0u32;
-        GetWindowThreadProcessId(window, Some(&mut owner));
-        if owner != pid {
-            return Probe::NoWindow;
-        }
         let answered = SendMessageTimeoutW(
             window,
             crate::app::HEALTH_CHECK,
@@ -665,11 +691,31 @@ mod tests {
         }
         assert_eq!(health.observe(Probe::Hung), Verdict::RestoreTaskbar);
         assert_eq!(health.observe(Probe::Hung), Verdict::Fine);
+        assert_eq!(health.observe(Probe::Answered), Verdict::RetakeTaskbar);
         assert_eq!(health.observe(Probe::Answered), Verdict::Fine);
         for _ in 0..3 {
             assert_eq!(health.observe(Probe::Hung), Verdict::Fine);
         }
         assert_eq!(health.observe(Probe::Hung), Verdict::RestoreTaskbar);
+    }
+
+    #[test]
+    fn ping_timeout_tolerates_modern_standby_wake() {
+        const { assert!(PING_TIMEOUT_MS >= 1_000) };
+    }
+
+    #[test]
+    fn repeated_sleep_hang_and_recovery_cycles_emit_exact_transitions() {
+        let mut health = Health::default();
+        for _ in 0..2 {
+            for _ in 0..(MISSES_BEFORE_RESTORE - 1) {
+                assert_eq!(health.observe(Probe::Hung), Verdict::Fine);
+            }
+            assert_eq!(health.observe(Probe::Hung), Verdict::RestoreTaskbar);
+            assert_eq!(health.observe(Probe::Hung), Verdict::Fine);
+            assert_eq!(health.observe(Probe::Answered), Verdict::RetakeTaskbar);
+            assert_eq!(health.observe(Probe::Answered), Verdict::Fine);
+        }
     }
 
     #[test]
@@ -695,6 +741,7 @@ mod tests {
             1
         );
         // A dock that answers again starts over: no replacement is pending.
+        assert_eq!(health.observe(Probe::Answered), Verdict::RetakeTaskbar);
         assert_eq!(health.observe(Probe::Answered), Verdict::Fine);
         for _ in 1..MISSES_BEFORE_RESTORE {
             assert_eq!(health.observe(Probe::Hung), Verdict::Fine);
