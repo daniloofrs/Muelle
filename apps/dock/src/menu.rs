@@ -1241,19 +1241,20 @@ mod tests {
         use crate::appearance::Material;
         use windows::{
             UI::Composition::{
-                CompositionBackdropBrush, CompositionColorBrush, CompositionLinearGradientBrush,
-                SpriteVisual,
+                CompositionBackdropBrush, CompositionColorBrush, CompositionEffectBrush,
+                CompositionLinearGradientBrush, SpriteVisual,
             },
             Win32::System::WinRT::{
                 CreateDispatcherQueueController, DQTAT_COM_STA, DQTYPE_THREAD_CURRENT,
                 DispatcherQueueOptions,
             },
         };
-        fn inspect(root: &ContainerVisual) -> Result<(usize, usize, Vec<Color>)> {
-            let (mut backdrop, mut gradients, mut colors) = (0, 0, Vec::new());
+        fn inspect(root: &ContainerVisual) -> Result<(usize, usize, usize, Vec<Color>)> {
+            let (mut effects, mut backdrop, mut gradients, mut colors) = (0, 0, 0, Vec::new());
             if let Ok(sprite) = root.cast::<SpriteVisual>()
                 && let Ok(brush) = sprite.Brush()
             {
+                effects += usize::from(brush.cast::<CompositionEffectBrush>().is_ok());
                 backdrop += usize::from(brush.cast::<CompositionBackdropBrush>().is_ok());
                 gradients += usize::from(brush.cast::<CompositionLinearGradientBrush>().is_ok());
                 if let Ok(color) = brush.cast::<CompositionColorBrush>() {
@@ -1262,13 +1263,14 @@ mod tests {
             }
             for child in root.Children()? {
                 if let Ok(container) = child.cast::<ContainerVisual>() {
-                    let (b, g, c) = inspect(&container)?;
+                    let (e, b, g, c) = inspect(&container)?;
+                    effects += e;
                     backdrop += b;
                     gradients += g;
                     colors.extend(c);
                 }
             }
-            Ok((backdrop, gradients, colors))
+            Ok((effects, backdrop, gradients, colors))
         }
         let _queue = unsafe {
             CreateDispatcherQueueController(DispatcherQueueOptions {
@@ -1297,23 +1299,26 @@ mod tests {
                             scale,
                         )?;
                         assert_eq!(root.Children()?.Count()?, 1);
-                        let (backdrops, gradients, colors) = inspect(&root)?;
-                        assert_eq!(backdrops, usize::from(glass.has_backdrop()));
-                        assert_eq!(
-                            gradients,
-                            2 * usize::from(
-                                material == Material::LiquidGlass && glass.is_translucent()
-                            )
-                        );
-                        assert_eq!(colors.len(), 1);
-                        assert_eq!(colors[0].A == 255, !glass.is_translucent());
-                        let expected = Theme::for_popup_look(look)
-                            .fills(&gfx)?
-                            .into_iter()
-                            .find_map(|brush| brush.cast::<CompositionColorBrush>().ok())
-                            .ok_or_else(|| anyhow::anyhow!("missing shared panel tint"))?
-                            .Color()?;
-                        assert_eq!(colors[0], expected);
+                        let (effects, backdrops, gradients, colors) = inspect(&root)?;
+                        if material == Material::LiquidGlass && glass.has_backdrop() {
+                            assert_eq!(effects, 1);
+                            assert_eq!(backdrops, 0);
+                            assert_eq!(gradients, 0);
+                            assert!(colors.is_empty());
+                        } else {
+                            assert_eq!(effects, 0);
+                            assert_eq!(backdrops, usize::from(glass.has_backdrop()));
+                            assert_eq!(gradients, 0);
+                            assert_eq!(colors.len(), 1);
+                            assert_eq!(colors[0].A == 255, !glass.is_translucent());
+                            let expected = Theme::for_popup_look(look)
+                                .fills(&gfx)?
+                                .into_iter()
+                                .find_map(|brush| brush.cast::<CompositionColorBrush>().ok())
+                                .ok_or_else(|| anyhow::anyhow!("missing shared panel tint"))?
+                                .Color()?;
+                            assert_eq!(colors[0], expected);
+                        }
                     }
                 }
             }

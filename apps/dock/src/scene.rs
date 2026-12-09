@@ -57,16 +57,6 @@ pub struct Theme {
     indicator: Color,
 }
 
-/// Highlights at opposing edges and a quiet centre approximate curved glass.
-/// These compositor stops are allocated only when a surface is built.
-const LENS_COATING: [(f32, Color); 5] = [
-    (0.0, rgba(255, 255, 255, 76)),
-    (0.22, rgba(255, 255, 255, 12)),
-    (0.48, rgba(255, 255, 255, 0)),
-    (0.76, rgba(0, 0, 0, 24)),
-    (1.0, rgba(255, 255, 255, 48)),
-];
-
 impl Theme {
     pub fn group_style(self) -> crate::gfx::GroupStyle {
         crate::gfx::GroupStyle {
@@ -120,8 +110,12 @@ impl Theme {
             // All the light is on the edge, like a lens.
             (Material::Clear, _) => (56, [235, 80, 60, 190]),
             (Material::LiquidGlass, _) if !translucent => (0, [100, 30, 25, 70]),
-            (Material::LiquidGlass, true) => (76, [245, 95, 25, 220]),
-            (Material::LiquidGlass, false) => (60, [220, 70, 20, 185]),
+            (Material::LiquidGlass, true) => {
+                (if glass.has_backdrop() { 0 } else { 76 }, [245, 95, 25, 220])
+            }
+            (Material::LiquidGlass, false) => {
+                (if glass.has_backdrop() { 0 } else { 60 }, [220, 70, 20, 185])
+            }
         };
         let panel_tint = match (material, light) {
             // A single translucent coating over the native blur. Do not add
@@ -138,7 +132,7 @@ impl Theme {
             light,
             glass,
             tint,
-            lens: material == Material::LiquidGlass && translucent,
+            lens: material == Material::LiquidGlass && glass.has_backdrop(),
             panel_tint,
             sheen,
             rim,
@@ -203,8 +197,19 @@ impl Theme {
         self.fills_on(gfx, DockEdge::Bottom)
     }
 
-    fn fills_on(&self, gfx: &Gfx, edge: DockEdge) -> Result<Vec<CompositionBrush>> {
+    fn fills_on(&self, gfx: &Gfx, _edge: DockEdge) -> Result<Vec<CompositionBrush>> {
         let c = &gfx.compositor;
+        if self.lens {
+            let (blur, saturation) = if self.light {
+                (10.0, 1.45)
+            } else {
+                (12.0, 1.35)
+            };
+            return Ok(vec![
+                gfx.liquid_glass_brush(blur, saturation, self.tint)?
+                    .cast()?,
+            ]);
+        }
         // Leave room for GlassSurface's sheen too, so building it never grows
         // the buffer after adding the optional coating.
         let mut fills = Vec::with_capacity(4);
@@ -212,17 +217,6 @@ impl Theme {
             fills.push(c.CreateHostBackdropBrush()?.cast()?);
         }
         fills.push(c.CreateColorBrushWithColor(self.tint)?.cast()?);
-        if self.lens {
-            let coating = c.CreateLinearGradientBrush()?;
-            let (start, end) = reflection_axis(edge);
-            coating.SetStartPoint(start)?;
-            coating.SetEndPoint(end)?;
-            let stops = coating.ColorStops()?;
-            for (at, color) in LENS_COATING {
-                stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, color)?)?;
-            }
-            fills.push(coating.cast()?);
-        }
         Ok(fills)
     }
 
@@ -353,10 +347,24 @@ impl GlassSurface {
         rim_brush.SetEndPoint(v2(1.0, 1.0))?;
         rim_brush.SetInterpolationSpace(CompositionColorSpace::RgbLinear)?;
         let stops = rim_brush.ColorStops()?;
-        for (at, alpha) in [0.0, 0.35, 0.65, 1.0].into_iter().zip(theme.rim) {
-            stops.Append(
-                &c.CreateColorGradientStopWithOffsetAndColor(at, rgba(255, 255, 255, alpha))?,
-            )?;
+        if theme.lens {
+            // Asymmetric OS26 specular reflection: bright top-left, dim middle, crisp bottom-right.
+            let lens_stops = [
+                (0.0, rgba(255, 255, 255, theme.rim[0])),
+                (0.25, rgba(255, 255, 255, theme.rim[1])),
+                (0.5, rgba(255, 255, 255, 10)),
+                (0.75, rgba(255, 255, 255, theme.rim[2])),
+                (1.0, rgba(255, 255, 255, theme.rim[3])),
+            ];
+            for (at, color) in lens_stops {
+                stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, color)?)?;
+            }
+        } else {
+            for (at, alpha) in [0.0, 0.35, 0.65, 1.0].into_iter().zip(theme.rim) {
+                stops.Append(
+                    &c.CreateColorGradientStopWithOffsetAndColor(at, rgba(255, 255, 255, alpha))?,
+                )?;
+            }
         }
         let rim_geometry = c.CreateRoundedRectangleGeometry()?;
         rim_geometry.SetOffset(v2(stroke / 2.0, stroke / 2.0))?;
