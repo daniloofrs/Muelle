@@ -333,17 +333,18 @@ impl Renderer {
                 apartmentType: DQTAT_COM_NONE,
             })?;
             let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            let ui_font = resolve_ui_font(&dwrite);
             let text = |family: PCWSTR, size: f32, weight: DWRITE_FONT_WEIGHT| {
                 make_format(&dwrite, family, size, weight)
             };
             let formats = Formats {
-                query: text(w!("Segoe UI"), 22.0, DWRITE_FONT_WEIGHT_LIGHT)?,
-                status: text(w!("Segoe UI"), 12.0, DWRITE_FONT_WEIGHT_NORMAL)?,
-                chip: text(w!("Segoe UI"), 11.5, DWRITE_FONT_WEIGHT_NORMAL)?,
-                header: text(w!("Segoe UI"), 11.5, DWRITE_FONT_WEIGHT_SEMI_BOLD)?,
-                name: text(w!("Segoe UI"), 14.5, DWRITE_FONT_WEIGHT_NORMAL)?,
-                detail: text(w!("Segoe UI"), 11.5, DWRITE_FONT_WEIGHT_NORMAL)?,
-                aside: text(w!("Segoe UI"), 11.5, DWRITE_FONT_WEIGHT_NORMAL)?,
+                query: text(ui_font, 22.0, DWRITE_FONT_WEIGHT_LIGHT)?,
+                status: text(ui_font, 12.0, DWRITE_FONT_WEIGHT_NORMAL)?,
+                chip: text(ui_font, 11.5, DWRITE_FONT_WEIGHT_NORMAL)?,
+                header: text(ui_font, 11.5, DWRITE_FONT_WEIGHT_SEMI_BOLD)?,
+                name: text(ui_font, 14.5, DWRITE_FONT_WEIGHT_NORMAL)?,
+                detail: text(ui_font, 11.5, DWRITE_FONT_WEIGHT_NORMAL)?,
+                aside: text(ui_font, 11.5, DWRITE_FONT_WEIGHT_NORMAL)?,
                 // Windows 10 has no Segoe Fluent Icons: its glyphs were boxes (#192).
                 glyph: text(icon_font(), 20.0, DWRITE_FONT_WEIGHT_NORMAL)?,
                 search_glyph: text(icon_font(), 22.0, DWRITE_FONT_WEIGHT_NORMAL)?,
@@ -615,6 +616,37 @@ fn make_format(
 }
 
 /// A format for wrapped text in the definition panel.
+fn font_installed(dwrite: &IDWriteFactory, family: PCWSTR) -> bool {
+    let mut collection = None;
+    if unsafe { dwrite.GetSystemFontCollection(&mut collection, false) }.is_err() {
+        return false;
+    }
+    let Some(collection) = collection else {
+        return false;
+    };
+    let mut index = 0u32;
+    let mut exists = windows::core::BOOL::default();
+    unsafe { collection.FindFamilyName(family, &mut index, &mut exists) }.is_ok()
+        && exists.as_bool()
+}
+
+fn resolve_ui_font(dwrite: &IDWriteFactory) -> PCWSTR {
+    static CHOICE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    match *CHOICE.get_or_init(|| {
+        if font_installed(dwrite, w!("SF Pro Text")) {
+            0
+        } else if font_installed(dwrite, w!("SF Pro Display")) {
+            1
+        } else {
+            2
+        }
+    }) {
+        0 => w!("SF Pro Text"),
+        1 => w!("SF Pro Display"),
+        _ => w!("Segoe UI"),
+    }
+}
+
 fn make_paragraph(
     dwrite: &IDWriteFactory,
     size: f32,
@@ -626,9 +658,10 @@ fn make_paragraph(
     } else {
         DWRITE_FONT_STYLE_NORMAL
     };
+    let ui_font = resolve_ui_font(dwrite);
     unsafe {
         dwrite.CreateTextFormat(
-            w!("Segoe UI"),
+            ui_font,
             None,
             weight,
             style,
@@ -1101,5 +1134,23 @@ mod tests {
         assert_eq!(translucent.rim.a, blurred.rim.a);
         assert_eq!(solid.background.a, 1.0);
         assert!(solid.rim.a < translucent.rim.a);
+    }
+}
+
+#[cfg(test)]
+mod font_tests {
+    use super::*;
+
+    #[test]
+    fn ui_font_resolves_sf_pro_or_segoe_fallback() -> Result<()> {
+        // SAFETY: Read-only shared DirectWrite factory lookup.
+        let dwrite: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
+        assert!(!font_installed(&dwrite, w!("NonExistentMuelleFont12345")));
+        let chosen = unsafe { resolve_ui_font(&dwrite).to_string()? };
+        assert!(matches!(
+            chosen.as_str(),
+            "SF Pro Text" | "SF Pro Display" | "Segoe UI"
+        ));
+        Ok(())
     }
 }
