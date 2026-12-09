@@ -667,6 +667,84 @@ fn fullscreen_owner_chain(mut hwnd: HWND, screen: RECT) -> bool {
     false
 }
 
+fn rect_matches_screen(rect: RECT, screen: RECT) -> bool {
+    (rect.left - screen.left).abs() <= 1
+        && (rect.top - screen.top).abs() <= 1
+        && (rect.right - screen.right).abs() <= 1
+        && (rect.bottom - screen.bottom).abs() <= 1
+}
+
+fn rects_overlap_substantially(a: RECT, b: RECT) -> bool {
+    const MIN_OVERLAP_PX: i32 = 16;
+    let width = a.right.min(b.right) - a.left.max(b.left);
+    let height = a.bottom.min(b.bottom) - a.top.max(b.top);
+    width > MIN_OVERLAP_PX && height > MIN_OVERLAP_PX
+}
+
+/// Returns `true` if `screen` currently has a visible top-most window filling
+/// the display (for example, a full-screen video on a secondary display while
+/// the user interacts with another monitor).
+#[must_use]
+pub fn screen_has_fullscreen(screen: RECT) -> bool {
+    if foreground_is_fullscreen(screen) {
+        return true;
+    }
+    struct Walk {
+        screen: RECT,
+        current_pid: u32,
+        fullscreen: bool,
+    }
+    unsafe extern "system" fn visit(hwnd: HWND, data: LPARAM) -> BOOL {
+        // SAFETY: `data` points to `Walk` on `screen_has_fullscreen`'s stack for the
+        // duration of `EnumWindows`.
+        let walk = unsafe { &mut *(data.0 as *mut Walk) };
+        // SAFETY: Read-only window queries on top-level windows in Z-order.
+        unsafe {
+            if hwnd.is_invalid()
+                || is_desktop(hwnd)
+                || is_task_switcher(hwnd)
+                || !IsWindowVisible(hwnd).as_bool()
+                || IsIconic(hwnd).as_bool()
+                || is_cloaked(hwnd)
+            {
+                return BOOL(1);
+            }
+            let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+            if ex_style & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0 | WS_EX_TRANSPARENT.0) != 0 {
+                return BOOL(1);
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid == walk.current_pid {
+                return BOOL(1);
+            }
+            if process_image(pid).is_some_and(|image| is_shell_overlay_host(&image)) {
+                return BOOL(1);
+            }
+            // Use the visible DWM frame so an adjacent monitor's maximized window
+            // (whose invisible 8px resize border bleeds into `walk.screen`) never
+            // hijacks Z-order detection for this display.
+            let Some(rect) = visible_rect(hwnd.0 as isize) else {
+                return BOOL(1);
+            };
+            if !rects_overlap_substantially(rect, walk.screen) {
+                return BOOL(1);
+            }
+            walk.fullscreen = fills_screen(hwnd, walk.screen);
+            BOOL(0)
+        }
+    }
+    // SAFETY: `EnumWindows` visits top-level windows in Z-order (top to bottom)
+    // synchronously on the calling thread.
+    let mut walk = Walk {
+        screen,
+        current_pid: unsafe { GetCurrentProcessId() },
+        fullscreen: false,
+    };
+    let _ = unsafe { EnumWindows(Some(visit), LPARAM((&raw mut walk) as isize)) };
+    walk.fullscreen
+}
+
 fn fills_screen(hwnd: HWND, screen: RECT) -> bool {
     // SAFETY: Read-only queries with stack outputs; none sends a synchronous
     // message to the app, so a hung player cannot block the dock here.
@@ -678,7 +756,9 @@ fn fills_screen(hwnd: HWND, screen: RECT) -> bool {
         // Browsers can draw their title bar inside the client area. When
         // normally maximized they still overflow the screen by the invisible
         // resize border; full-screen content fits the monitor itself.
-        if GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_MAXIMIZE.0 != 0 && rect != screen {
+        if GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_MAXIMIZE.0 != 0
+            && !rect_matches_screen(rect, screen)
+        {
             return false;
         }
         if GetClientRect(hwnd, &mut rect).is_err() {
@@ -1608,6 +1688,80 @@ mod tests {
         assert!(!is_own_executable(
             r"C:\Program Files\Muelle\muelle.exe",
             None
+        ));
+    }
+
+    #[test]
+    fn rect_matches_screen_allows_one_pixel_dpi_rounding() {
+        let screen = RECT {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        };
+        assert!(rect_matches_screen(screen, screen));
+        assert!(rect_matches_screen(
+            RECT {
+                left: 0,
+                top: 0,
+                right: 1921,
+                bottom: 1080,
+            },
+            screen,
+        ));
+        assert!(!rect_matches_screen(
+            RECT {
+                left: -8,
+                top: -8,
+                right: 1928,
+                bottom: 1088,
+            },
+            screen,
+        ));
+    }
+
+    #[test]
+    fn rects_overlap_substantially_ignores_adjacent_maximized_border_bleed() {
+        let left_screen = RECT {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        };
+        let right_screen = RECT {
+            left: 1920,
+            top: 0,
+            right: 3840,
+            bottom: 1080,
+        };
+        assert!(!rects_overlap_substantially(left_screen, right_screen));
+        let right_maximized_with_border = RECT {
+            left: 1912,
+            top: -8,
+            right: 3848,
+            bottom: 1088,
+        };
+        assert!(!rects_overlap_substantially(
+            left_screen,
+            right_maximized_with_border,
+        ));
+        assert!(rects_overlap_substantially(
+            left_screen,
+                RECT {
+                left: 100,
+                top: 100,
+                right: 800,
+                bottom: 600,
+            },
+        ));
+        assert!(!rects_overlap_substantially(
+            left_screen,
+            RECT {
+                left: 2000,
+                top: 100,
+                right: 2500,
+                bottom: 600,
+            },
         ));
     }
 }
