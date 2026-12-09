@@ -376,6 +376,8 @@ struct Look {
     held: Option<Action>,
     /// The file of the user's picture, while one is loaded.
     picture: Option<String>,
+    /// Pointer is currently hovering over the battery icon.
+    battery_hover: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -954,6 +956,8 @@ pub struct MenuBar {
     active_display: Option<RECT>,
     /// Tracks whether `INPUT_TIMER` is currently armed on this window.
     input_timer_active: bool,
+    /// Pointer is currently hovering over the battery icon.
+    battery_hover: bool,
 }
 
 /// What a copy of the bar on another display needs of its own.

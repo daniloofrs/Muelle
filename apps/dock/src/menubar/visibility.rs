@@ -62,6 +62,10 @@ impl MenuBar {
         if !inside && self.panel.is_some() {
             self.dismiss_island(gfx)?;
         }
+        if !inside && self.battery_hover {
+            self.battery_hover = false;
+            self.refresh(gfx)?;
+        }
         if !self.auto_hide || self.revealed == inside {
             return Ok(());
         }
@@ -286,6 +290,15 @@ impl MenuBar {
             self.hover(gfx, true)?;
         } else if !within_bar && !within_panel {
             self.hover(gfx, false)?;
+        } else if self.battery_hover {
+            // SAFETY: Read-only hit check when another window covers the bar.
+            let over_bar = unsafe {
+                windows::Win32::UI::WindowsAndMessaging::WindowFromPoint(point) == self.hwnd
+            };
+            if !over_bar {
+                self.battery_hover = false;
+                self.refresh(gfx)?;
+            }
         }
         Ok(())
     }
@@ -327,6 +340,30 @@ impl MenuBar {
             self.catch_closing_panel(gfx)?;
         }
         self.update_island_hover(x, y)?;
+        let bar_height = (self.bounds.bottom - self.bounds.top) as f32;
+        let over_battery = !self.status.battery_percentage
+            && y >= 0.0
+            && y < bar_height
+            && self
+                .zones
+                .iter()
+                .any(|(left, right, action)| {
+                    *action == super::Action::Power && x >= *left && x < *right
+                });
+        if over_battery != self.battery_hover {
+            self.battery_hover = over_battery;
+            if over_battery {
+                let mut track = TRACKMOUSEEVENT {
+                    cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE,
+                    hwndTrack: self.hwnd,
+                    dwHoverTime: 0,
+                };
+                // SAFETY: `track` describes our live window.
+                unsafe { TrackMouseEvent(&mut track)? };
+            }
+            self.refresh(gfx)?;
+        }
         self.hover(gfx, true)
     }
 

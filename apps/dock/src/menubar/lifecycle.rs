@@ -279,6 +279,7 @@ impl MenuBar {
             mirrors: Vec::new(),
             active_display: None,
             input_timer_active: false,
+            battery_hover: false,
         };
         // A copy draws once the primary bar gives it something to draw.
         if primary {
@@ -557,6 +558,7 @@ impl MenuBar {
         // Its own popup, if open there, and its own pressed button.
         look.panel = self.panel;
         look.held = self.held;
+        look.battery_hover = self.battery_hover;
         look.picture = self.picture.as_ref().map(|(file, _)| file.clone());
         look.dim_app = active.is_some_and(|active| active != display);
         // Only the primary bar shows the notices.

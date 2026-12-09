@@ -565,6 +565,7 @@ impl MenuBar {
                     look.panel = self.panel;
                     // And its own pressed button.
                     look.held = self.held;
+                    look.battery_hover = self.battery_hover;
                     self.apply_look(gfx, look)
                 }
                 None => Ok(()),
@@ -647,6 +648,7 @@ impl MenuBar {
             library_selected: self.library_selected,
             held: self.held,
             picture: self.picture.as_ref().map(|(file, _)| file.clone()),
+            battery_hover: self.battery_hover,
         };
         self.apply_look(gfx, look)
     }

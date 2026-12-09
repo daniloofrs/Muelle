@@ -725,6 +725,15 @@ pub struct Battery {
     pub percent: u8,
     pub charging: bool,
     pub saver: bool,
+    /// Estimated minutes remaining while on battery, if Windows reports one.
+    pub remaining_minutes: Option<u32>,
+}
+
+fn battery_remaining_minutes(charging: bool, life_time_secs: u32) -> Option<u32> {
+    if charging || life_time_secs == u32::MAX || life_time_secs == 0 {
+        return None;
+    }
+    Some(life_time_secs.saturating_add(30) / 60)
 }
 
 /// Battery state, or `None` on a computer without a battery.
@@ -737,13 +746,15 @@ pub fn battery() -> Option<Battery> {
     // SAFETY: `status` is a valid structure the call fills in.
     unsafe { GetSystemPowerStatus(&mut status) }.ok()?;
     let saver = energy_saver_on();
+    let charging = status.ACLineStatus == 1;
     (status.BatteryFlag & NO_BATTERY == 0
         && status.BatteryFlag != UNKNOWN
         && status.BatteryLifePercent <= 100)
         .then_some(Battery {
             percent: status.BatteryLifePercent,
-            charging: status.ACLineStatus == 1,
+            charging,
             saver,
+            remaining_minutes: battery_remaining_minutes(charging, status.BatteryLifeTime),
         })
 }
 
@@ -1064,5 +1075,21 @@ mod shell_ready_tests {
             elapsed < Duration::from_millis(500),
             "warm session check took too long: {elapsed:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod battery_tests {
+    use super::battery_remaining_minutes;
+
+    #[test]
+    fn battery_remaining_minutes_parses_windows_lifetime() {
+        assert_eq!(battery_remaining_minutes(true, 3600), None);
+        assert_eq!(battery_remaining_minutes(false, u32::MAX), None);
+        assert_eq!(battery_remaining_minutes(false, 0), None);
+        assert_eq!(battery_remaining_minutes(false, 25), Some(0));
+        assert_eq!(battery_remaining_minutes(false, 1800), Some(30));
+        assert_eq!(battery_remaining_minutes(false, 5429), Some(90));
+        assert_eq!(battery_remaining_minutes(false, 5430), Some(91));
     }
 }
