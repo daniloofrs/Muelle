@@ -404,38 +404,34 @@ pub fn energy_saver_on() -> bool {
     unsafe { GetSystemPowerStatus(&mut status) }.is_ok() && status.SystemStatusFlag & SAVER_ON != 0
 }
 
-/// The input language of the window in front as two capital letters
-/// ("ES", "EN"), or `None` with a single language installed: the Windows
-/// taskbar only shows its language indicator when there is a choice.
+/// The input language / layout indicator of the window in front ("PT", "ABNT",
+/// "INTL"), or `None` with a single layout installed.
 /// Korean, Japanese and Chinese add the IME input mode ("KO:한", "JA:あ",
 /// "JA:A"), even as the only language: their IME has a choice of its own,
 /// and the same letters type differently in each mode.
 #[must_use]
 pub fn input_language() -> Option<String> {
-    use windows::Win32::{
-        Globalization::LCIDToLocaleName, UI::Input::KeyboardAndMouse::GetKeyboardLayoutList,
-    };
+    use windows::Win32::Globalization::LCIDToLocaleName;
     // Each thread has its own layout: the one that matters is in front.
     let context = crate::keyboard::Context::current()?;
-    let glyph = context
+    if let Some(glyph) = context
         .ime_mode()
-        .and_then(|mode| crate::keyboard::ime_glyph(context.layout, mode));
-    // SAFETY: Read-only queries; `name` is a valid buffer for the locale name.
-    unsafe {
-        if glyph.is_none() && GetKeyboardLayoutList(None) < 2 {
-            return None;
-        }
+        .and_then(|mode| crate::keyboard::ime_glyph(context.layout, mode))
+    {
         let language = (context.layout as usize & 0xFFFF) as u32;
         let mut name = [0u16; 85];
-        let len = usize::try_from(LCIDToLocaleName(language, Some(&mut name), 0)).ok()?;
+        // SAFETY: Read-only query; `name` is a valid buffer for the locale name.
+        let len =
+            unsafe { usize::try_from(LCIDToLocaleName(language, Some(&mut name), 0)).ok()? };
         let tag = String::from_utf16_lossy(name.get(..len.checked_sub(1)?)?);
         let code = tag.split('-').next()?.to_uppercase();
-        match glyph {
-            Some(glyph) if code.is_empty() => Some(glyph.to_owned()),
-            Some(glyph) => Some(format!("{code}:{glyph}")),
-            None => (!code.is_empty()).then_some(code),
-        }
+        return Some(if code.is_empty() {
+            glyph.to_owned()
+        } else {
+            format!("{code}:{glyph}")
+        });
     }
+    crate::keyboard::current_indicator_for(context.layout)
 }
 
 fn windows_build_cached() -> Option<u32> {
