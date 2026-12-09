@@ -331,6 +331,7 @@ fn native_status_items_follow_windows_preferences_without_overrides() -> Result<
         percent: 75,
         charging: false,
         saver: false,
+        remaining_minutes: None,
     });
     look.accessories = [None, None];
     look.status.bluetooth_on = false;
