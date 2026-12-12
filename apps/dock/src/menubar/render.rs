@@ -1385,6 +1385,20 @@ pub(super) fn animate_island_enter(
     Ok(())
 }
 
+fn battery_label_text(
+    battery: muelle_shell::system::Battery,
+    show_percentage: bool,
+    hover: bool,
+) -> Option<String> {
+    if hover {
+        Some(format_battery_label(battery))
+    } else if show_percentage {
+        Some(format!("{}%", battery.percent))
+    } else {
+        None
+    }
+}
+
 fn format_battery_label(battery: muelle_shell::system::Battery) -> String {
     if !battery.charging
         && let Some(minutes) = battery.remaining_minutes
@@ -1426,6 +1440,24 @@ mod battery_label_tests {
         assert_eq!(
             format_battery_label(battery(false, Some(135))),
             "75% · 2h 15m"
+        );
+    }
+
+    #[test]
+    fn battery_label_text_handles_native_percentage_and_hover_without_duplication() {
+        let b = battery(false, Some(135));
+        assert_eq!(super::battery_label_text(b, false, false), None);
+        assert_eq!(
+            super::battery_label_text(b, true, false).as_deref(),
+            Some("75%")
+        );
+        assert_eq!(
+            super::battery_label_text(b, false, true).as_deref(),
+            Some("75% · 2h 15m")
+        );
+        assert_eq!(
+            super::battery_label_text(b, true, true).as_deref(),
+            Some("75% · 2h 15m")
         );
     }
 }

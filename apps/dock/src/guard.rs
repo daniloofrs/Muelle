@@ -46,6 +46,8 @@ const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
 const HEALTH_INTERVAL_MS: u32 = 5_000;
 const PING_TIMEOUT_MS: u32 = 1_000;
+const SLEEP_GAP_THRESHOLD: Duration =
+    Duration::from_millis((HEALTH_INTERVAL_MS as u64) * 2 + (PING_TIMEOUT_MS as u64));
 const MISSES_BEFORE_RESTORE: u8 = 4;
 /// About a minute in which its window exists but doesn't answer: the dock is
 /// replaced, not just covered for. A hung dock keeps its topmost windows, its
@@ -147,6 +149,19 @@ struct Health {
 }
 
 impl Health {
+    fn observe_with_gap(&mut self, probe: Probe, gap: Duration) -> Verdict {
+        if gap > SLEEP_GAP_THRESHOLD {
+            self.missed = 0;
+            self.hung = 0;
+            return if probe == Probe::Answered {
+                self.observe(probe)
+            } else {
+                Verdict::Fine
+            };
+        }
+        self.observe(probe)
+    }
+
     fn observe(&mut self, probe: Probe) -> Verdict {
         if probe == Probe::Answered {
             let was_restored = self.restored;
@@ -343,6 +358,7 @@ pub fn run(pid: u32, recovered: bool) -> Result<()> {
 fn watch(pid: u32, process: HANDLE, recovery: HANDLE, recovered: bool) -> Result<bool> {
     let started = Instant::now();
     let mut health = Health::default();
+    let mut last_check = Instant::now();
     loop {
         // Reuse the existing health wait. A recovery request wakes immediately;
         // no new polling thread, timer or periodic allocation is needed.
@@ -372,7 +388,9 @@ fn watch(pid: u32, process: HANDLE, recovery: HANDLE, recovered: bool) -> Result
         if wait != WAIT_TIMEOUT {
             anyhow::bail!("el guardián no pudo esperar al dock: {wait:?}");
         }
-        match health.observe(probe(pid)) {
+        let gap = last_check.elapsed();
+        last_check = Instant::now();
+        match health.observe_with_gap(probe(pid), gap) {
             Verdict::Fine => {}
             Verdict::RetakeTaskbar => {
                 muelle_shell::log::line(
@@ -716,6 +734,24 @@ mod tests {
             assert_eq!(health.observe(Probe::Answered), Verdict::RetakeTaskbar);
             assert_eq!(health.observe(Probe::Answered), Verdict::Fine);
         }
+    }
+
+    #[test]
+    fn sleep_gap_resets_prior_misses_and_never_triggers_replace_after_wake() {
+        let mut health = Health::default();
+        for _ in 0..(MISSES_BEFORE_REPLACE - 1) {
+            let _ = health.observe_with_gap(Probe::Hung, Duration::from_secs(5));
+        }
+        // Long sleep/lock-screen gap: must reset miss/hung counters without replacing dock.
+        assert_eq!(
+            health.observe_with_gap(Probe::Hung, Duration::from_secs(60)),
+            Verdict::Fine
+        );
+        // Recovery still retakes the taskbar since RestoreTaskbar already fired earlier.
+        assert_eq!(
+            health.observe_with_gap(Probe::Answered, Duration::from_secs(5)),
+            Verdict::RetakeTaskbar
+        );
     }
 
     #[test]

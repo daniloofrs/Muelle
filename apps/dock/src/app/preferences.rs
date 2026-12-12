@@ -267,7 +267,8 @@ impl App {
         } else {
             self.refresh()?;
         }
-        if follow_changed || self.config.menu_bar_dim_inactive {
+        if follow_changed || self.config.menu_bar_dim_inactive || self.config.menu_bar_all_displays
+        {
             // Turned on: dims the other displays' bars at once. Turned off:
             // brightens them.
             self.follow_focus();

@@ -421,8 +421,7 @@ pub fn input_language() -> Option<String> {
         let language = (context.layout as usize & 0xFFFF) as u32;
         let mut name = [0u16; 85];
         // SAFETY: Read-only query; `name` is a valid buffer for the locale name.
-        let len =
-            unsafe { usize::try_from(LCIDToLocaleName(language, Some(&mut name), 0)).ok()? };
+        let len = unsafe { usize::try_from(LCIDToLocaleName(language, Some(&mut name), 0)).ok()? };
         let tag = String::from_utf16_lossy(name.get(..len.checked_sub(1)?)?);
         let code = tag.split('-').next()?.to_uppercase();
         return Some(if code.is_empty() {
