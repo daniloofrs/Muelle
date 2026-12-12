@@ -630,19 +630,39 @@ fn font_installed(dwrite: &IDWriteFactory, family: PCWSTR) -> bool {
         && exists.as_bool()
 }
 
+fn pick_ui_font(has_sf_pro_text: bool, has_sf_pro_display: bool, win11: bool) -> PCWSTR {
+    if has_sf_pro_text {
+        w!("SF Pro Text")
+    } else if has_sf_pro_display {
+        w!("SF Pro Display")
+    } else if win11 {
+        w!("Segoe UI Variable Text")
+    } else {
+        w!("Segoe UI")
+    }
+}
+
 fn resolve_ui_font(dwrite: &IDWriteFactory) -> PCWSTR {
     static CHOICE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
     match *CHOICE.get_or_init(|| {
-        if font_installed(dwrite, w!("SF Pro Text")) {
+        let chosen = pick_ui_font(
+            font_installed(dwrite, w!("SF Pro Text")),
+            font_installed(dwrite, w!("SF Pro Display")),
+            muelle_shell::system::is_windows_11(),
+        );
+        if chosen == w!("SF Pro Text") {
             0
-        } else if font_installed(dwrite, w!("SF Pro Display")) {
+        } else if chosen == w!("SF Pro Display") {
             1
-        } else {
+        } else if chosen == w!("Segoe UI Variable Text") {
             2
+        } else {
+            3
         }
     }) {
         0 => w!("SF Pro Text"),
         1 => w!("SF Pro Display"),
+        2 => w!("Segoe UI Variable Text"),
         _ => w!("Segoe UI"),
     }
 }
@@ -1149,8 +1169,25 @@ mod font_tests {
         let chosen = unsafe { resolve_ui_font(&dwrite).to_string()? };
         assert!(matches!(
             chosen.as_str(),
-            "SF Pro Text" | "SF Pro Display" | "Segoe UI"
+            "SF Pro Text" | "SF Pro Display" | "Segoe UI Variable Text" | "Segoe UI"
         ));
+        Ok(())
+    }
+
+    #[test]
+    fn pick_ui_font_covers_all_four_fallback_tiers() -> Result<()> {
+        unsafe {
+            assert_eq!(pick_ui_font(true, true, true).to_string()?, "SF Pro Text");
+            assert_eq!(
+                pick_ui_font(false, true, true).to_string()?,
+                "SF Pro Display"
+            );
+            assert_eq!(
+                pick_ui_font(false, false, true).to_string()?,
+                "Segoe UI Variable Text"
+            );
+            assert_eq!(pick_ui_font(false, false, false).to_string()?, "Segoe UI");
+        }
         Ok(())
     }
 }

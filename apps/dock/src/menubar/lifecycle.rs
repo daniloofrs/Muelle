@@ -348,6 +348,7 @@ impl MenuBar {
         if !visible {
             self.cancel_island_hover();
             self.cancel_panel_close();
+            self.battery_hover = false;
             self.keyboard = None;
             self.cancel_progress();
             self.release_volume(None)?;

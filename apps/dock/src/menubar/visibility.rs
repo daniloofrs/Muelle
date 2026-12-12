@@ -341,15 +341,11 @@ impl MenuBar {
         }
         self.update_island_hover(x, y)?;
         let bar_height = (self.bounds.bottom - self.bounds.top) as f32;
-        let over_battery = !self.status.battery_percentage
-            && y >= 0.0
+        let over_battery = y >= 0.0
             && y < bar_height
-            && self
-                .zones
-                .iter()
-                .any(|(left, right, action)| {
-                    *action == super::Action::Power && x >= *left && x < *right
-                });
+            && self.zones.iter().any(|(left, right, action)| {
+                *action == super::Action::Power && x >= *left && x < *right
+            });
         if over_battery != self.battery_hover {
             self.battery_hover = over_battery;
             if over_battery {

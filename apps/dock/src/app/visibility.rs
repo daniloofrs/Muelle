@@ -71,6 +71,15 @@ pub(super) fn remembered_display(remembered: Option<RECT>, monitors: &[RECT]) ->
 
 /// Whether the menu bar on `display` is dimmed: the bar of a display other
 /// than the one in use (`followed`), as on macOS.
+fn fullscreen_recheck_needed(
+    fullscreen: bool,
+    mirror_fullscreen: bool,
+    bar_fullscreen: bool,
+    has_menubar: bool,
+) -> bool {
+    fullscreen || mirror_fullscreen || (bar_fullscreen && has_menubar)
+}
+
 fn menu_bar_dimmed_on(followed: Option<RECT>, display: RECT) -> bool {
     followed.is_some_and(|followed| followed != display)
 }
@@ -637,13 +646,17 @@ impl App {
             }
             bar.sync_music_meter();
         }
+        let needs_recheck = fullscreen_recheck_needed(
+            fullscreen,
+            mirror_fullscreen,
+            bar_display_fullscreen,
+            self.menubar.is_some(),
+        );
         // Windows sometimes omits the shell event when a full-screen app
         // closes or switches desktops. Poll only while our UI is hidden.
         // SAFETY: `self.input` is a live window on this UI thread.
         unsafe {
-            if fullscreen
-                || ((bar_display_fullscreen || mirror_fullscreen) && self.menubar.is_some())
-            {
+            if needs_recheck {
                 SetTimer(
                     Some(self.input),
                     FULLSCREEN_TIMER,
@@ -677,7 +690,7 @@ impl App {
                 return Err(error);
             }
         }
-        if !fullscreen && (!bar_fullscreen || self.menubar.is_none()) {
+        if !needs_recheck {
             // SAFETY: This UI thread owns the timer.
             unsafe {
                 let _ = KillTimer(Some(self.input), FULLSCREEN_TIMER);
@@ -746,5 +759,15 @@ mod display_tests {
             None
         );
         assert_eq!(remembered_display(None, &[laptop, external]), None);
+    }
+
+    #[test]
+    fn fullscreen_recheck_covers_secondary_mirrors_with_or_without_menubar() {
+        assert!(fullscreen_recheck_needed(true, false, false, false));
+        assert!(fullscreen_recheck_needed(false, true, false, false));
+        assert!(fullscreen_recheck_needed(false, true, false, true));
+        assert!(fullscreen_recheck_needed(false, false, true, true));
+        assert!(!fullscreen_recheck_needed(false, false, true, false));
+        assert!(!fullscreen_recheck_needed(false, false, false, true));
     }
 }

@@ -730,7 +730,7 @@ pub fn screen_has_fullscreen(screen: RECT) -> bool {
             if !rects_overlap_substantially(rect, walk.screen) {
                 return BOOL(1);
             }
-            walk.fullscreen = fills_screen(hwnd, walk.screen);
+            walk.fullscreen = fullscreen_owner_chain(hwnd, walk.screen);
             BOOL(0)
         }
     }
