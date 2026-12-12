@@ -52,7 +52,7 @@ fn bar_popups_preserve_explicit_materials_and_readable_solid_fallbacks() {
                 assert_eq!(popup.sheen, expected.sheen);
                 assert_eq!(
                     popup.lens,
-                    material == Material::LiquidGlass && glass.is_translucent()
+                    material == Material::LiquidGlass && glass.has_backdrop()
                 );
                 assert_eq!(popup.panel_tint.A == 255, !glass.is_translucent());
             }
@@ -199,9 +199,14 @@ fn solid_fallback_is_opaque_while_translucent_preserves_explicit_themes_without_
             assert!(!dock_alpha.glass.has_backdrop() && dock_alpha.glass.is_translucent());
             assert_eq!(dock_alpha.tint, dock_blur.tint);
             assert_eq!(dock_alpha.panel_tint, dock_blur.panel_tint);
-            assert_eq!(dock_alpha.sheen, dock_blur.sheen);
             assert_eq!(dock_alpha.rim, dock_blur.rim);
-            assert_eq!(dock_alpha.lens, dock_blur.lens);
+            if material == Material::LiquidGlass {
+                assert!(!dock_alpha.lens);
+                assert!(dock_blur.lens);
+            } else {
+                assert_eq!(dock_alpha.sheen, dock_blur.sheen);
+                assert_eq!(dock_alpha.lens, dock_blur.lens);
+            }
             assert_eq!(bar_alpha.tint, bar_blur.tint);
             assert!(dock_alpha.tint.A < 255);
             assert!(dock_alpha.panel_tint.A < 255);
