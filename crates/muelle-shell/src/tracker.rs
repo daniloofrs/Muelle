@@ -1747,7 +1747,7 @@ mod tests {
         ));
         assert!(rects_overlap_substantially(
             left_screen,
-                RECT {
+            RECT {
                 left: 100,
                 top: 100,
                 right: 800,
