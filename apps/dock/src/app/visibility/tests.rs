@@ -71,7 +71,7 @@ impl Fixture {
             appbar: None,
             dock_mirrors: Vec::new(),
             taskbar_worker: None,
-            taskbar_retry: false,
+            taskbar_retry: None,
             taskbar_attempts: 0,
             fullscreen: false,
             smart_hidden: false,

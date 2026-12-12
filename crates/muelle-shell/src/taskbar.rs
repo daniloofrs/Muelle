@@ -23,11 +23,11 @@ use windows::{
             Shell::{ABM_GETSTATE, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA, SHAppBarMessage},
             WindowsAndMessaging::{
                 FindWindowExW, FindWindowW, GA_ROOT, GW_OWNER, GWL_EXSTYLE, GetAncestor,
-                GetLayeredWindowAttributes, GetWindow, GetWindowLongPtrW, GetWindowRect,
-                GetWindowThreadProcessId, IsWindow, LWA_ALPHA, PostMessageW, SW_HIDE,
-                SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-                SWP_NOZORDER, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos,
-                ShowWindowAsync, WS_EX_LAYERED, WS_EX_TRANSPARENT,
+                GetClassNameW, GetLayeredWindowAttributes, GetWindow, GetWindowLongPtrW,
+                GetWindowRect, GetWindowThreadProcessId, IsWindow, LWA_ALPHA, PostMessageW,
+                SW_HIDE, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+                SWP_NOSIZE, SWP_NOZORDER, SetLayeredWindowAttributes, SetWindowLongPtrW,
+                SetWindowPos, ShowWindowAsync, WS_EX_LAYERED, WS_EX_TRANSPARENT,
             },
         },
     },
@@ -55,6 +55,28 @@ pub fn take_over() -> bool {
 /// Whether Explorer has restored the visibility of a taskbar window.
 pub fn needs_visibility_repair() -> bool {
     taskbars().into_iter().any(|hwnd| !is_ghosted(hwnd))
+}
+
+/// Fast zero-allocation check for WinEvent hooks: whether `hwnd` is a primary
+/// or secondary Windows taskbar whose ghost styles/alpha were lost.
+#[must_use]
+pub fn is_unghosted_taskbar(hwnd: HWND) -> bool {
+    is_taskbar_class(hwnd) && !is_ghosted(hwnd)
+}
+
+fn is_taskbar_class(hwnd: HWND) -> bool {
+    let mut buf = [0u16; 32];
+    // SAFETY: Read-only class-name query into a stack buffer; invalid handles return 0.
+    let len = unsafe { GetClassNameW(hwnd, &mut buf) } as usize;
+    if len == 0 || len >= buf.len() {
+        return false;
+    }
+    matches_ascii(&buf[..len], b"Shell_TrayWnd")
+        || matches_ascii(&buf[..len], b"Shell_SecondaryTrayWnd")
+}
+
+fn matches_ascii(wide: &[u16], ascii: &[u8]) -> bool {
+    wide.len() == ascii.len() && wide.iter().zip(ascii).all(|(&w, &b)| w == u16::from(b))
 }
 
 fn take_over_taskbars(bars: &[HWND], file: &std::path::Path) -> bool {
@@ -646,6 +668,49 @@ mod tests {
         assert!(set_ghost(bar, false));
         dismiss_taskbar_tooltips(&[bar]);
         assert!(!has_pop(tip));
+        Ok(())
+    }
+
+    #[test]
+    fn taskbar_class_matching_is_exact_and_safe_on_non_taskbar_windows() -> windows::core::Result<()>
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WS_POPUP};
+
+        let to_wide = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+        assert!(matches_ascii(&to_wide("Shell_TrayWnd"), b"Shell_TrayWnd"));
+        assert!(matches_ascii(
+            &to_wide("Shell_SecondaryTrayWnd"),
+            b"Shell_SecondaryTrayWnd"
+        ));
+        assert!(!matches_ascii(&to_wide("Shell_Tray"), b"Shell_TrayWnd"));
+        assert!(!matches_ascii(
+            &to_wide("Shell_TrayWndExtra"),
+            b"Shell_TrayWnd"
+        ));
+        assert!(!matches_ascii(&to_wide("Shell_TrayWnç"), b"Shell_TrayWnd"));
+
+        assert!(!is_unghosted_taskbar(HWND::default()));
+
+        // SAFETY: Hidden offscreen test window, never the user's real taskbar.
+        unsafe {
+            let window = CreateWindowExW(
+                Default::default(),
+                w!("STATIC"),
+                w!("Muelle class test"),
+                WS_POPUP,
+                -32000,
+                -32000,
+                1,
+                1,
+                None,
+                None,
+                None,
+                None,
+            )?;
+            let is_taskbar_win = is_unghosted_taskbar(window);
+            let _ = DestroyWindow(window);
+            assert!(!is_taskbar_win);
+        }
         Ok(())
     }
 }

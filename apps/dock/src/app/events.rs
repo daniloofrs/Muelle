@@ -107,6 +107,9 @@ pub(super) unsafe extern "system" fn on_win_event(
             launcher::follow_panel(hwnd);
             launcher::hide_hidden_icons_tooltip(hwnd);
             taskbar::hide_ghost_popup(hwnd);
+            if taskbar::is_unghosted_taskbar(hwnd) {
+                with_app("reparar barra de Windows", App::repair_taskbar_if_needed);
+            }
             if app_busy() {
                 // Delivered during one of the app's own calls: keep the move
                 // for the timer's flush rather than drop it.
@@ -135,6 +138,9 @@ pub(super) unsafe extern "system" fn on_win_event(
             launcher::follow_hidden_icons(hwnd);
             launcher::follow_panel(hwnd);
             launcher::hide_hidden_icons_tooltip(hwnd);
+            if taskbar::is_unghosted_taskbar(hwnd) {
+                with_app("reparar barra de Windows", App::repair_taskbar_if_needed);
+            }
         }
     } else if event == EVENT_SYSTEM_MOVESIZEEND {
         if app_busy() {
@@ -902,8 +908,15 @@ pub(super) unsafe extern "system" fn wndproc(
             // SAFETY: `hwnd` is our window; scheduling the same timer resets it.
             unsafe {
                 SetTimer(Some(hwnd), REFRESH_TIMER, REFRESH_DELAY_MS, None);
-                if msg == WM_DISPLAYCHANGE && hwnd == main_window() {
-                    // Let Explorer settle and create any new secondary taskbars.
+            }
+            if msg == WM_DISPLAYCHANGE && hwnd == main_window() {
+                with_app("cambio de pantalla", |app| {
+                    app.taskbar_attempts = 0;
+                    Ok(())
+                });
+                // Let Explorer settle and create any new secondary taskbars.
+                // SAFETY: `hwnd` is our window; scheduling the same timer resets it.
+                unsafe {
                     SetTimer(Some(hwnd), TASKBAR_TIMER, TASKBAR_DELAY_MS, None);
                 }
             }
@@ -999,6 +1012,7 @@ pub(super) unsafe extern "system" fn wndproc(
         WM_WTSSESSION_CHANGE if w.0 == WTS_SESSION_UNLOCK as usize => {
             BACKDROP_HOST_REBUILD.store(true, Ordering::Relaxed);
             with_app("desbloqueo", |app| {
+                app.taskbar_attempts = 0;
                 app.companion_locked(false);
                 app.weather_locked(false);
                 app.weather_resumed()?;
@@ -1006,7 +1020,10 @@ pub(super) unsafe extern "system" fn wndproc(
                 Ok(())
             });
             // SAFETY: `hwnd` is this live window on its owning UI thread.
-            unsafe { SetTimer(Some(hwnd), REFRESH_TIMER, REFRESH_DELAY_MS, None) };
+            unsafe {
+                SetTimer(Some(hwnd), REFRESH_TIMER, REFRESH_DELAY_MS, None);
+                SetTimer(Some(hwnd), TASKBAR_TIMER, TASKBAR_DELAY_MS, None);
+            }
         }
         edge_watch::CHANGED => with_app("borde de pantalla", App::edge_changed),
         WM_TIMER if w.0 == EDGE_TIMER => with_app("mostrar al llegar al borde", App::edge_rested),
@@ -1060,6 +1077,7 @@ pub(super) unsafe extern "system" fn wndproc(
                         app.refresh_backdrops()?;
                     }
                     app.update_fullscreen()?;
+                    app.repair_taskbar_if_needed()?;
                     app.power_moment();
                     Ok(())
                 }),

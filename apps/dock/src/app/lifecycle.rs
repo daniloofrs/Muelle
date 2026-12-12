@@ -294,7 +294,7 @@ pub fn run() -> Result<()> {
             target,
             appbar: AppBar::register(input, APPBAR_CALLBACK),
             taskbar_worker: None,
-            taskbar_retry: false,
+            taskbar_retry: None,
             taskbar_attempts: 0,
             fullscreen: false,
             smart_hidden: false,
@@ -706,7 +706,7 @@ impl App {
     /// restarts. Coalesce notifications while the worker owns that request.
     pub(super) fn request_taskbar(&mut self, rebuild: bool) -> Result<()> {
         if self.taskbar_worker.is_some() {
-            self.taskbar_retry |= rebuild;
+            self.taskbar_retry = Some(self.taskbar_retry.unwrap_or(false) | rebuild);
             return Ok(());
         }
         let window = self.input.0 as isize;
@@ -730,11 +730,18 @@ impl App {
         Ok(())
     }
 
+    pub(super) fn repair_taskbar_if_needed(&mut self) -> Result<()> {
+        if self.taskbar_attempts < TASKBAR_MAX_ATTEMPTS && taskbar::needs_visibility_repair() {
+            self.request_taskbar(false)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn taskbar_taken(&mut self, rebuild: bool, hidden: bool) -> Result<()> {
         // The worker has finished its Explorer call and posted this reply.
         self.taskbar_worker = None;
-        if std::mem::take(&mut self.taskbar_retry) {
-            return self.request_taskbar(true);
+        if let Some(retry_rebuild) = self.taskbar_retry.take() {
+            return self.request_taskbar(retry_rebuild);
         }
         if !hidden {
             // Explorer is still starting or recreated its taskbar during our

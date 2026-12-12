@@ -798,7 +798,7 @@ pub(crate) struct App {
     target: DesktopWindowTarget,
     appbar: Option<AppBar>,
     taskbar_worker: Option<thread::JoinHandle<()>>,
-    taskbar_retry: bool,
+    taskbar_retry: Option<bool>,
     taskbar_attempts: u8,
     fullscreen: bool,
     smart_hidden: bool,
