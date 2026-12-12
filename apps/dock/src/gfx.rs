@@ -1351,7 +1351,7 @@ impl Gfx {
         // SAFETY: Strings and structures passed to each DirectWrite call live for its duration.
         let (layout, metrics) = unsafe {
             let format = self.dwrite.CreateTextFormat(
-                text_font(),
+                text_font(&self.dwrite),
                 None,
                 DWRITE_FONT_WEIGHT_NORMAL,
                 DWRITE_FONT_STYLE_NORMAL,

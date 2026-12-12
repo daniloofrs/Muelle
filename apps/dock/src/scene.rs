@@ -247,20 +247,8 @@ impl Theme {
         self.glass.has_backdrop()
     }
 
-    pub(crate) fn lens_coating(&self, gfx: &Gfx) -> Result<Option<CompositionBrush>> {
-        if !self.lens {
-            return Ok(None);
-        }
-        let c = &gfx.compositor;
-        let coating = c.CreateLinearGradientBrush()?;
-        let (start, end) = reflection_axis(DockEdge::Bottom);
-        coating.SetStartPoint(start)?;
-        coating.SetEndPoint(end)?;
-        let stops = coating.ColorStops()?;
-        for (at, color) in LENS_COATING {
-            stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, color)?)?;
-        }
-        Ok(Some(coating.cast()?))
+    pub(crate) fn lens_coating(&self, _gfx: &Gfx) -> Result<Option<CompositionBrush>> {
+        Ok(None)
     }
 
     /// All custom popups share the owner's material and text-panel translucency.
