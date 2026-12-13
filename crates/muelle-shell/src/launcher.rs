@@ -281,6 +281,52 @@ fn tap(keys: &[VIRTUAL_KEY]) {
     }
 }
 
+/// Sends a `modifier + key` chord with brief spacing so Windows' shell hotkey
+/// handler reliably pairs the chord instead of treating the released modifier
+/// (such as `VK_LWIN`) as a standalone Start-menu tap.
+fn send_chord(modifier: VIRTUAL_KEY, key: VIRTUAL_KEY) -> bool {
+    if foreground_is_elevated() {
+        // SAFETY: Looks up the dock's own window and focuses it.
+        unsafe {
+            if let Ok(dock) = FindWindowW(crate::dock_link::DOCK_WINDOW_CLASS, None) {
+                bring_to_front(dock);
+            }
+        }
+        let wait = Instant::now();
+        while foreground_is_elevated() {
+            if wait.elapsed() >= Duration::from_millis(60) {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    let event = |vk: VIRTUAL_KEY, flags: KEYBD_EVENT_FLAGS| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: vk,
+                dwFlags: flags,
+                ..Default::default()
+            },
+        },
+    };
+    let down = [event(modifier, KEYBD_EVENT_FLAGS(0))];
+    let key_tap = [
+        event(key, KEYBD_EVENT_FLAGS(0)),
+        event(key, KEYEVENTF_KEYUP),
+    ];
+    let up = [event(modifier, KEYEVENTF_KEYUP)];
+    // SAFETY: Each array lives for the duration of its SendInput call.
+    unsafe {
+        SendInput(&down, size_of::<INPUT>() as i32);
+        std::thread::sleep(Duration::from_millis(15));
+        SendInput(&key_tap, size_of::<INPUT>() as i32);
+        std::thread::sleep(Duration::from_millis(15));
+        SendInput(&up, size_of::<INPUT>() as i32);
+    }
+    true
+}
+
 /// Opens the Windows Start menu, or closes it if it is open, as the Windows
 /// key does. It asks the taskbar for it directly: a simulated Windows key
 /// did nothing after a click on the dock with no window open, only the
@@ -502,10 +548,13 @@ pub fn toggle_hidden_icons(anchor: (i32, i32)) {
     CLOSING_FLYOUT.store(false, Ordering::Relaxed);
     FLYOUT_FOCUSED.store(false, Ordering::Relaxed);
     OPENING_HIDDEN_ICONS.store(true, Ordering::Release);
-    tap(&[VK_LWIN, VK_B]);
-    let pressed = Instant::now();
     // The rest waits on its own short-lived thread so the dock never sleeps.
     std::thread::spawn(move || {
+        if !send_chord(VK_LWIN, VK_B) {
+            OPENING_HIDDEN_ICONS.store(false, Ordering::Relaxed);
+            return;
+        }
+        let pressed = Instant::now();
         // Space goes only to the taskbar: in any other window it would press
         // whatever has the focus there.
         let taskbar = loop {
