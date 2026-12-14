@@ -5,6 +5,7 @@ pub mod audio_devices;
 pub mod audio_meter;
 pub mod audio_sessions;
 pub mod autostart;
+pub mod brightness;
 pub mod browser_profiles;
 mod command_line;
 mod control_panel;
