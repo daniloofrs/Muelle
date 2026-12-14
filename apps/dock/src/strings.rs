@@ -148,6 +148,18 @@ pub struct Strings {
     pub folder_view_grid: &'static str,
     pub folder_view_fan: &'static str,
     pub folder_view_list: &'static str,
+    pub battery_title: &'static str,
+    pub battery_charging: &'static str,
+    pub battery_fully_charged: &'static str,
+    pub battery_on_battery: &'static str,
+    pub battery_saver: &'static str,
+    pub battery_power_mode: &'static str,
+    pub battery_mode_efficiency: &'static str,
+    pub battery_mode_balanced: &'static str,
+    pub battery_mode_performance: &'static str,
+    pub battery_significant_energy: &'static str,
+    pub battery_no_significant_energy: &'static str,
+    pub battery_measuring: &'static str,
 }
 
 /// 0 = not chosen yet (follow Windows). Nonzero values identify static catalogs.
