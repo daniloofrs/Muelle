@@ -28,10 +28,10 @@ use crate::{
 };
 
 use super::{
-    Action, CLOCK_TIMER, HEIGHT, Hint, INPUT_EVERY_MS, INPUT_TIMER, Island, IslandAction,
-    IslandSection, Look, MONITOR_EVERY_MS, MONITOR_FIRST_MS, MONITOR_TIMER, MenuBar, NETWORK_TIMER,
-    OFFLINE_GRACE, SECONDS_TIMER, Status, TRACK_GAP, TRACK_GAP_TIMER, WIFI_CHANGED,
-    accessory_readings,
+    Action, BATTERY_EVERY_MS, BATTERY_TIMER, CLOCK_TIMER, HEIGHT, Hint, INPUT_EVERY_MS,
+    INPUT_TIMER, Island, IslandAction, IslandSection, Look, MONITOR_EVERY_MS, MONITOR_FIRST_MS,
+    MONITOR_TIMER, MenuBar, NETWORK_TIMER, OFFLINE_GRACE, SECONDS_TIMER, Status, TRACK_GAP,
+    TRACK_GAP_TIMER, WIFI_CHANGED, accessory_readings,
     controls::same_volume_indicator,
     island::{available_panel, toggle_panel, usage_moment},
 };
@@ -412,6 +412,20 @@ impl MenuBar {
                     }
                     return Ok(());
                 }
+                IslandAction::SetPowerMode(mode) => {
+                    muelle_shell::power::set_power_mode(mode);
+                    return self.refresh(gfx);
+                }
+                IslandAction::OpenBatterySettings => {
+                    self.dismiss_island(gfx)?;
+                    let origin = launcher::Origin {
+                        hwnd: self.hwnd.0 as isize,
+                        x: self.bounds.left + x as i32,
+                        y: self.bounds.bottom,
+                    };
+                    let _ = launcher::open_from("ms-settings:powersleep", origin);
+                    return Ok(());
+                }
             }
             self.refresh(gfx)?;
             if matches!(
@@ -482,7 +496,9 @@ impl MenuBar {
                 _ => launcher::open_calendar_from(origin),
             },
             Some(Action::Power) => {
-                let _ = launcher::open_from("ms-settings:powersleep", origin);
+                if icon_panel_was_open != Some(Island::Battery) {
+                    self.open_battery_panel(gfx)?;
+                }
             }
             Some(Action::Network) => {
                 if icon_panel_was_open != Some(Island::Network) {
@@ -676,11 +692,13 @@ impl MenuBar {
             .as_ref()
             .map_or_else(ActiveProviders::default, UsageMonitor::active_providers);
         let track = self.current_track();
+        let battery = system::battery();
         self.panel = available_panel(
             self.panel,
             track.is_some(),
             active_providers.any(),
             self.status.volume.is_some(),
+            battery.is_some(),
         );
         if !active_providers.any() {
             if let Some(usage) = &mut self.usage {
@@ -696,7 +714,10 @@ impl MenuBar {
         let input = system::input_language();
         let tint = self.window_color.filter(|_| self.widgets.window_tint);
         let shown = self.visible && (!self.auto_hide || self.revealed);
-        self.sync_input_timer(shown, input.is_some());
+        self.sync_input_timer(
+            shown,
+            input.is_some() || muelle_shell::keyboard::has_multiple_layouts(),
+        );
         let look = Look {
             tray: self
                 .tray
@@ -720,7 +741,7 @@ impl MenuBar {
                     .is_some_and(|display| display != monitor.screen),
             clock: super::clock::text(self.widgets.clock_format, self.status.clock_seconds),
             input,
-            battery: system::battery(),
+            battery,
             status: self.status,
             widgets: self.widgets,
             usage: self
@@ -745,7 +766,36 @@ impl MenuBar {
             picture: self.picture.as_ref().map(|(file, _)| file.clone()),
             wifi: None,
             battery_hover: self.battery_hover,
+            power_mode: (self.panel == Some(Island::Battery))
+                .then(muelle_shell::power::active_power_mode)
+                .flatten(),
+            energy_apps: (self.panel == Some(Island::Battery))
+                .then(|| self.energy_apps.clone())
+                .flatten(),
         };
+        self.apply_look(gfx, look)
+    }
+
+    pub fn battery_tick(&mut self, gfx: &Gfx) -> Result<()> {
+        if self.panel != Some(Island::Battery) {
+            self.stop_battery_sampler();
+            return Ok(());
+        }
+        let Some(sampler) = &mut self.energy_sampler else {
+            self.stop_battery_sampler();
+            return Ok(());
+        };
+        let apps = sampler.sample();
+        // SAFETY: Re-arming the timer on our live window.
+        unsafe {
+            SetTimer(Some(self.hwnd), BATTERY_TIMER, BATTERY_EVERY_MS, None);
+        }
+        self.energy_apps = Some(apps.clone());
+        let Some(mut look) = self.look.clone() else {
+            return self.refresh(gfx);
+        };
+        look.power_mode = muelle_shell::power::active_power_mode();
+        look.energy_apps = Some(apps);
         self.apply_look(gfx, look)
     }
 
@@ -883,6 +933,7 @@ impl MenuBar {
             look.track.is_some(),
             look.usage_enabled,
             look.status.volume.is_some(),
+            look.battery.is_some(),
         );
         look.panel = self.panel;
         self.apply_look(gfx, look)
@@ -929,6 +980,7 @@ impl MenuBar {
             look.track.is_some(),
             look.usage_enabled,
             look.status.volume.is_some(),
+            look.battery.is_some(),
         );
         // The notice takes the popup's place while it is up.
         if self.notice.is_some() && self.mirror.is_none() {

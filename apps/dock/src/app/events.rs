@@ -219,18 +219,6 @@ fn press_menu_bar(app: &mut App, window: isize, x: f32, y: f32) -> Result<Option
                 look: crate::appearance::menu_bar(),
             }));
         }
-        // The battery's power modes, as macOS's battery menu.
-        if let Some((kind @ StatusMenu::Power, anchor)) = bar.status_menu_at(x, y)
-            && super::status_menus::battery_has_menu()
-        {
-            bar.dismiss_island(&gfx)?;
-            return Ok(Some(Outside::StatusMenu {
-                gfx: gfx.clone(),
-                anchor,
-                look: crate::appearance::menu_bar(),
-                kind,
-            }));
-        }
         bar.click(&gfx, x, y)?;
         Ok(None)
     })?;
@@ -460,6 +448,13 @@ pub fn menu_bar_media_changed() {
 pub fn menu_bar_wifi_changed() {
     with_app("Wi-Fi", |app| match &mut app.menubar {
         Some(bar) => bar.wifi_changed(&app.gfx),
+        None => Ok(()),
+    });
+}
+
+pub fn menu_bar_battery_tick() {
+    with_app("energía de apps", |app| match &mut app.menubar {
+        Some(bar) => bar.battery_tick(&app.gfx),
         None => Ok(()),
     });
 }

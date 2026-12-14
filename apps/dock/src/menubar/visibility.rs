@@ -34,10 +34,10 @@ use windows::core::Interface;
 use muelle_config::ClockFormat;
 
 use super::{
-    Action, ExitAnimation, HIDE_ANIMATION_DONE, HIDE_ANIMATION_TIMER, HIDE_FALLBACK_MS, HIDE_MS,
-    Hint, ISLAND_HOVER_DELAY_MS, ISLAND_HOVER_TIMER, Island, IslandAction, MenuBar,
-    PANEL_CLOSE_DONE, PANEL_CLOSE_FALLBACK_MS, PANEL_CLOSE_MS, PANEL_CLOSE_TIMER, POINTER_CHECK_MS,
-    POINTER_TIMER, REVEAL_MS, WINDOW_HEIGHT,
+    Action, BATTERY_FIRST_MS, BATTERY_TIMER, ExitAnimation, HIDE_ANIMATION_DONE,
+    HIDE_ANIMATION_TIMER, HIDE_FALLBACK_MS, HIDE_MS, Hint, ISLAND_HOVER_DELAY_MS,
+    ISLAND_HOVER_TIMER, Island, IslandAction, MenuBar, PANEL_CLOSE_DONE, PANEL_CLOSE_FALLBACK_MS,
+    PANEL_CLOSE_MS, PANEL_CLOSE_TIMER, POINTER_CHECK_MS, POINTER_TIMER, REVEAL_MS, WINDOW_HEIGHT,
     controls::primary_button_pressed,
     merged::Reveal,
     window::{ISLAND_HOOK_WINDOW, hit_zones, outside_click_proc},
@@ -510,8 +510,31 @@ impl MenuBar {
         }
     }
 
+    pub(super) fn start_battery_sampler(&mut self) {
+        let mut sampler = muelle_shell::energy::EnergySampler::default();
+        let _ = sampler.sample();
+        self.energy_sampler = Some(sampler);
+        self.energy_apps = None;
+        // SAFETY: Arming a timer on our live UI window.
+        unsafe {
+            SetTimer(Some(self.hwnd), BATTERY_TIMER, BATTERY_FIRST_MS, None);
+        }
+    }
+
+    pub(super) fn stop_battery_sampler(&mut self) {
+        self.energy_sampler = None;
+        self.energy_apps = None;
+        // SAFETY: Killing a timer owned by our live UI window.
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), BATTERY_TIMER);
+        }
+    }
+
     fn catch_closing_panel(&mut self, gfx: &Gfx) -> Result<()> {
         self.cancel_panel_close();
+        if self.panel == Some(Island::Battery) && self.energy_sampler.is_none() {
+            self.start_battery_sampler();
+        }
         let Some(visual) = &self.panel_visual else {
             return Ok(());
         };
@@ -569,6 +592,7 @@ impl MenuBar {
         self.release_volume(None)?;
         self.release_library_scroll(gfx, None)?;
         self.release_library_search(gfx, None)?;
+        self.stop_battery_sampler();
         if self.panel.is_none() || self.holds_notice() {
             return Ok(());
         }
@@ -702,9 +726,15 @@ impl MenuBar {
         }
         let bar_shown = self.visible && !hidden;
         self.sync_monitor(bar_shown);
-        let has_input = self.look.as_ref().is_some_and(|look| look.input.is_some());
+        let has_input = self.look.as_ref().is_some_and(|look| look.input.is_some())
+            || muelle_shell::keyboard::has_multiple_layouts();
         self.sync_input_timer(bar_shown, has_input);
         if !on_screen {
+            self.stop_battery_sampler();
+            self.cancel_panel_close();
+            self.panel = None;
+            self.panel_visual = None;
+            self.panel_span = super::Span::default();
             // Keep the hidden tree transparent. Restoring opacity here races
             // HWND hiding and flashes its last opaque frame on the next show.
             self.park_surface()?;

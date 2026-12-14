@@ -96,11 +96,13 @@ pub(super) fn available_panel(
     music: bool,
     usage: bool,
     volume: bool,
+    battery: bool,
 ) -> Option<Island> {
     open.filter(|island| match island {
         Island::Music => music,
         Island::Usage => usage,
         Island::Volume => volume,
+        Island::Battery => battery,
         Island::Notice | Island::Network | Island::Hint(_) => true,
     })
 }

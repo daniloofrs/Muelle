@@ -286,6 +286,8 @@ impl MenuBar {
             active_display: None,
             input_timer_active: false,
             battery_hover: false,
+            energy_sampler: None,
+            energy_apps: None,
         };
         // A copy draws once the primary bar gives it something to draw.
         if primary {
@@ -354,6 +356,10 @@ impl MenuBar {
         if !visible {
             self.cancel_island_hover();
             self.cancel_panel_close();
+            self.stop_battery_sampler();
+            self.panel = None;
+            self.panel_visual = None;
+            self.panel_span = super::Span::default();
             self.battery_hover = false;
             self.keyboard = None;
             self.cancel_progress();
@@ -566,6 +572,12 @@ impl MenuBar {
         look.panel = self.panel;
         look.held = self.held;
         look.battery_hover = self.battery_hover;
+        look.power_mode = (self.panel == Some(Island::Battery))
+            .then(muelle_shell::power::active_power_mode)
+            .flatten();
+        look.energy_apps = (self.panel == Some(Island::Battery))
+            .then(|| self.energy_apps.clone())
+            .flatten();
         look.picture = self.picture.as_ref().map(|(file, _)| file.clone());
         look.dim_app = active.is_some_and(|active| active != display);
         // Only the primary bar shows the notices.
@@ -863,7 +875,13 @@ impl MenuBar {
         self.open_icon_panel(gfx, Island::Network)
     }
 
+    pub(super) fn open_battery_panel(&mut self, gfx: &Gfx) -> Result<()> {
+        self.start_battery_sampler();
+        self.open_icon_panel(gfx, Island::Battery)
+    }
+
     pub(super) fn open_icon_panel(&mut self, gfx: &Gfx, island: Island) -> Result<()> {
+        self.cancel_panel_close();
         self.panel = Some(island);
         let mut track = TRACKMOUSEEVENT {
             cbSize: size_of::<TRACKMOUSEEVENT>() as u32,

@@ -16,6 +16,7 @@
 //! Widgets appear only if the user has them on the Windows taskbar. Network
 //! and volume changes arrive through separate notifications; nothing polls.
 
+mod battery_panel;
 mod clock;
 mod controls;
 mod events;
@@ -40,6 +41,7 @@ mod island_tests;
 mod mascot_tests;
 
 use anyhow::Result;
+use battery_panel::battery_panel_height;
 use muelle_config::{
     ClockFormat, IslandPosition, IslandStyle, Language, MenuBarIcon, PlayerStyle, UsageGauge,
     UsageGrouping,
@@ -47,6 +49,8 @@ use muelle_config::{
 use muelle_shell::{
     accessories::{Kind as AccessoryKind, Snapshot as AccessorySnapshot},
     appbar::AppBar,
+    energy::{AppEnergy, EnergySampler},
+    power::PowerMode,
     status::{AudioWatch, Network, NetworkWatch, Privacy, TaskbarButtons, Volume},
     system::Battery,
     watch::RegistryWatch,
@@ -164,6 +168,9 @@ const INPUT_EVERY_MS: u32 = 250;
 /// Redraws the clock each second while Windows shows seconds in the taskbar
 /// clock; the minute tick still does the rest.
 const SECONDS_TIMER: usize = 13;
+const BATTERY_TIMER: usize = 14;
+const BATTERY_FIRST_MS: u32 = 1_000;
+const BATTERY_EVERY_MS: u32 = 2_000;
 const PANEL_CLOSE_MS: u32 = 140;
 const PANEL_CLOSE_FALLBACK_MS: u32 = PANEL_CLOSE_MS + 140;
 const PANEL_CLOSE_DONE: u32 = WM_APP + 36;
@@ -406,6 +413,8 @@ struct Look {
     wifi: Option<muelle_shell::wifi::Snapshot>,
     /// Pointer is currently hovering over the battery icon.
     battery_hover: bool,
+    power_mode: Option<PowerMode>,
+    energy_apps: Option<Vec<AppEnergy>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -491,6 +500,7 @@ impl Look {
             Some(Island::Music) if self.library_open => self.player_height() + LIBRARY_HEIGHT,
             Some(Island::Music) => self.player_height(),
             Some(Island::Volume) => 180.0,
+            Some(Island::Battery) => battery_panel_height(self.energy_apps.as_deref()),
             Some(Island::Network) => match &self.wifi {
                 Some(wifi) => wifi_list_height(wifi),
                 None => network_panel_height(self.status.network),
@@ -530,6 +540,8 @@ enum Island {
     Network,
     /// A small label under an icon while the pointer rests on it.
     Hint(Hint),
+    /// The battery popover under the battery icon.
+    Battery,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -543,7 +555,10 @@ enum Hint {
 impl Island {
     /// Whether it hangs under an icon of the bar rather than the island.
     fn hangs_from_icon(self) -> bool {
-        matches!(self, Island::Volume | Island::Network | Island::Hint(_))
+        matches!(
+            self,
+            Island::Volume | Island::Network | Island::Battery | Island::Hint(_)
+        )
     }
 }
 
@@ -633,6 +648,8 @@ enum IslandAction {
     WifiSettings,
     /// Windows' location settings, which let desktop apps list networks.
     LocationSettings,
+    SetPowerMode(PowerMode),
+    OpenBatterySettings,
 }
 
 /// Identifies a cached cover brush (either real embedded/SMTC artwork or one
@@ -1039,6 +1056,8 @@ pub struct MenuBar {
     input_timer_active: bool,
     /// Pointer is currently hovering over the battery icon.
     battery_hover: bool,
+    energy_sampler: Option<EnergySampler>,
+    energy_apps: Option<Vec<AppEnergy>>,
 }
 
 /// What a copy of the bar on another display needs of its own.

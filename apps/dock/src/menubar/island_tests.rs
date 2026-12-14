@@ -2077,21 +2077,29 @@ fn native_bubble_player_draws_visualizer_bars_only_when_enabled() -> Result<()> 
 #[test]
 fn losing_a_session_closes_its_panel_without_opening_the_other() {
     assert_eq!(
-        available_panel(Some(Island::Music), false, true, true),
+        available_panel(Some(Island::Music), false, true, true, true),
         None
     );
     assert_eq!(
-        available_panel(Some(Island::Usage), true, false, true),
+        available_panel(Some(Island::Usage), true, false, true, true),
         None
     );
     // The volume slider closes when there is no output to set.
     assert_eq!(
-        available_panel(Some(Island::Volume), true, true, false),
+        available_panel(Some(Island::Volume), true, true, false, true),
         None
     );
     assert_eq!(
-        available_panel(Some(Island::Volume), false, false, true),
+        available_panel(Some(Island::Volume), false, false, true, true),
         Some(Island::Volume)
+    );
+    assert_eq!(
+        available_panel(Some(Island::Battery), true, true, true, false),
+        None
+    );
+    assert_eq!(
+        available_panel(Some(Island::Battery), false, false, false, true),
+        Some(Island::Battery)
     );
 }
 
