@@ -611,7 +611,9 @@ impl MenuBar {
             if network {
                 self.draw_network_panel(gfx, &content, geometry, look)?;
             } else if battery_panel {
-                self.draw_battery_panel(gfx, &content, geometry, look)?;
+                if let Some(battery) = look.battery {
+                    self.draw_battery_panel(gfx, &content, geometry, look, battery)?;
+                }
             } else if let Some(label) = &hint {
                 add_visual(
                     &gfx.compositor,

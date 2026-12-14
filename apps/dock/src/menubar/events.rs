@@ -790,12 +790,12 @@ impl MenuBar {
         unsafe {
             SetTimer(Some(self.hwnd), BATTERY_TIMER, BATTERY_EVERY_MS, None);
         }
-        self.energy_apps = Some(apps.clone());
+        self.energy_apps = apps.clone();
         let Some(mut look) = self.look.clone() else {
             return self.refresh(gfx);
         };
         look.power_mode = muelle_shell::power::active_power_mode();
-        look.energy_apps = Some(apps);
+        look.energy_apps = apps;
         self.apply_look(gfx, look)
     }
 
