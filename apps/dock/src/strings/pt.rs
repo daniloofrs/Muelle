@@ -81,8 +81,10 @@ pub(super) const TEXT: Strings = Strings {
         "Branco", "Grafite", "Vermelho", "Laranja", "Amarelo", "Verde", "Turquesa", "Azul", "Roxo",
         "Rosa",
     ],
+    sound_title: "Som",
     sound_output: "Saída",
     sound_input: "Entrada",
+    sound_apps: "Apps",
     sound_settings: "Configurações de som…",
     power_mode: "Modo de energia",
     power_modes: [

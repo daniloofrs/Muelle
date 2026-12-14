@@ -16,8 +16,10 @@ pub(super) const TEXT: Strings = Strings {
     tile_colors: [
         "White", "Graphite", "Red", "Orange", "Yellow", "Green", "Teal", "Blue", "Purple", "Pink",
     ],
+    sound_title: "Sound",
     sound_output: "Output",
     sound_input: "Input",
+    sound_apps: "Apps",
     sound_settings: "Sound settings…",
     power_mode: "Power mode",
     power_modes: ["Best power efficiency", "Balanced", "Best performance"],

@@ -33,6 +33,7 @@ mod render;
 mod status_menu;
 mod usage_capsules;
 mod visibility;
+mod volume_panel;
 mod window;
 
 #[cfg(test)]
@@ -59,6 +60,7 @@ use std::{
     sync::{Arc, atomic::AtomicBool},
     time::{Duration, Instant},
 };
+use volume_panel::volume_panel_height;
 use windows::{
     Foundation::TimeSpan,
     UI::Color,
@@ -415,6 +417,8 @@ struct Look {
     battery_hover: bool,
     power_mode: Option<PowerMode>,
     energy_apps: Option<Vec<AppEnergy>>,
+    audio_outputs: Vec<muelle_shell::audio_devices::Device>,
+    audio_sessions: Vec<muelle_shell::audio_sessions::AppSession>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -499,7 +503,9 @@ impl Look {
         match self.panel {
             Some(Island::Music) if self.library_open => self.player_height() + LIBRARY_HEIGHT,
             Some(Island::Music) => self.player_height(),
-            Some(Island::Volume) => 180.0,
+            Some(Island::Volume) => {
+                volume_panel_height(self.audio_outputs.len(), self.audio_sessions.len())
+            }
             Some(Island::Battery) => battery_panel_height(self.energy_apps.as_deref()),
             Some(Island::Network) => match &self.wifi {
                 Some(wifi) => wifi_list_height(wifi),
@@ -650,6 +656,14 @@ enum IslandAction {
     LocationSettings,
     SetPowerMode(PowerMode),
     OpenBatterySettings,
+    SelectAudioOutput(usize),
+    SetAppVolume {
+        pid: u32,
+        left: f32,
+        width: f32,
+    },
+    ToggleAppMute(u32),
+    OpenSoundSettings,
 }
 
 /// Identifies a cached cover brush (either real embedded/SMTC artwork or one
@@ -848,20 +862,27 @@ impl VolumeControls {
         if let Some(value) = &self.value
             && self.label_percent != percent
         {
+            let (font_size, bold, x, y) = if self.horizontal {
+                (12.5, true, 0.0, self.geometry.px(14.0))
+            } else {
+                (10.5, false, 0.0, self.geometry.px(12.0))
+            };
             let label = gfx.text_brush_sized(
                 &format!("{percent}%"),
                 self.geometry.scale,
-                10.5,
-                false,
+                font_size,
+                bold,
                 self.geometry.ink(),
             )?;
+            let x = if self.horizontal {
+                self.geometry.width - self.geometry.px(16.0) - label.width
+            } else {
+                let _ = x;
+                (self.geometry.width - label.width) / 2.0
+            };
             value.SetBrush(&label.brush.cast::<CompositionBrush>()?)?;
             value.SetSize(Vector2::new(label.width, label.height))?;
-            value.SetOffset(Vector3::new(
-                (self.geometry.width - label.width) / 2.0,
-                self.geometry.px(12.0),
-                0.0,
-            ))?;
+            value.SetOffset(Vector3::new(x, y, 0.0))?;
             self.label_percent = percent;
         }
         Ok(())
@@ -1058,6 +1079,8 @@ pub struct MenuBar {
     battery_hover: bool,
     energy_sampler: Option<EnergySampler>,
     energy_apps: Option<Vec<AppEnergy>>,
+    audio_outputs: Vec<muelle_shell::audio_devices::Device>,
+    audio_sessions: Vec<muelle_shell::audio_sessions::AppSession>,
 }
 
 /// What a copy of the bar on another display needs of its own.

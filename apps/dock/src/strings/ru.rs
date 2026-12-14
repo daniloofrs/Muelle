@@ -25,8 +25,10 @@ pub(super) const TEXT: Strings = Strings {
         "Фиолетовый",
         "Розовый",
     ],
+    sound_title: "Звук",
     sound_output: "Вывод",
     sound_input: "Ввод",
+    sound_apps: "Приложения",
     sound_settings: "Параметры звука…",
     power_mode: "Режим питания",
     power_modes: [

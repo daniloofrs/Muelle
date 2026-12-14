@@ -25,8 +25,10 @@ pub(super) const TEXT: Strings = Strings {
         "Violet",
         "Rose",
     ],
+    sound_title: "Son",
     sound_output: "Sortie",
     sound_input: "Entrée",
+    sound_apps: "Apps",
     sound_settings: "Paramètres du son…",
     power_mode: "Mode d'alimentation",
     power_modes: [

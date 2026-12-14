@@ -102,8 +102,10 @@ pub struct Strings {
     /// The names of `tiles::PALETTE`, in its order.
     pub tile_colors: [&'static str; 10],
     /// The menu bar's speaker menu: its two lists and Windows' sound page.
+    pub sound_title: &'static str,
     pub sound_output: &'static str,
     pub sound_input: &'static str,
+    pub sound_apps: &'static str,
     pub sound_settings: &'static str,
     /// The battery's menu: Windows' power modes, in `PowerMode::ALL` order.
     pub power_mode: &'static str,

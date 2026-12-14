@@ -288,6 +288,8 @@ impl MenuBar {
             battery_hover: false,
             energy_sampler: None,
             energy_apps: None,
+            audio_outputs: Vec::new(),
+            audio_sessions: Vec::new(),
         };
         // A copy draws once the primary bar gives it something to draw.
         if primary {
@@ -578,6 +580,16 @@ impl MenuBar {
         look.energy_apps = (self.panel == Some(Island::Battery))
             .then(|| self.energy_apps.clone())
             .flatten();
+        look.audio_outputs = if self.panel == Some(Island::Volume) {
+            self.audio_outputs.clone()
+        } else {
+            Vec::new()
+        };
+        look.audio_sessions = if self.panel == Some(Island::Volume) {
+            self.audio_sessions.clone()
+        } else {
+            Vec::new()
+        };
         look.picture = self.picture.as_ref().map(|(file, _)| file.clone());
         look.dim_app = active.is_some_and(|active| active != display);
         // Only the primary bar shows the notices.
@@ -863,8 +875,11 @@ impl MenuBar {
         self.refresh(gfx)
     }
 
-    /// The volume slider under the speaker icon (issue #55).
+    /// The volume slider, output selector and per-app mixer under the speaker icon.
     pub(super) fn open_volume_panel(&mut self, gfx: &Gfx) -> Result<()> {
+        self.audio_outputs =
+            muelle_shell::audio_devices::devices(muelle_shell::audio_devices::Flow::Output);
+        self.audio_sessions = muelle_shell::audio_sessions::active_sessions();
         self.open_icon_panel(gfx, Island::Volume)
     }
 

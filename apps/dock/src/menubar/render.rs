@@ -29,7 +29,7 @@ use super::{
     MONITOR_COLUMN_GAP, MONITOR_FONT, MONITOR_TUCK, MenuBar, PANEL_GAP, PANEL_RADIUS,
     PANEL_SHADOW_MARGIN, PLAYER_CARD_WIDTH, SIDE_MARGIN, SQUARES_GAP, Span, animate_scale,
     battery_panel::battery_span_under,
-    controls::{volume_popover_layout, volume_span_under},
+    controls::volume_popover_layout,
     glyph, icon_side, icon_time,
     island::{
         IslandGeometry, bubble_panel_span, bubble_surface, bubble_trigger_layout,
@@ -42,6 +42,7 @@ use super::{
     paint::{add_rounded_box, add_visual, retained_rounded_box, rgba},
     pressed_fill,
     usage_capsules::{draw_groups, draw_ring_usage, groups_width, resize_usage, usage_groups},
+    volume_panel::volume_span_under,
     window::{HitZones, set_hit_zones},
 };
 
@@ -559,6 +560,7 @@ impl MenuBar {
         if let Some((left, right)) = icon_zone {
             let network = look.panel == Some(Island::Network);
             let battery_panel = look.panel == Some(Island::Battery);
+            let volume_panel = look.panel == Some(Island::Volume);
             let center = (left + right) / 2.0;
             let text = match look.panel {
                 Some(Island::Hint(Hint::Date)) => Some(super::clock::long_date()),
@@ -600,7 +602,7 @@ impl MenuBar {
                 &panel_layers,
                 geometry,
                 px(look.panel_height()),
-                if network || battery_panel {
+                if network || battery_panel || volume_panel {
                     px(PANEL_RADIUS)
                 } else if hint.is_some() {
                     px(12.0)
@@ -614,6 +616,10 @@ impl MenuBar {
                 if let Some(battery) = look.battery {
                     self.draw_battery_panel(gfx, &content, geometry, look, battery)?;
                 }
+            } else if volume_panel {
+                if let Some(volume) = look.status.volume {
+                    self.draw_volume_panel(gfx, &content, geometry, look, volume)?;
+                }
             } else if let Some(label) = &hint {
                 add_visual(
                     &gfx.compositor,
@@ -624,8 +630,6 @@ impl MenuBar {
                     label.width,
                     label.height,
                 )?;
-            } else {
-                self.draw_volume_capsule(gfx, &content, geometry)?;
             }
             layers.InsertAtTop(&panel_group)?;
             let prev_panel = self.look.as_ref().and_then(|prev| prev.panel);

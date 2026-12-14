@@ -2507,3 +2507,16 @@ fn native_card_player_has_every_control_and_opens_the_library_under_itself() -> 
     }
     Ok(())
 }
+
+#[test]
+fn volume_panel_height_grows_and_caps_cleanly() {
+    let empty = super::volume_panel::volume_panel_height(0, 0);
+    let some = super::volume_panel::volume_panel_height(3, 2);
+    let capped = super::volume_panel::volume_panel_height(10, 10);
+    assert!(some > empty);
+    assert!(capped > some);
+    assert!(
+        capped < WINDOW_HEIGHT - 80.0,
+        "volume panel height {capped} must fit comfortably within WINDOW_HEIGHT={WINDOW_HEIGHT}"
+    );
+}

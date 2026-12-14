@@ -107,6 +107,11 @@ impl MenuBar {
         {
             monitor.audio_changed();
         }
+        if route_changed && self.panel == Some(Island::Volume) {
+            self.audio_outputs =
+                muelle_shell::audio_devices::devices(muelle_shell::audio_devices::Flow::Output);
+            self.audio_sessions = muelle_shell::audio_sessions::active_sessions();
+        }
         self.apply_volume_reading(gfx, volume)
     }
 
@@ -464,6 +469,40 @@ impl MenuBar {
                     let _ = launcher::open_from("ms-settings:powersleep", origin);
                     return Ok(());
                 }
+                IslandAction::SelectAudioOutput(idx) => {
+                    if let Some(id) = self.audio_outputs.get(idx).map(|dev| dev.id.clone())
+                        && muelle_shell::audio_devices::set_default(&id).is_ok()
+                    {
+                        self.audio_outputs = muelle_shell::audio_devices::devices(
+                            muelle_shell::audio_devices::Flow::Output,
+                        );
+                        self.audio_sessions = muelle_shell::audio_sessions::active_sessions();
+                        return self.audio_changed(gfx);
+                    }
+                    return Ok(());
+                }
+                IslandAction::SetAppVolume { pid, left, width } => {
+                    let frac = ((x - left) / width.max(1.0)).clamp(0.0, 1.0);
+                    let percent = (frac * 100.0).round() as u8;
+                    let _ = muelle_shell::audio_sessions::set_session_volume(pid, percent);
+                    self.audio_sessions = muelle_shell::audio_sessions::active_sessions();
+                    return self.refresh(gfx);
+                }
+                IslandAction::ToggleAppMute(pid) => {
+                    let _ = muelle_shell::audio_sessions::toggle_session_mute(pid);
+                    self.audio_sessions = muelle_shell::audio_sessions::active_sessions();
+                    return self.refresh(gfx);
+                }
+                IslandAction::OpenSoundSettings => {
+                    self.dismiss_island(gfx)?;
+                    let origin = launcher::Origin {
+                        hwnd: self.hwnd.0 as isize,
+                        x: self.bounds.left + x as i32,
+                        y: self.bounds.bottom,
+                    };
+                    launcher::open_sound_from(origin);
+                    return Ok(());
+                }
             }
             self.refresh(gfx)?;
             if matches!(
@@ -810,6 +849,16 @@ impl MenuBar {
             energy_apps: (self.panel == Some(Island::Battery))
                 .then(|| self.energy_apps.clone())
                 .flatten(),
+            audio_outputs: if self.panel == Some(Island::Volume) {
+                self.audio_outputs.clone()
+            } else {
+                Vec::new()
+            },
+            audio_sessions: if self.panel == Some(Island::Volume) {
+                self.audio_sessions.clone()
+            } else {
+                Vec::new()
+            },
         };
         self.apply_look(gfx, look)
     }
