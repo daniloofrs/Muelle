@@ -9,6 +9,7 @@ mod command_line;
 mod control_panel;
 pub mod dock_link;
 pub mod end_task;
+pub mod energy;
 pub mod file_manager;
 pub mod files;
 pub mod folder;

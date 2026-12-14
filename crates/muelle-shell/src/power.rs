@@ -290,6 +290,158 @@ impl Drop for SaverWatch {
     }
 }
 
+/// Windows power mode exposed in the menu bar's battery popover.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PowerMode {
+    Efficiency,
+    Balanced,
+    Performance,
+}
+
+const OVERLAY_EFFICIENCY: GUID = GUID::from_u128(0x961cc777_2547_4f9d_8174_7d86181b8a7a);
+const OVERLAY_BALANCED: GUID = GUID::zeroed();
+const OVERLAY_PERFORMANCE: GUID = GUID::from_u128(0xded574b5_45a0_4f42_8737_46345c09c238);
+
+const SCHEME_POWER_SAVER: GUID = GUID::from_u128(0xa1841308_3541_4fab_bc81_f71556f20b4a);
+const SCHEME_BALANCED: GUID = GUID::from_u128(0x381b4222_f694_41f0_9685_ff5bb260df2e);
+const SCHEME_HIGH_PERFORMANCE: GUID = GUID::from_u128(0x8c5e7fda_e8bf_4a96_9a85_a6e23a8c635c);
+
+const fn overlay_guid(mode: PowerMode) -> GUID {
+    match mode {
+        PowerMode::Efficiency => OVERLAY_EFFICIENCY,
+        PowerMode::Balanced => OVERLAY_BALANCED,
+        PowerMode::Performance => OVERLAY_PERFORMANCE,
+    }
+}
+
+const fn scheme_guid(mode: PowerMode) -> GUID {
+    match mode {
+        PowerMode::Efficiency => SCHEME_POWER_SAVER,
+        PowerMode::Balanced => SCHEME_BALANCED,
+        PowerMode::Performance => SCHEME_HIGH_PERFORMANCE,
+    }
+}
+
+fn power_mode_from_guid(guid: GUID) -> Option<PowerMode> {
+    if guid == OVERLAY_EFFICIENCY || guid == SCHEME_POWER_SAVER {
+        Some(PowerMode::Efficiency)
+    } else if guid == OVERLAY_BALANCED || guid == SCHEME_BALANCED {
+        Some(PowerMode::Balanced)
+    } else if guid == OVERLAY_PERFORMANCE || guid == SCHEME_HIGH_PERFORMANCE {
+        Some(PowerMode::Performance)
+    } else {
+        None
+    }
+}
+
+type GetOverlayFn = unsafe extern "system" fn(*mut GUID) -> u32;
+type SetOverlayFn = unsafe extern "system" fn(*const GUID) -> u32;
+
+struct OverlayProcs {
+    get: Option<GetOverlayFn>,
+    set: Option<SetOverlayFn>,
+}
+
+fn overlay_procs() -> &'static OverlayProcs {
+    use std::sync::OnceLock;
+    use windows::{
+        Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW},
+        core::{s, w},
+    };
+    static PROCS: OnceLock<OverlayProcs> = OnceLock::new();
+    PROCS.get_or_init(|| {
+        // SAFETY: `powrprof.dll` is a standard Windows system library; keeping
+        // the module handle loaded for the process lifetime is intentional.
+        let Ok(module) = (unsafe { LoadLibraryW(w!("powrprof.dll")) }) else {
+            return OverlayProcs {
+                get: None,
+                set: None,
+            };
+        };
+        // SAFETY: Signatures match Windows' undocumented `PowerGetEffectiveOverlayScheme`
+        // and `PowerSetActiveOverlayScheme` exports (`DWORD WINAPI (*)(GUID*)`).
+        unsafe {
+            let get = GetProcAddress(module, s!("PowerGetEffectiveOverlayScheme")).map(|p| {
+                std::mem::transmute::<unsafe extern "system" fn() -> isize, GetOverlayFn>(p)
+            });
+            let set = GetProcAddress(module, s!("PowerSetActiveOverlayScheme")).map(|p| {
+                std::mem::transmute::<unsafe extern "system" fn() -> isize, SetOverlayFn>(p)
+            });
+            OverlayProcs { get, set }
+        }
+    })
+}
+
+fn active_scheme_guid() -> Option<GUID> {
+    use windows::Win32::{
+        Foundation::{ERROR_SUCCESS, HLOCAL, LocalFree},
+        System::Power::PowerGetActiveScheme,
+    };
+    let mut ptr: *mut GUID = std::ptr::null_mut();
+    // SAFETY: `ptr` receives a `LocalAlloc`-allocated GUID that we free below.
+    let ok = unsafe { PowerGetActiveScheme(None, &mut ptr) } == ERROR_SUCCESS;
+    if !ok || ptr.is_null() {
+        return None;
+    }
+    // SAFETY: `ptr` is non-null and valid until `LocalFree`.
+    let guid = unsafe { *ptr };
+    // SAFETY: `ptr` was allocated by `PowerGetActiveScheme`.
+    unsafe {
+        let _ = LocalFree(Some(HLOCAL(ptr.cast())));
+    }
+    Some(guid)
+}
+
+fn effective_overlay_guid() -> Option<GUID> {
+    use windows::Win32::Foundation::ERROR_SUCCESS;
+    let get = overlay_procs().get?;
+    let mut guid = GUID::zeroed();
+    // SAFETY: `guid` is a valid out-pointer for the overlay GUID.
+    (unsafe { get(&mut guid) } == ERROR_SUCCESS.0).then_some(guid)
+}
+
+fn resolve_power_mode(active_scheme: Option<GUID>, overlay: Option<GUID>) -> Option<PowerMode> {
+    match active_scheme {
+        Some(scheme) if scheme == SCHEME_BALANCED => overlay
+            .and_then(power_mode_from_guid)
+            .or(Some(PowerMode::Balanced)),
+        Some(scheme) => {
+            power_mode_from_guid(scheme).or_else(|| overlay.and_then(power_mode_from_guid))
+        }
+        None => overlay.and_then(power_mode_from_guid),
+    }
+}
+
+/// Reads the current Windows power mode (base scheme checked first so
+/// non-Balanced schemes are not masked by a zeroed Balanced overlay).
+#[must_use]
+pub fn active_power_mode() -> Option<PowerMode> {
+    let scheme = active_scheme_guid();
+    if scheme.is_some_and(|s| s != SCHEME_BALANCED) {
+        return resolve_power_mode(scheme, None);
+    }
+    resolve_power_mode(scheme, effective_overlay_guid())
+}
+
+/// Sets the Windows power mode (overlay scheme when on Balanced, or legacy scheme fallback).
+pub fn set_power_mode(mode: PowerMode) -> bool {
+    use windows::Win32::{Foundation::ERROR_SUCCESS, System::Power::PowerSetActiveScheme};
+    if let Some(set) = overlay_procs().set {
+        if active_scheme_guid() != Some(SCHEME_BALANCED) {
+            // SAFETY: `SCHEME_BALANCED` is a valid `GUID` on the stack for the call.
+            let _ = unsafe { PowerSetActiveScheme(None, Some(&SCHEME_BALANCED)) };
+        }
+        let guid = overlay_guid(mode);
+        // SAFETY: `guid` points to a valid `GUID` on the stack for the call.
+        if unsafe { set(&guid) } == ERROR_SUCCESS.0 {
+            return true;
+        }
+    }
+    let guid = scheme_guid(mode);
+    // SAFETY: `guid` points to a valid `GUID` on the stack for the call.
+    (unsafe { PowerSetActiveScheme(None, Some(&guid)) }) == ERROR_SUCCESS
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -477,5 +629,66 @@ mod tests {
         assert_eq!(unsafe { saver_notification(data) }, None);
         // SAFETY: Null is explicitly accepted as an absent notification.
         assert_eq!(unsafe { saver_notification(LPARAM(0)) }, None);
+    }
+}
+
+#[cfg(test)]
+mod power_mode_tests {
+    use super::*;
+
+    #[test]
+    fn power_mode_round_trips_overlay_and_legacy_guids() {
+        assert_eq!(
+            power_mode_from_guid(OVERLAY_EFFICIENCY),
+            Some(PowerMode::Efficiency)
+        );
+        assert_eq!(
+            power_mode_from_guid(OVERLAY_BALANCED),
+            Some(PowerMode::Balanced)
+        );
+        assert_eq!(
+            power_mode_from_guid(OVERLAY_PERFORMANCE),
+            Some(PowerMode::Performance)
+        );
+        assert_eq!(
+            power_mode_from_guid(SCHEME_POWER_SAVER),
+            Some(PowerMode::Efficiency)
+        );
+        assert_eq!(
+            power_mode_from_guid(SCHEME_BALANCED),
+            Some(PowerMode::Balanced)
+        );
+        assert_eq!(
+            power_mode_from_guid(SCHEME_HIGH_PERFORMANCE),
+            Some(PowerMode::Performance)
+        );
+        assert_eq!(power_mode_from_guid(GUID::from_u128(0x1234)), None);
+        assert_eq!(overlay_guid(PowerMode::Efficiency), OVERLAY_EFFICIENCY);
+        assert_eq!(overlay_guid(PowerMode::Balanced), OVERLAY_BALANCED);
+        assert_eq!(overlay_guid(PowerMode::Performance), OVERLAY_PERFORMANCE);
+    }
+
+    #[test]
+    fn resolve_power_mode_prefers_non_balanced_base_scheme_over_zeroed_overlay() {
+        assert_eq!(
+            resolve_power_mode(Some(SCHEME_HIGH_PERFORMANCE), Some(OVERLAY_BALANCED)),
+            Some(PowerMode::Performance)
+        );
+        assert_eq!(
+            resolve_power_mode(Some(SCHEME_POWER_SAVER), Some(OVERLAY_BALANCED)),
+            Some(PowerMode::Efficiency)
+        );
+        assert_eq!(
+            resolve_power_mode(Some(SCHEME_BALANCED), Some(OVERLAY_EFFICIENCY)),
+            Some(PowerMode::Efficiency)
+        );
+        assert_eq!(
+            resolve_power_mode(Some(SCHEME_BALANCED), Some(OVERLAY_BALANCED)),
+            Some(PowerMode::Balanced)
+        );
+        assert_eq!(
+            resolve_power_mode(None, Some(OVERLAY_PERFORMANCE)),
+            Some(PowerMode::Performance)
+        );
     }
 }
