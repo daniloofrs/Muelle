@@ -28,10 +28,10 @@ use crate::{
 };
 
 use super::{
-    Action, BATTERY_EVERY_MS, BATTERY_TIMER, CLOCK_TIMER, HEIGHT, Hint, INPUT_EVERY_MS,
-    INPUT_TIMER, Island, IslandAction, IslandSection, Look, MONITOR_EVERY_MS, MONITOR_FIRST_MS,
-    MONITOR_TIMER, MenuBar, NETWORK_TIMER, OFFLINE_GRACE, SECONDS_TIMER, Status, TRACK_GAP,
-    TRACK_GAP_TIMER, WIFI_CHANGED, accessory_readings,
+    Action, BATTERY_EVERY_MS, BATTERY_TIMER, BLUETOOTH_DEVICES_CHANGED, CLOCK_TIMER, HEIGHT, Hint,
+    INPUT_EVERY_MS, INPUT_TIMER, Island, IslandAction, IslandSection, Look, MONITOR_EVERY_MS,
+    MONITOR_FIRST_MS, MONITOR_TIMER, MenuBar, NETWORK_TIMER, OFFLINE_GRACE, SECONDS_TIMER, Status,
+    TRACK_GAP, TRACK_GAP_TIMER, WIFI_CHANGED, accessory_readings,
     controls::same_volume_indicator,
     island::{available_panel, toggle_panel, usage_moment},
 };
@@ -205,14 +205,40 @@ impl MenuBar {
             .as_ref()
             .is_some_and(bluetooth::Monitor::is_on);
         self.status.bluetooth_on = on;
+        if self.panel == Some(Island::Bluetooth) {
+            if on {
+                bluetooth::query_paired_async(
+                    self.hwnd.0 as isize,
+                    BLUETOOTH_DEVICES_CHANGED,
+                    self.bluetooth_devices_shared.clone(),
+                );
+            } else {
+                self.bluetooth_devices.clear();
+            }
+        }
         let Some(mut look) = self.look.clone() else {
             return self.refresh(gfx);
         };
-        if look.status.bluetooth_on == on {
+        if look.status.bluetooth_on == on && self.panel != Some(Island::Bluetooth) {
             return Ok(());
         }
         look.status.bluetooth_on = on;
+        look.bluetooth_devices = if self.panel == Some(Island::Bluetooth) {
+            self.bluetooth_devices.clone()
+        } else {
+            Vec::new()
+        };
         self.apply_look(gfx, look)
+    }
+
+    pub fn bluetooth_devices_changed(&mut self, gfx: &Gfx) -> Result<()> {
+        if let Ok(guard) = self.bluetooth_devices_shared.lock() {
+            self.bluetooth_devices = guard.clone();
+        }
+        if self.panel == Some(Island::Bluetooth) {
+            return self.refresh(gfx);
+        }
+        Ok(())
     }
 
     pub(super) fn update_status(&mut self) {
@@ -503,6 +529,46 @@ impl MenuBar {
                     launcher::open_sound_from(origin);
                     return Ok(());
                 }
+                IslandAction::BluetoothPower => {
+                    if let Some(bt) = &self.bluetooth {
+                        bt.set_power(!self.status.bluetooth_on);
+                    }
+                    return Ok(());
+                }
+                IslandAction::BluetoothDevice(idx) => {
+                    let matched_audio = self.bluetooth_devices.get(idx).and_then(|dev| {
+                        (dev.kind == bluetooth::DeviceKind::Audio && dev.connected).then(|| {
+                            let target = dev.name.to_lowercase();
+                            muelle_shell::audio_devices::devices(
+                                muelle_shell::audio_devices::Flow::Output,
+                            )
+                            .into_iter()
+                            .find(|out| out.name.to_lowercase().contains(&target))
+                        })?
+                    });
+                    if let Some(out) = matched_audio {
+                        let _ = muelle_shell::audio_devices::set_default(&out.id);
+                        return self.audio_changed(gfx);
+                    }
+                    self.dismiss_island(gfx)?;
+                    let origin = launcher::Origin {
+                        hwnd: self.hwnd.0 as isize,
+                        x: self.bounds.left + x as i32,
+                        y: self.bounds.bottom,
+                    };
+                    let _ = launcher::open_from("ms-settings:bluetooth", origin);
+                    return Ok(());
+                }
+                IslandAction::BluetoothSettings => {
+                    self.dismiss_island(gfx)?;
+                    let origin = launcher::Origin {
+                        hwnd: self.hwnd.0 as isize,
+                        x: self.bounds.left + x as i32,
+                        y: self.bounds.bottom,
+                    };
+                    let _ = launcher::open_from("ms-settings:bluetooth", origin);
+                    return Ok(());
+                }
             }
             self.refresh(gfx)?;
             if matches!(
@@ -596,7 +662,9 @@ impl MenuBar {
             Some(Action::TaskView) => launcher::open_task_view(),
             Some(Action::Widgets) => launcher::open_widgets(),
             Some(Action::Bluetooth) => {
-                let _ = launcher::open_from("ms-settings:bluetooth", origin);
+                if icon_panel_was_open != Some(Island::Bluetooth) {
+                    self.open_bluetooth_panel(gfx)?;
+                }
             }
             Some(Action::SystemMonitor) => {
                 let _ = launcher::open_from("taskmgr.exe", origin);
@@ -856,6 +924,11 @@ impl MenuBar {
             },
             audio_sessions: if self.panel == Some(Island::Volume) {
                 self.audio_sessions.clone()
+            } else {
+                Vec::new()
+            },
+            bluetooth_devices: if self.panel == Some(Island::Bluetooth) {
+                self.bluetooth_devices.clone()
             } else {
                 Vec::new()
             },

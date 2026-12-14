@@ -9,7 +9,7 @@ use muelle_shell::{
     watch::RegistryWatch,
 };
 use std::{
-    sync::atomic::Ordering,
+    sync::{Arc, Mutex, atomic::Ordering},
     time::{Duration, Instant},
 };
 use windows::{
@@ -290,6 +290,8 @@ impl MenuBar {
             energy_apps: None,
             audio_outputs: Vec::new(),
             audio_sessions: Vec::new(),
+            bluetooth_devices: Vec::new(),
+            bluetooth_devices_shared: Arc::new(Mutex::new(Vec::new())),
         };
         // A copy draws once the primary bar gives it something to draw.
         if primary {
@@ -587,6 +589,11 @@ impl MenuBar {
         };
         look.audio_sessions = if self.panel == Some(Island::Volume) {
             self.audio_sessions.clone()
+        } else {
+            Vec::new()
+        };
+        look.bluetooth_devices = if self.panel == Some(Island::Bluetooth) {
+            self.bluetooth_devices.clone()
         } else {
             Vec::new()
         };
@@ -893,6 +900,19 @@ impl MenuBar {
     pub(super) fn open_battery_panel(&mut self, gfx: &Gfx) -> Result<()> {
         self.start_battery_sampler();
         self.open_icon_panel(gfx, Island::Battery)
+    }
+
+    pub(super) fn open_bluetooth_panel(&mut self, gfx: &Gfx) -> Result<()> {
+        if self.status.bluetooth_on {
+            bluetooth::query_paired_async(
+                self.hwnd.0 as isize,
+                super::BLUETOOTH_DEVICES_CHANGED,
+                self.bluetooth_devices_shared.clone(),
+            );
+        } else {
+            self.bluetooth_devices.clear();
+        }
+        self.open_icon_panel(gfx, Island::Bluetooth)
     }
 
     pub(super) fn open_icon_panel(&mut self, gfx: &Gfx, island: Island) -> Result<()> {

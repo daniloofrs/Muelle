@@ -2520,3 +2520,18 @@ fn volume_panel_height_grows_and_caps_cleanly() {
         "volume panel height {capped} must fit comfortably within WINDOW_HEIGHT={WINDOW_HEIGHT}"
     );
 }
+
+#[test]
+fn bluetooth_panel_height_grows_and_caps_cleanly() {
+    let off = super::bluetooth_panel::bluetooth_panel_height(false, 5);
+    let empty = super::bluetooth_panel::bluetooth_panel_height(true, 0);
+    let some = super::bluetooth_panel::bluetooth_panel_height(true, 3);
+    let capped = super::bluetooth_panel::bluetooth_panel_height(true, 12);
+    assert_eq!(off, empty);
+    assert!(some > empty);
+    assert!(capped > some);
+    assert!(
+        capped < WINDOW_HEIGHT - 120.0,
+        "bluetooth panel height {capped} must fit comfortably within WINDOW_HEIGHT={WINDOW_HEIGHT}"
+    );
+}

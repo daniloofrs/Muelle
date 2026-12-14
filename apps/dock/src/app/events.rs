@@ -480,6 +480,13 @@ pub fn menu_bar_bluetooth_changed() {
     });
 }
 
+pub fn menu_bar_bluetooth_devices_changed() {
+    with_app("Bluetooth devices", |app| match &mut app.menubar {
+        Some(bar) => bar.bluetooth_devices_changed(&app.gfx),
+        None => Ok(()),
+    });
+}
+
 pub fn menu_bar_accessories_changed() {
     with_app("accesorios", |app| match &mut app.menubar {
         Some(bar) => bar.accessories_changed(&app.gfx),

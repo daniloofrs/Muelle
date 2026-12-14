@@ -17,6 +17,7 @@
 //! and volume changes arrive through separate notifications; nothing polls.
 
 mod battery_panel;
+mod bluetooth_panel;
 mod clock;
 mod controls;
 mod events;
@@ -43,6 +44,7 @@ mod mascot_tests;
 
 use anyhow::Result;
 use battery_panel::battery_panel_height;
+use bluetooth_panel::bluetooth_panel_height;
 use muelle_config::{
     ClockFormat, IslandPosition, IslandStyle, Language, MenuBarIcon, PlayerStyle, UsageGauge,
     UsageGrouping,
@@ -57,7 +59,7 @@ use muelle_shell::{
     watch::RegistryWatch,
 };
 use std::{
-    sync::{Arc, atomic::AtomicBool},
+    sync::{Arc, Mutex, atomic::AtomicBool},
     time::{Duration, Instant},
 };
 use volume_panel::volume_panel_height;
@@ -132,6 +134,8 @@ const BLUETOOTH_CHANGED: u32 = WM_APP + 34;
 const MUSIC_LEVELS_CHANGED: u32 = WM_APP + 54;
 /// Posted by `muelle_shell::wifi` when what it knows of Wi-Fi changed.
 const WIFI_CHANGED: u32 = WM_APP + 55;
+/// Posted by `bluetooth::query_paired_async` when paired devices finish loading.
+const BLUETOOTH_DEVICES_CHANGED: u32 = WM_APP + 57;
 const MUSIC_FOCUS_LOST: u32 = WM_APP + 35;
 const VOLUME_TIMER: usize = 4;
 const PROGRESS_TIMER: usize = 5;
@@ -419,6 +423,7 @@ struct Look {
     energy_apps: Option<Vec<AppEnergy>>,
     audio_outputs: Vec<muelle_shell::audio_devices::Device>,
     audio_sessions: Vec<muelle_shell::audio_sessions::AppSession>,
+    bluetooth_devices: Vec<bluetooth::PairedDevice>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -507,6 +512,9 @@ impl Look {
                 volume_panel_height(self.audio_outputs.len(), self.audio_sessions.len())
             }
             Some(Island::Battery) => battery_panel_height(self.energy_apps.as_deref()),
+            Some(Island::Bluetooth) => {
+                bluetooth_panel_height(self.status.bluetooth_on, self.bluetooth_devices.len())
+            }
             Some(Island::Network) => match &self.wifi {
                 Some(wifi) => wifi_list_height(wifi),
                 None => network_panel_height(self.status.network),
@@ -548,6 +556,8 @@ enum Island {
     Hint(Hint),
     /// The battery popover under the battery icon.
     Battery,
+    /// The Bluetooth popover under the Bluetooth icon.
+    Bluetooth,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -563,7 +573,11 @@ impl Island {
     fn hangs_from_icon(self) -> bool {
         matches!(
             self,
-            Island::Volume | Island::Network | Island::Battery | Island::Hint(_)
+            Island::Volume
+                | Island::Network
+                | Island::Battery
+                | Island::Bluetooth
+                | Island::Hint(_)
         )
     }
 }
@@ -664,6 +678,9 @@ enum IslandAction {
     },
     ToggleAppMute(u32),
     OpenSoundSettings,
+    BluetoothPower,
+    BluetoothDevice(usize),
+    BluetoothSettings,
 }
 
 /// Identifies a cached cover brush (either real embedded/SMTC artwork or one
@@ -1081,6 +1098,8 @@ pub struct MenuBar {
     energy_apps: Option<Vec<AppEnergy>>,
     audio_outputs: Vec<muelle_shell::audio_devices::Device>,
     audio_sessions: Vec<muelle_shell::audio_sessions::AppSession>,
+    bluetooth_devices: Vec<bluetooth::PairedDevice>,
+    bluetooth_devices_shared: Arc<Mutex<Vec<bluetooth::PairedDevice>>>,
 }
 
 /// What a copy of the bar on another display needs of its own.
