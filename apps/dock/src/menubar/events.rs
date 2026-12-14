@@ -134,7 +134,7 @@ impl MenuBar {
             audio.set_percent(next_percent)?;
         }
         if next_muted != current.muted {
-            audio.toggle_mute()?;
+            audio.set_muted(next_muted)?;
         }
         let updated = audio.volume().or(Some(Volume {
             muted: next_muted,
@@ -155,9 +155,11 @@ impl MenuBar {
 
     pub(super) fn apply_volume_reading(&mut self, gfx: &Gfx, volume: Option<Volume>) -> Result<()> {
         self.status.volume = volume;
-        // The volume's hint shows the figure, so it redraws with each change.
-        if self.panel != Some(Island::Hint(Hint::Volume))
-            && let Some(look) = &self.look
+        // The volume's hint and Control Center show the numeric percentage, so they redraw with each change.
+        if !matches!(
+            self.panel,
+            Some(Island::Hint(Hint::Volume) | Island::ControlCenter)
+        ) && let Some(look) = &self.look
             && same_volume_indicator(look.status.volume, volume)
         {
             if let Some(volume) = volume
@@ -503,7 +505,8 @@ impl MenuBar {
                             muelle_shell::audio_devices::Flow::Output,
                         );
                         self.audio_sessions = muelle_shell::audio_sessions::active_sessions();
-                        return self.audio_changed(gfx);
+                        self.audio_changed(gfx)?;
+                        return self.refresh(gfx);
                     }
                     return Ok(());
                 }
@@ -548,7 +551,8 @@ impl MenuBar {
                     });
                     if let Some(out) = matched_audio {
                         let _ = muelle_shell::audio_devices::set_default(&out.id);
-                        return self.audio_changed(gfx);
+                        self.audio_changed(gfx)?;
+                        return self.refresh(gfx);
                     }
                     self.dismiss_island(gfx)?;
                     let origin = launcher::Origin {
@@ -570,7 +574,12 @@ impl MenuBar {
                     return Ok(());
                 }
                 IslandAction::CcWifiToggle => {
-                    wifi::set_power(wifi::snapshot().power != wifi::Power::On);
+                    let turn_on = matches!(
+                        self.status.network,
+                        muelle_shell::status::Network::Offline
+                            | muelle_shell::status::Network::Airplane
+                    );
+                    wifi::set_power(turn_on);
                     return Ok(());
                 }
                 IslandAction::CcBluetoothToggle => {
@@ -580,10 +589,13 @@ impl MenuBar {
                     return Ok(());
                 }
                 IslandAction::CcToggleTheme => {
-                    let _ = muelle_shell::system::set_light_theme(
-                        !muelle_shell::system::uses_light_theme(),
-                    );
-                    return self.refresh(gfx);
+                    let target_light = !muelle_shell::system::uses_light_theme();
+                    let _ = std::thread::Builder::new()
+                        .name("muelle-theme-toggle".into())
+                        .spawn(move || {
+                            let _ = muelle_shell::system::set_light_theme(target_light);
+                        });
+                    return Ok(());
                 }
                 IslandAction::CcCyclePowerMode => {
                     let next = match muelle_shell::power::active_power_mode() {
@@ -607,8 +619,9 @@ impl MenuBar {
                         x: (self.bounds.left + self.bounds.right) / 2,
                         y: (self.bounds.top + self.bounds.bottom) / 2,
                     };
-                    let _ = muelle_shell::brightness::set_brightness(center, percent);
-                    self.brightness = Some(percent);
+                    if muelle_shell::brightness::set_brightness(center, percent) {
+                        self.brightness = Some(percent);
+                    }
                     return self.refresh(gfx);
                 }
                 IslandAction::CcOpenFocus => {
@@ -898,6 +911,32 @@ impl MenuBar {
                     // And its own pressed button.
                     look.held = self.held;
                     look.battery_hover = self.battery_hover;
+                    look.power_mode =
+                        (matches!(self.panel, Some(Island::Battery | Island::ControlCenter)))
+                            .then(muelle_shell::power::active_power_mode)
+                            .flatten();
+                    look.energy_apps = (self.panel == Some(Island::Battery))
+                        .then(|| self.energy_apps.clone())
+                        .flatten();
+                    look.audio_outputs = if self.panel == Some(Island::Volume) {
+                        self.audio_outputs.clone()
+                    } else {
+                        Vec::new()
+                    };
+                    look.audio_sessions = if self.panel == Some(Island::Volume) {
+                        self.audio_sessions.clone()
+                    } else {
+                        Vec::new()
+                    };
+                    look.bluetooth_devices = if self.panel == Some(Island::Bluetooth) {
+                        self.bluetooth_devices.clone()
+                    } else {
+                        Vec::new()
+                    };
+                    look.brightness = (self.panel == Some(Island::ControlCenter))
+                        .then_some(self.brightness)
+                        .flatten();
+                    look.system_light = muelle_shell::system::uses_light_theme();
                     self.apply_look(gfx, look)
                 }
                 None => Ok(()),
@@ -1011,6 +1050,7 @@ impl MenuBar {
             brightness: (self.panel == Some(Island::ControlCenter))
                 .then_some(self.brightness)
                 .flatten(),
+            system_light: muelle_shell::system::uses_light_theme(),
         };
         self.apply_look(gfx, look)
     }
@@ -1252,7 +1292,11 @@ impl MenuBar {
             .look
             .as_ref()
             .is_some_and(|old| old.screen != look.screen || old.scale != look.scale);
-        if !matches!(look.panel, Some(Island::Music | Island::Volume)) || moved {
+        if !matches!(
+            look.panel,
+            Some(Island::Music | Island::Volume | Island::ControlCenter)
+        ) || moved
+        {
             self.release_volume(None)?;
             self.release_library_scroll(gfx, None)?;
             self.release_library_search(gfx, None)?;

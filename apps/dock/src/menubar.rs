@@ -429,6 +429,7 @@ struct Look {
     audio_sessions: Vec<muelle_shell::audio_sessions::AppSession>,
     bluetooth_devices: Vec<bluetooth::PairedDevice>,
     brightness: Option<u8>,
+    system_light: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1159,5 +1160,7 @@ pub enum MirrorEvent {
     Scroll(POINT, i16),
     VolumeFlush,
     ProgressTick,
+    BluetoothDevicesChanged,
+    WifiChanged,
     Dismiss,
 }

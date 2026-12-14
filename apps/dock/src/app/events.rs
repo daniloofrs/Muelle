@@ -336,6 +336,8 @@ pub fn menu_bar_mirror_event(hwnd: HWND, event: crate::menubar::MirrorEvent) -> 
                 }
                 MirrorEvent::VolumeFlush => bar.flush_volume()?,
                 MirrorEvent::ProgressTick => bar.progress_tick(&gfx)?,
+                MirrorEvent::BluetoothDevicesChanged => bar.bluetooth_devices_changed(&gfx)?,
+                MirrorEvent::WifiChanged => bar.wifi_changed(&gfx)?,
                 MirrorEvent::Dismiss => bar.dismiss_island(&gfx)?,
             }
             Ok(())

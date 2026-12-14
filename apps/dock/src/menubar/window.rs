@@ -149,6 +149,8 @@ pub(super) unsafe extern "system" fn mirror_proc(
         WM_TIMER if w.0 == PROGRESS_TIMER => MirrorEvent::ProgressTick,
         HIDE_ANIMATION_DONE => MirrorEvent::FinishHide(Some(w.0)),
         PANEL_CLOSE_DONE => MirrorEvent::FinishPanelClose(Some(w.0)),
+        BLUETOOTH_DEVICES_CHANGED => MirrorEvent::BluetoothDevicesChanged,
+        WIFI_CHANGED => MirrorEvent::WifiChanged,
         DISMISS_ISLAND => MirrorEvent::Dismiss,
         WM_CAPTURECHANGED => {
             // Avoid reentering the app borrow inside Set/ReleaseCapture.

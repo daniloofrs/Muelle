@@ -3,7 +3,7 @@
 //! plus Display Brightness slider, Sound slider, Focus, and Windows Quick Settings.
 
 use anyhow::Result;
-use muelle_shell::{power::PowerMode, status::Network, system};
+use muelle_shell::{power::PowerMode, status::Network};
 use windows::{UI::Composition::VisualCollection, core::Interface};
 
 use crate::{gfx::Gfx, strings};
@@ -160,7 +160,7 @@ impl MenuBar {
         )?;
 
         // Top-right card: Light / Dark Theme
-        let sys_light = system::uses_light_theme();
+        let sys_light = look.system_light;
         add_rounded_box(
             c,
             layers,

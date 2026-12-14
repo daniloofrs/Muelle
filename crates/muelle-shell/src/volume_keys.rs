@@ -140,10 +140,14 @@ impl VolumeKeyHook {
                 handle: Some(handle),
             }),
             Ok(Err(err)) => {
+                TARGET_HWND.store(0, Ordering::Release);
+                TARGET_MESSAGE.store(0, Ordering::Release);
                 let _ = handle.join();
                 Err(err)
             }
             Err(_) => {
+                TARGET_HWND.store(0, Ordering::Release);
+                TARGET_MESSAGE.store(0, Ordering::Release);
                 let _ = handle.join();
                 Err(windows::core::Error::from_thread())
             }
@@ -191,7 +195,8 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
                 }
             } else if matches!(msg, WM_KEYUP | WM_SYSKEYUP) {
                 let hwnd = TARGET_HWND.load(Ordering::Acquire);
-                if hwnd != 0 {
+                let target_msg = TARGET_MESSAGE.load(Ordering::Acquire);
+                if hwnd != 0 && target_msg != 0 {
                     return LRESULT(1);
                 }
             }

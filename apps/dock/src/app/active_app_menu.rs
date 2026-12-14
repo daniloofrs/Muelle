@@ -9,9 +9,10 @@ use muelle_shell::{
 use windows::Win32::{
     Foundation::{HWND, LPARAM, POINT, RECT, WPARAM},
     UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, GetWindowLongW, GetWindowRect, HWND_NOTOPMOST, HWND_TOPMOST, IsZoomed,
-        PostMessageW, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-        SWP_NOZORDER, SetWindowPos, ShowWindow, WM_CLOSE, WS_EX_TOPMOST,
+        GWL_EXSTYLE, GetClassNameW, GetWindowLongW, GetWindowRect, HWND_NOTOPMOST, HWND_TOPMOST,
+        IsIconic, IsZoomed, PostMessageW, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SWP_NOACTIVATE,
+        SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos, ShowWindow, ShowWindowAsync, WM_CLOSE,
+        WS_EX_TOPMOST,
     },
 };
 
@@ -22,7 +23,7 @@ use crate::{
     strings::text,
 };
 
-use super::{App, Outside};
+use super::{App, MENU_TITLE_CHARS, Outside, preferences::explorer_id, shorten};
 
 const GAP: i32 = 6;
 
@@ -35,17 +36,19 @@ const CMD_QUIT: u32 = 6;
 
 pub(crate) struct Request {
     gfx: Gfx,
+    owner: HWND,
     anchor: POINT,
     look: appearance::Look,
     app_name: String,
     app_id: Option<String>,
+    allow_quit: bool,
     front_hwnd: isize,
     app_windows: Vec<isize>,
     other_windows: Vec<isize>,
-    displays: Vec<RECT>,
+    displays: Vec<system::Monitor>,
 }
 
-/// Returns the next display cyclically after `current`, or `None` for single-monitor setups.
+/// Returns the next display's work area cyclically after `current`, or `None` for single-monitor setups.
 #[must_use]
 pub(crate) fn next_display(current: RECT, displays: &[RECT]) -> Option<RECT> {
     if displays.len() <= 1 {
@@ -81,6 +84,20 @@ pub(crate) fn move_rect_to_display(win: RECT, from: RECT, to: RECT) -> RECT {
     }
 }
 
+fn is_desktop_shell_window(hwnd: isize) -> bool {
+    if hwnd == 0 {
+        return true;
+    }
+    let mut class_buf = [0u16; 64];
+    // SAFETY: Read-only class name query into stack buffer.
+    let len = unsafe { GetClassNameW(HWND(hwnd as *mut _), &mut class_buf) } as usize;
+    let class = String::from_utf16_lossy(&class_buf[..len]);
+    matches!(
+        class.as_str(),
+        "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+    )
+}
+
 fn is_topmost(hwnd: isize) -> bool {
     if hwnd == 0 {
         return false;
@@ -93,36 +110,58 @@ fn is_topmost(hwnd: isize) -> bool {
 fn minimize_windows(handles: &[isize]) {
     for &h in handles {
         if h != 0 {
-            // SAFETY: Standard minimize call on a tracked top-level HWND.
+            // SAFETY: Non-blocking minimize request so hung targets never stall Muelle's UI.
             unsafe {
-                let _ = ShowWindow(HWND(h as *mut _), SW_MINIMIZE);
+                let _ = ShowWindowAsync(HWND(h as *mut _), SW_MINIMIZE);
             }
         }
     }
 }
 
-fn move_window_to_next_display(hwnd: isize, displays: &[RECT]) {
+fn move_window_to_next_display(hwnd: isize, displays: &[system::Monitor]) {
     if hwnd == 0 || displays.len() <= 1 {
         return;
     }
     let target_hwnd = HWND(hwnd as *mut _);
     // SAFETY: Standard Win32 window queries and ShowWindow/SetWindowPos calls.
     unsafe {
+        if IsIconic(target_hwnd).as_bool() {
+            return;
+        }
+        let Some(from_screen) = system::window_screen(hwnd) else {
+            return;
+        };
+        let screens: Vec<RECT> = displays.iter().map(|m| m.screen).collect();
+        let Some(to_screen) = next_display(from_screen, &screens) else {
+            return;
+        };
+        let work_of = |screen: RECT| {
+            displays
+                .iter()
+                .find(|m| m.screen == screen)
+                .map(|m| RECT {
+                    left: m.work_left,
+                    top: m.work_top,
+                    right: m.work_right,
+                    bottom: m.work_bottom,
+                })
+                .unwrap_or(screen)
+        };
+        let from_work = work_of(from_screen);
+        let to_work = work_of(to_screen);
+
         let zoomed = IsZoomed(target_hwnd).as_bool();
         if zoomed {
             let _ = ShowWindow(target_hwnd, SW_RESTORE);
         }
         let mut win_rect = RECT::default();
         if GetWindowRect(target_hwnd, &mut win_rect).is_err() {
+            if zoomed {
+                let _ = ShowWindow(target_hwnd, SW_MAXIMIZE);
+            }
             return;
         }
-        let Some(from) = system::window_screen(hwnd) else {
-            return;
-        };
-        let Some(to) = next_display(from, displays) else {
-            return;
-        };
-        let dst = move_rect_to_display(win_rect, from, to);
+        let dst = move_rect_to_display(win_rect, from_work, to_work);
         let _ = SetWindowPos(
             target_hwnd,
             None,
@@ -138,7 +177,12 @@ fn move_window_to_next_display(hwnd: isize, displays: &[RECT]) {
     }
 }
 
-pub(crate) fn show(req: Request, owner: HWND) -> Option<Outside> {
+fn menu_label(verb: &str, app_name: &str) -> String {
+    let escaped = shorten(app_name, MENU_TITLE_CHARS).replace('&', "&&");
+    format!("{verb} {escaped}")
+}
+
+pub(crate) fn show(req: Request) -> Option<Outside> {
     let strings = text();
     let topmost = is_topmost(req.front_hwnd);
     let mut items = Vec::new();
@@ -148,7 +192,7 @@ pub(crate) fn show(req: Request, owner: HWND) -> Option<Outside> {
     }
     items.push(MenuItem::action(
         CMD_HIDE,
-        format!("{} {}", strings.app_hide, req.app_name),
+        menu_label(strings.app_hide, &req.app_name),
     ));
     items.push(MenuItem::Action {
         command: CMD_HIDE_OTHERS,
@@ -168,13 +212,15 @@ pub(crate) fn show(req: Request, owner: HWND) -> Option<Outside> {
     if req.displays.len() > 1 {
         items.push(MenuItem::action(CMD_MOVE_DISPLAY, strings.app_move_display));
     }
-    items.push(MenuItem::Separator);
-    items.push(MenuItem::action(
-        CMD_QUIT,
-        format!("{} {}", strings.app_quit, req.app_name),
-    ));
+    if req.allow_quit {
+        items.push(MenuItem::Separator);
+        items.push(MenuItem::action(
+            CMD_QUIT,
+            menu_label(strings.app_quit, &req.app_name),
+        ));
+    }
 
-    let chosen = menu::show_below(&req.gfx, owner, &items, req.anchor, req.look)?;
+    let chosen = menu::show_below(&req.gfx, req.owner, &items, req.anchor, req.look)?;
     match chosen {
         CMD_NEW_WINDOW => req.app_id.map(Outside::Open),
         CMD_HIDE => {
@@ -211,9 +257,9 @@ pub(crate) fn show(req: Request, owner: HWND) -> Option<Outside> {
             move_window_to_next_display(req.front_hwnd, &req.displays);
             None
         }
-        CMD_QUIT => {
+        CMD_QUIT if req.allow_quit => {
             for &h in &req.app_windows {
-                if h != 0 {
+                if h != 0 && !is_desktop_shell_window(h) {
                     // SAFETY: Posts polite WM_CLOSE to each window of the active app.
                     unsafe {
                         let _ =
@@ -229,6 +275,9 @@ pub(crate) fn show(req: Request, owner: HWND) -> Option<Outside> {
 
 impl App {
     pub(super) fn active_app_menu(&mut self, button: RECT) -> Result<Option<Outside>> {
+        if self.menu_open {
+            return Ok(None);
+        }
         let front = {
             let fg = tracker::foreground_window();
             if fg != 0 && fg != self.input.0 as isize && fg != self.visual.0 as isize {
@@ -237,35 +286,36 @@ impl App {
                 super::LAST_FRONT.load(std::sync::atomic::Ordering::Acquire)
             }
         };
+        if front == 0 || is_desktop_shell_window(front) {
+            return Ok(None);
+        }
         let tracked: Option<&TrackedWindow> = self.windows.iter().find(|w| w.hwnd == front);
-        let app_id = tracked.map(|w| w.app_id.clone());
+        let Some(tracked) = tracked else {
+            return Ok(None);
+        };
+        let app_id = Some(tracked.app_id.clone());
+        let allow_quit = tracked.app_id != explorer_id();
         let app_name = self
             .menubar
             .as_ref()
             .map(crate::menubar::MenuBar::app_name)
             .filter(|s| !s.is_empty())
-            .or_else(|| app_id.as_deref().and_then(|id| self.names.get(id).cloned()))
+            .or_else(|| self.names.get(&tracked.app_id).cloned())
             .unwrap_or_default();
-        if front == 0 && app_name.is_empty() {
+        if app_name.is_empty() {
             return Ok(None);
         }
 
-        let app_windows: Vec<isize> = if let Some(id) = &app_id {
-            let list: Vec<isize> = self
-                .windows
-                .iter()
-                .filter(|w| w.app_id == *id)
-                .map(|w| w.hwnd)
-                .collect();
-            if list.is_empty() && front != 0 {
-                vec![front]
-            } else {
-                list
-            }
-        } else if front != 0 {
+        let app_windows: Vec<isize> = self
+            .windows
+            .iter()
+            .filter(|w| w.app_id == tracked.app_id)
+            .map(|w| w.hwnd)
+            .collect();
+        let app_windows = if app_windows.is_empty() {
             vec![front]
         } else {
-            Vec::new()
+            app_windows
         };
 
         let other_windows: Vec<isize> = self
@@ -275,8 +325,15 @@ impl App {
             .map(|w| w.hwnd)
             .collect();
 
+        self.close_preview();
+        self.suspend_companion();
         self.close_group_view();
         self.close_folder_stack();
+        let owner = self
+            .menubar
+            .as_mut()
+            .map(|bar| bar.bar_at(button).window())
+            .unwrap_or(self.input);
         if let Some(bar) = &mut self.menubar {
             bar.dismiss_panels(&self.gfx)?;
             bar.bar_at(button).set_active_app_held(&self.gfx, true)?;
@@ -286,6 +343,7 @@ impl App {
 
         Ok(Some(Outside::ActiveAppMenu(Request {
             gfx: self.gfx.clone(),
+            owner,
             anchor: POINT {
                 x: button.left,
                 y: button.bottom + GAP,
@@ -293,10 +351,11 @@ impl App {
             look: appearance::menu_bar(),
             app_name,
             app_id,
+            allow_quit,
             front_hwnd: front,
             app_windows,
             other_windows,
-            displays: system::monitor_rects(),
+            displays: system::monitors(),
         })))
     }
 
@@ -356,5 +415,10 @@ mod tests {
         assert_eq!(moved.bottom - moved.top, 1080);
         assert!(moved.left >= small.left && moved.right <= small.right);
         assert!(moved.top >= small.top && moved.bottom <= small.bottom);
+    }
+
+    #[test]
+    fn menu_label_escapes_ampersands() {
+        assert_eq!(menu_label("Hide", "AT&T"), "Hide AT&&T");
     }
 }

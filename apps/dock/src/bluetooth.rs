@@ -1,11 +1,11 @@
-//! Read-only radio status. Windows supplies state and hotplug events; there is
-//! no polling thread, permission prompt or attempt to change the system radio.
+//! Bluetooth radio watcher/toggle and paired device query. Uses Windows
+//! WinRT `Radio` and `DeviceInformation` APIs.
 
 use std::{
     collections::HashMap,
     sync::{
         Arc, Mutex, Weak,
-        atomic::{AtomicBool, AtomicIsize, Ordering},
+        atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering},
     },
 };
 use windows::{
@@ -86,7 +86,11 @@ pub fn sort_devices(devices: &mut Vec<PairedDevice>) {
                         && dev.battery.is_some()
                         && existing.battery.is_none());
                 if replace {
+                    let preserved_battery = existing.battery;
                     *existing = dev.clone();
+                    if existing.battery.is_none() {
+                        existing.battery = preserved_battery;
+                    }
                 } else if existing.battery.is_none() && dev.battery.is_some() {
                     existing.battery = dev.battery;
                 }
@@ -111,27 +115,32 @@ fn read_prop(info: &DeviceInformation, key: &str) -> Option<IPropertyValue> {
         .ok()
 }
 
+static QUERY_SEQ: AtomicU64 = AtomicU64::new(0);
+
 /// Queries paired Bluetooth AEP devices on a background WinRT thread, stores
 /// the sorted list in `result`, and posts `message` to `window`.
 pub fn query_paired_async(window: isize, message: u32, result: Arc<Mutex<Vec<PairedDevice>>>) {
+    let seq = QUERY_SEQ.fetch_add(1, Ordering::AcqRel) + 1;
     let _ = std::thread::Builder::new()
         .name("muelle-bt-query".into())
         .spawn(move || {
             // SAFETY: Initializes WinRT MTA for this short-lived worker thread.
             let initialized = unsafe { RoInitialize(RO_INIT_MULTITHREADED).is_ok() };
             let list = query_paired_sync().unwrap_or_default();
-            if let Ok(mut guard) = result.lock() {
-                *guard = list;
-            }
-            if window != 0 {
-                // SAFETY: Posts a scalar notification to our live UI window.
-                unsafe {
-                    let _ = PostMessageW(
-                        Some(HWND(window as *mut _)),
-                        message,
-                        WPARAM(0),
-                        LPARAM(0),
-                    );
+            if QUERY_SEQ.load(Ordering::Acquire) == seq {
+                if let Ok(mut guard) = result.lock() {
+                    *guard = list;
+                }
+                if window != 0 {
+                    // SAFETY: Posts a scalar notification to our live UI window.
+                    unsafe {
+                        let _ = PostMessageW(
+                            Some(HWND(window as *mut _)),
+                            message,
+                            WPARAM(0),
+                            LPARAM(0),
+                        );
+                    }
                 }
             }
             if initialized {
@@ -425,10 +434,28 @@ impl Monitor {
                     .collect()
             })
             .unwrap_or_default();
-        let target = if on { RadioState::On } else { RadioState::Off };
-        for radio in radios {
-            let _ = radio.SetStateAsync(target);
+        if radios.is_empty() {
+            return;
         }
+        let target = if on { RadioState::On } else { RadioState::Off };
+        let _ = std::thread::Builder::new()
+            .name("muelle-bt-power".into())
+            .spawn(move || {
+                // SAFETY: Initializes WinRT MTA for RequestAccessAsync / SetStateAsync.
+                let initialized = unsafe { RoInitialize(RO_INIT_MULTITHREADED).is_ok() };
+                if let Ok(op) = Radio::RequestAccessAsync() {
+                    let _ = op.join();
+                }
+                for radio in radios {
+                    if let Ok(op) = radio.SetStateAsync(target) {
+                        let _ = op.join();
+                    }
+                }
+                if initialized {
+                    // SAFETY: Matches successful RoInitialize on this thread.
+                    unsafe { RoUninitialize() };
+                }
+            });
     }
 }
 

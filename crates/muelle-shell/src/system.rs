@@ -232,7 +232,7 @@ pub fn set_light_theme(light: bool) -> windows::core::Result<()> {
         RegSetValueExW,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE,
+        HWND_BROADCAST, SendNotifyMessageW, WM_SETTINGCHANGE,
     };
     use windows::core::HSTRING;
 
@@ -253,20 +253,24 @@ pub fn set_light_theme(light: bool) -> windows::core::Result<()> {
         .ok()?;
         let val = u32::from(light).to_le_bytes();
         let r1 = RegSetValueExW(hkey, w!("AppsUseLightTheme"), None, REG_DWORD, Some(&val)).ok();
-        let r2 = RegSetValueExW(hkey, w!("SystemUsesLightTheme"), None, REG_DWORD, Some(&val)).ok();
+        let r2 = RegSetValueExW(
+            hkey,
+            w!("SystemUsesLightTheme"),
+            None,
+            REG_DWORD,
+            Some(&val),
+        )
+        .ok();
         let _ = RegCloseKey(hkey);
         r1?;
         r2?;
 
         let param = HSTRING::from("ImmersiveColorSet");
-        let _ = SendMessageTimeoutW(
+        let _ = SendNotifyMessageW(
             HWND_BROADCAST,
             WM_SETTINGCHANGE,
             WPARAM(0),
             LPARAM(param.as_ptr() as isize),
-            SMTO_ABORTIFHUNG,
-            200,
-            None,
         );
     }
     Ok(())

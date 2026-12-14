@@ -392,7 +392,7 @@ impl MenuBar {
         if status.buttons.search {
             items.push((symbol(&[(glyph::SEARCH, 1.0)])?, Action::Search));
         }
-        if status.bluetooth_on {
+        if status.bluetooth_on || look.panel == Some(Island::Bluetooth) {
             items.push((symbol(&[(glyph::BLUETOOTH, 1.0)])?, Action::Bluetooth));
         }
         // The control center already opens all of quick settings: the network

@@ -605,6 +605,7 @@ impl MenuBar {
         look.brightness = (self.panel == Some(Island::ControlCenter))
             .then_some(self.brightness)
             .flatten();
+        look.system_light = muelle_shell::system::uses_light_theme();
         look.picture = self.picture.as_ref().map(|(file, _)| file.clone());
         look.dim_app = active.is_some_and(|active| active != display);
         // Only the primary bar shows the notices.
@@ -651,11 +652,13 @@ impl MenuBar {
         bar.audio = self.audio.take();
         bar.usage = self.usage.take();
         bar.tray = self.tray.take();
+        bar.bluetooth = self.bluetooth.take();
         let result = action(bar);
         self.media = bar.media.take();
         self.audio = bar.audio.take();
         self.usage = bar.usage.take();
         self.tray = bar.tray.take();
+        self.bluetooth = bar.bluetooth.take();
         self.sync_music_meter();
         result
     }

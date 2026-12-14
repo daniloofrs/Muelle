@@ -223,7 +223,7 @@ pub(super) fn run_outside(outside: Outside) {
             }
         }
         Outside::ActiveAppMenu(request) => {
-            let next = active_app_menu::show(request, main_window());
+            let next = active_app_menu::show(request);
             with_app("menú de aplicación cerrado", App::active_app_menu_closed);
             if let Some(next) = next {
                 run_outside(next);

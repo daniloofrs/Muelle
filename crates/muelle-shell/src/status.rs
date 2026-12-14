@@ -314,6 +314,15 @@ impl AudioWatch {
         unsafe { endpoint.SetMute(!endpoint.GetMute()?.as_bool(), std::ptr::null()) }
     }
 
+    pub fn set_muted(&mut self, muted: bool) -> Result<()> {
+        self.follow_default();
+        let (_, endpoint, _) = self.endpoint.as_ref().ok_or_else(|| {
+            windows::core::Error::from_hresult(windows::Win32::Foundation::E_FAIL)
+        })?;
+        // SAFETY: Updates mute state on our live endpoint on its apartment.
+        unsafe { endpoint.SetMute(muted, std::ptr::null()) }
+    }
+
     /// Moves the volume callback to the default device if it changed.
     fn follow_default(&mut self) {
         // SAFETY: COM calls on live objects; the id string is freed with

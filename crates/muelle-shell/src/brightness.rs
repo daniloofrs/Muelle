@@ -35,8 +35,7 @@ pub fn normalize_ddc(current: u32, min: u32, max: u32) -> u8 {
     }
     let clamped = current.clamp(min, max);
     let span = max - min;
-    (((u64::from(clamped - min) * 100) + u64::from(span / 2)) / u64::from(span))
-        .min(100) as u8
+    (((u64::from(clamped - min) * 100) + u64::from(span / 2)) / u64::from(span)).min(100) as u8
 }
 
 /// Maps a `0..=100` percentage back into a DDC/CI `min..=max` range.
@@ -131,12 +130,17 @@ fn ddc_set(point: POINT, percent: u8) -> bool {
     any_ok
 }
 
-fn open_lcd() -> Option<HANDLE> {
+fn open_lcd(write: bool) -> Option<HANDLE> {
+    let access = if write {
+        GENERIC_READ.0 | GENERIC_WRITE.0
+    } else {
+        GENERIC_READ.0
+    };
     // SAFETY: Opens the standard Windows LCD brightness device if present.
     unsafe {
         CreateFileW(
             w!("\\\\.\\LCD"),
-            GENERIC_READ.0 | GENERIC_WRITE.0,
+            access,
             FILE_SHARE_READ | FILE_SHARE_WRITE,
             None,
             OPEN_EXISTING,
@@ -148,7 +152,7 @@ fn open_lcd() -> Option<HANDLE> {
 }
 
 fn lcd_get() -> Option<u8> {
-    let handle = open_lcd()?;
+    let handle = open_lcd(false)?;
     let mut data = DisplayBrightness::default();
     let mut bytes = 0u32;
     // SAFETY: `handle` is open and `data` is a 3-byte POD output buffer.
@@ -181,7 +185,7 @@ fn lcd_get() -> Option<u8> {
 }
 
 fn lcd_set(percent: u8) -> bool {
-    let Some(handle) = open_lcd() else {
+    let Some(handle) = open_lcd(true) else {
         return false;
     };
     let mut data = DisplayBrightness {

@@ -16,16 +16,13 @@ use windows::{
     },
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
-        System::{
-            LibraryLoader::GetModuleHandleW,
-            WinRT::Composition::ICompositorDesktopInterop,
-        },
+        System::{LibraryLoader::GetModuleHandleW, WinRT::Composition::ICompositorDesktopInterop},
         UI::WindowsAndMessaging::{
             CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, HTTRANSPARENT,
             HWND_TOPMOST, KillTimer, RegisterClassW, SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW,
-            SetTimer, SetWindowPos, ShowWindow, WM_NCHITTEST, WM_TIMER, WNDCLASSW,
-            WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
-            WS_POPUP,
+            SetTimer, SetWindowPos, ShowWindow, WM_NCHITTEST, WM_TIMER, WNDCLASSW, WS_EX_LAYERED,
+            WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+            WS_EX_TRANSPARENT, WS_POPUP,
         },
     },
     core::{Interface, PCWSTR, w},
@@ -113,6 +110,7 @@ impl VolumeOsd {
             // SAFETY: Standard popup layered/transparent/no-activate window owned by this thread.
             CreateWindowExW(
                 WS_EX_LAYERED
+                    | WS_EX_NOREDIRECTIONBITMAP
                     | WS_EX_TRANSPARENT
                     | WS_EX_NOACTIVATE
                     | WS_EX_TOOLWINDOW
@@ -208,8 +206,7 @@ impl VolumeOsd {
         let radius = height / 2.0;
 
         // Liquid Glass pill background with clipped rounded geometry.
-        let clip_geom: CompositionRoundedRectangleGeometry =
-            c.CreateRoundedRectangleGeometry()?;
+        let clip_geom: CompositionRoundedRectangleGeometry = c.CreateRoundedRectangleGeometry()?;
         clip_geom.SetSize(Vector2::new(width, height))?;
         clip_geom.SetCornerRadius(Vector2::new(radius, radius))?;
         let clip = c.CreateGeometricClipWithGeometry(&clip_geom)?;
@@ -232,7 +229,10 @@ impl VolumeOsd {
         // Subtle specular rim border.
         let border_geom = c.CreateRoundedRectangleGeometry()?;
         border_geom.SetOffset(Vector2::new(0.5, 0.5))?;
-        border_geom.SetSize(Vector2::new((width - 1.0).max(0.0), (height - 1.0).max(0.0)))?;
+        border_geom.SetSize(Vector2::new(
+            (width - 1.0).max(0.0),
+            (height - 1.0).max(0.0),
+        ))?;
         border_geom.SetCornerRadius(Vector2::new(radius, radius))?;
         let border_shape = c.CreateSpriteShapeWithGeometry(&border_geom)?;
         let border_color = if light {
@@ -340,6 +340,7 @@ impl VolumeOsd {
 
 impl Drop for VolumeOsd {
     fn drop(&mut self) {
+        let _ = self._target.SetRoot(None);
         // SAFETY: `self.hwnd` is owned by this struct on the UI thread.
         unsafe {
             let _ = KillTimer(Some(self.hwnd), OSD_HIDE_TIMER);
@@ -348,12 +349,7 @@ impl Drop for VolumeOsd {
     }
 }
 
-unsafe extern "system" fn osd_wnd_proc(
-    hwnd: HWND,
-    msg: u32,
-    w: WPARAM,
-    l: LPARAM,
-) -> LRESULT {
+unsafe extern "system" fn osd_wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match msg {
         WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
         WM_TIMER if w.0 == OSD_HIDE_TIMER => {
