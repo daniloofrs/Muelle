@@ -10,17 +10,194 @@ use std::{
 };
 use windows::{
     Devices::{
-        Enumeration::{DeviceInformation, DeviceInformationUpdate, DeviceWatcher},
+        Enumeration::{
+            DeviceInformation, DeviceInformationKind, DeviceInformationUpdate, DeviceWatcher,
+        },
         Radios::{Radio, RadioKind, RadioState},
     },
-    Foundation::TypedEventHandler,
+    Foundation::{IPropertyValue, TypedEventHandler},
     Win32::{
         Foundation::{HWND, LPARAM, WPARAM},
+        System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize},
         UI::WindowsAndMessaging::PostMessageW,
     },
-    core::{Ref, Result},
+    core::{Array, HSTRING, Interface, Ref, Result},
 };
+use windows_collections::IIterable;
 use windows_future::{AsyncOperationCompletedHandler, IAsyncOperation};
+
+const AEP_PAIRED_BT: &str = "(System.Devices.Aep.ProtocolId:=\"{e0cbf06c-cd8b-4647-bb8a-263b43f0f974}\" OR System.Devices.Aep.ProtocolId:=\"{bb7bb05e-5972-42b5-94fc-76eaa7084d49}\") AND System.Devices.Aep.IsPaired:=System.StructuredQueryType.Boolean#True";
+const PROP_CONNECTED: &str = "System.Devices.Aep.IsConnected";
+const PROP_CATEGORY: &str = "System.Devices.Aep.Category";
+const PROP_BATTERY: &str = "{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeviceKind {
+    Audio,
+    Mouse,
+    Keyboard,
+    Other,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PairedDevice {
+    pub id: String,
+    pub name: String,
+    pub kind: DeviceKind,
+    pub connected: bool,
+    pub battery: Option<u8>,
+}
+
+/// Maps Windows `System.Devices.Aep.Category` values to a compact device icon kind.
+#[must_use]
+pub fn classify_category(categories: &[String]) -> DeviceKind {
+    for raw in categories {
+        let lower = raw.to_ascii_lowercase();
+        if lower.contains("audio")
+            || lower.contains("headset")
+            || lower.contains("headphone")
+            || lower.contains("speaker")
+        {
+            return DeviceKind::Audio;
+        }
+        if lower.contains("mouse") || lower.contains("pointing") {
+            return DeviceKind::Mouse;
+        }
+        if lower.contains("keyboard") {
+            return DeviceKind::Keyboard;
+        }
+    }
+    DeviceKind::Other
+}
+
+/// Deduplicates paired devices by case-insensitive name (preferring connected
+/// and battery-bearing entries) and sorts connected devices first, then A-Z.
+pub fn sort_devices(devices: &mut Vec<PairedDevice>) {
+    let mut best: HashMap<String, PairedDevice> = HashMap::new();
+    for dev in devices.drain(..) {
+        let key = dev.name.trim().to_lowercase();
+        if key.is_empty() {
+            continue;
+        }
+        best.entry(key)
+            .and_modify(|existing| {
+                let replace = (dev.connected && !existing.connected)
+                    || (dev.connected == existing.connected
+                        && dev.battery.is_some()
+                        && existing.battery.is_none());
+                if replace {
+                    *existing = dev.clone();
+                } else if existing.battery.is_none() && dev.battery.is_some() {
+                    existing.battery = dev.battery;
+                }
+            })
+            .or_insert(dev);
+    }
+    *devices = best.into_values().collect();
+    devices.sort_by(|a, b| {
+        b.connected
+            .cmp(&a.connected)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+}
+
+fn read_prop(info: &DeviceInformation, key: &str) -> Option<IPropertyValue> {
+    info.Properties()
+        .ok()?
+        .Lookup(&HSTRING::from(key))
+        .ok()?
+        .cast::<IPropertyValue>()
+        .ok()
+}
+
+/// Queries paired Bluetooth AEP devices on a background WinRT thread, stores
+/// the sorted list in `result`, and posts `message` to `window`.
+pub fn query_paired_async(window: isize, message: u32, result: Arc<Mutex<Vec<PairedDevice>>>) {
+    let _ = std::thread::Builder::new()
+        .name("muelle-bt-query".into())
+        .spawn(move || {
+            // SAFETY: Initializes WinRT MTA for this short-lived worker thread.
+            let initialized = unsafe { RoInitialize(RO_INIT_MULTITHREADED).is_ok() };
+            let list = query_paired_sync().unwrap_or_default();
+            if let Ok(mut guard) = result.lock() {
+                *guard = list;
+            }
+            if window != 0 {
+                // SAFETY: Posts a scalar notification to our live UI window.
+                unsafe {
+                    let _ = PostMessageW(
+                        Some(HWND(window as *mut _)),
+                        message,
+                        WPARAM(0),
+                        LPARAM(0),
+                    );
+                }
+            }
+            if initialized {
+                // SAFETY: Matches successful RoInitialize on this thread.
+                unsafe { RoUninitialize() };
+            }
+        });
+}
+
+fn query_paired_sync() -> Result<Vec<PairedDevice>> {
+    let props = IIterable::<HSTRING>::from(vec![
+        HSTRING::from(PROP_CONNECTED),
+        HSTRING::from(PROP_CATEGORY),
+        HSTRING::from(PROP_BATTERY),
+    ]);
+    let op = DeviceInformation::FindAllAsyncWithKindAqsFilterAndAdditionalProperties(
+        &HSTRING::from(AEP_PAIRED_BT),
+        &props,
+        DeviceInformationKind::AssociationEndpoint,
+    )?;
+    let collection = op.join()?;
+    let mut devices = Vec::new();
+    for index in 0..collection.Size()? {
+        let Ok(info) = collection.GetAt(index) else {
+            continue;
+        };
+        let Ok(name) = info.Name() else {
+            continue;
+        };
+        let name: String = name
+            .to_string()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(120)
+            .collect();
+        if name.trim().is_empty() {
+            continue;
+        }
+        let id = info.Id().map(|s| s.to_string()).unwrap_or_default();
+        let connected = read_prop(&info, PROP_CONNECTED)
+            .and_then(|v| v.GetBoolean().ok())
+            .unwrap_or(false);
+        let mut categories = Array::<HSTRING>::new();
+        if let Some(val) = read_prop(&info, PROP_CATEGORY) {
+            let _ = val.GetStringArray(&mut categories);
+        }
+        let cat_vec: Vec<String> = categories.iter().map(ToString::to_string).collect();
+        let kind = classify_category(&cat_vec);
+        let battery = read_prop(&info, PROP_BATTERY)
+            .and_then(|v| {
+                v.GetUInt8()
+                    .ok()
+                    .or_else(|| v.GetInt32().ok().and_then(|n| u8::try_from(n).ok()))
+            })
+            .filter(|&b| b <= 100);
+        devices.push(PairedDevice {
+            id,
+            name,
+            kind,
+            connected,
+            battery,
+        });
+    }
+    sort_devices(&mut devices);
+    Ok(devices)
+}
 
 struct Subscription {
     radio: Radio,
@@ -228,6 +405,31 @@ impl Monitor {
     pub fn is_on(&self) -> bool {
         self.shared.on.load(Ordering::Acquire)
     }
+
+    /// Requests all tracked Bluetooth radios to turn `on` or off asynchronously.
+    pub fn set_power(&self, on: bool) {
+        let radios: Vec<Radio> = self
+            .shared
+            .devices
+            .lock()
+            .map(|devices| {
+                devices
+                    .values()
+                    .filter_map(|device| {
+                        device
+                            .subscription
+                            .lock()
+                            .ok()
+                            .and_then(|sub| sub.as_ref().map(|s| s.radio.clone()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let target = if on { RadioState::On } else { RadioState::Off };
+        for radio in radios {
+            let _ = radio.SetStateAsync(target);
+        }
+    }
 }
 
 impl Drop for Monitor {
@@ -255,6 +457,67 @@ impl Drop for Monitor {
 mod tests {
     use super::*;
     use anyhow::Context;
+
+    #[test]
+    fn classify_category_maps_audio_mouse_keyboard_and_other() {
+        assert_eq!(
+            classify_category(&["Audio.Headphones".into()]),
+            DeviceKind::Audio
+        );
+        assert_eq!(
+            classify_category(&["Input.Mouse".into()]),
+            DeviceKind::Mouse
+        );
+        assert_eq!(
+            classify_category(&["Input.Keyboard".into()]),
+            DeviceKind::Keyboard
+        );
+        assert_eq!(
+            classify_category(&["Imaging.Printer".into()]),
+            DeviceKind::Other
+        );
+    }
+
+    #[test]
+    fn sort_devices_deduplicates_and_puts_connected_first() {
+        let mut devices = vec![
+            PairedDevice {
+                id: "2".into(),
+                name: "Keychron K2".into(),
+                kind: DeviceKind::Keyboard,
+                connected: false,
+                battery: None,
+            },
+            PairedDevice {
+                id: "1".into(),
+                name: "AirPods Pro".into(),
+                kind: DeviceKind::Audio,
+                connected: false,
+                battery: None,
+            },
+            PairedDevice {
+                id: "3".into(),
+                name: "airpods pro".into(),
+                kind: DeviceKind::Audio,
+                connected: true,
+                battery: Some(85),
+            },
+            PairedDevice {
+                id: "4".into(),
+                name: "MX Master 3".into(),
+                kind: DeviceKind::Mouse,
+                connected: true,
+                battery: Some(60),
+            },
+        ];
+        sort_devices(&mut devices);
+        assert_eq!(devices.len(), 3);
+        assert_eq!(devices[0].name, "airpods pro");
+        assert!(devices[0].connected);
+        assert_eq!(devices[0].battery, Some(85));
+        assert_eq!(devices[1].name, "MX Master 3");
+        assert_eq!(devices[2].name, "Keychron K2");
+    }
 
     fn shared() -> Arc<Shared> {
         Arc::new(Shared {
