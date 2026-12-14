@@ -38,5 +38,6 @@ pub mod taskbar;
 pub mod tiles;
 pub mod tracker;
 pub mod updates;
+pub mod volume_keys;
 pub mod watch;
 pub mod wifi;
