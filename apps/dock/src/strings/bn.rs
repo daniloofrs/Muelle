@@ -151,4 +151,10 @@ pub(super) const TEXT: Strings = Strings {
     battery_significant_energy: "বেশি শক্তি ব্যবহার করছে",
     battery_no_significant_energy: "কোনো অ্যাপ বেশি শক্তি ব্যবহার করছে না",
     battery_measuring: "পরিমাপ করা হচ্ছে…",
+    app_new_window: "নতুন উইন্ডো",
+    app_hide: "লুকান",
+    app_hide_others: "অন্যগুলো লুকান",
+    app_always_on_top: "সর্বদা উপরে রাখুন",
+    app_move_display: "অন্য ডিসপ্লেতে সরান",
+    app_quit: "বন্ধ করুন",
 };

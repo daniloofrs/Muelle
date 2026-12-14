@@ -303,6 +303,10 @@ impl MenuBar {
         Ok(bar)
     }
 
+    pub fn app_name(&self) -> String {
+        self.app_name.clone()
+    }
+
     pub fn set_app_name(&mut self, gfx: &Gfx, name: &str) -> Result<()> {
         // The transient music popup is keyboard-active, not a new document
         // app. Keep the app name that was shown when the user opened it.

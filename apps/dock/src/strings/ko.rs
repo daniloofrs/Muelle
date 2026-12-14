@@ -151,4 +151,10 @@ pub(super) const TEXT: Strings = Strings {
     battery_significant_energy: "에너지를 많이 사용 중",
     battery_no_significant_energy: "에너지를 많이 사용하는 앱 없음",
     battery_measuring: "측정 중…",
+    app_new_window: "새 창",
+    app_hide: "가리기",
+    app_hide_others: "기타 가리기",
+    app_always_on_top: "항상 위에 표시",
+    app_move_display: "다음 디스플레이로 이동",
+    app_quit: "종료",
 };

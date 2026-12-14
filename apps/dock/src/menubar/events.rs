@@ -629,7 +629,7 @@ impl MenuBar {
             }
             Some(Action::AccessoryIndicator) => {}
             // The dock opens it: it knows the apps that are running.
-            Some(Action::SystemMenu) => {}
+            Some(Action::SystemMenu) | Some(Action::ActiveApp) => {}
             Some(Action::QuickSettings) => launcher::open_quick_settings_from(origin),
             Some(Action::Notifications) => launcher::open_notifications_from(origin),
             Some(Action::Clock) => match &self.clock_target {
@@ -689,6 +689,11 @@ impl MenuBar {
         self.button_at(Action::SystemMenu, x, y)
     }
 
+    /// The active app's name, on screen, if `x`, `y` (window pixels) are on it.
+    pub fn active_app_button(&self, x: f32, y: f32) -> Option<RECT> {
+        self.button_at(Action::ActiveApp, x, y)
+    }
+
     /// The middle of the icon on screen, where its menu springs from.
     pub fn system_menu_origin(&self) -> Option<POINT> {
         self.icon_center.map(|(x, y)| POINT {
@@ -720,6 +725,11 @@ impl MenuBar {
     /// Shows the circle pressed while its menu is open.
     pub fn set_system_menu(&mut self, gfx: &Gfx, open: bool) -> Result<()> {
         self.hold(gfx, Action::SystemMenu, open)
+    }
+
+    /// Shows the active app name pressed while its menu is open.
+    pub fn set_active_app_held(&mut self, gfx: &Gfx, open: bool) -> Result<()> {
+        self.hold(gfx, Action::ActiveApp, open)
     }
 
     fn button_at(&self, wanted: Action, x: f32, y: f32) -> Option<RECT> {

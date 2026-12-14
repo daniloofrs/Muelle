@@ -151,4 +151,10 @@ pub(super) const TEXT: Strings = Strings {
     battery_significant_energy: "تستهلك طاقة كبيرة",
     battery_no_significant_energy: "لا توجد تطبيقات تستهلك طاقة كبيرة",
     battery_measuring: "جارٍ القياس…",
+    app_new_window: "نافذة جديدة",
+    app_hide: "إخفاء",
+    app_hide_others: "إخفاء الآخرين",
+    app_always_on_top: "دائماً في المقدمة",
+    app_move_display: "نقل إلى الشاشة التالية",
+    app_quit: "إنهاء",
 };

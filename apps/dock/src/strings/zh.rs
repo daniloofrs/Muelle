@@ -151,4 +151,10 @@ pub(super) const TEXT: Strings = Strings {
     battery_significant_energy: "高能耗应用",
     battery_no_significant_energy: "没有高能耗应用",
     battery_measuring: "正在检测…",
+    app_new_window: "新建窗口",
+    app_hide: "隐藏",
+    app_hide_others: "隐藏其他",
+    app_always_on_top: "始终置顶",
+    app_move_display: "移至下一个显示器",
+    app_quit: "退出",
 };

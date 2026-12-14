@@ -147,4 +147,10 @@ pub(super) const TEXT: Strings = Strings {
     battery_significant_energy: "Con consumo significativo de energía",
     battery_no_significant_energy: "Ninguna app consume energía significativa",
     battery_measuring: "Midiendo…",
+    app_new_window: "Nueva ventana",
+    app_hide: "Ocultar",
+    app_hide_others: "Ocultar otros",
+    app_always_on_top: "Siempre visible",
+    app_move_display: "Mover a otra pantalla",
+    app_quit: "Salir",
 };

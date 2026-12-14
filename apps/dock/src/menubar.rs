@@ -259,6 +259,8 @@ pub(crate) mod glyph {
 enum Action {
     /// The circle at the left end: the menu like macOS's Apple menu.
     SystemMenu,
+    /// The active app's name beside the system menu.
+    ActiveApp,
     AccessoryIndicator,
     QuickSettings,
     Notifications,

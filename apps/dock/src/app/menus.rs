@@ -24,7 +24,7 @@ use super::{
     CMD_QUIT_DOCK, CMD_REMOVE_FOLDER, CMD_REMOVE_SEPARATOR, CMD_REVEAL, CMD_RUN_AS_ADMIN,
     CMD_SETTINGS, CMD_SHOW_DESKTOP, CMD_TASK_MANAGER, CMD_TASKBAR_SETTINGS, CMD_TOGGLE_HIDING,
     CMD_TOGGLE_PIN, CMD_UNGROUP, CMD_WINDOW, CMD_WINDOWS_SETTINGS, MAIN_WINDOW, MENU_TITLE_CHARS,
-    MENU_WINDOWS, MenuRequest, MenuTarget, Outside, Role, Stage,
+    MENU_WINDOWS, MenuRequest, MenuTarget, Outside, Role, Stage, active_app_menu,
     events::menu_bar_refresh,
     icon_tiles,
     lifecycle::{main_window, request_quit},
@@ -218,6 +218,13 @@ pub(super) fn run_outside(outside: Outside) {
         Outside::SystemMenu(request) => {
             let next = system_menu::show(request, main_window());
             with_app("menú del sistema cerrado", App::system_menu_closed);
+            if let Some(next) = next {
+                run_outside(next);
+            }
+        }
+        Outside::ActiveAppMenu(request) => {
+            let next = active_app_menu::show(request, main_window());
+            with_app("menú de aplicación cerrado", App::active_app_menu_closed);
             if let Some(next) = next {
                 run_outside(next);
             }

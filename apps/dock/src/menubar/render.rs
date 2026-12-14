@@ -267,6 +267,7 @@ impl MenuBar {
             }
         }
         if !look.app_name.is_empty() {
+            let name_left = left_end;
             let name = gfx.text_brush_fitted(
                 &look.app_name,
                 scale,
@@ -275,6 +276,20 @@ impl MenuBar {
                 ink,
                 px(220.0).min(width * 0.22),
             )?;
+            if look.held == Some(Action::ActiveApp) {
+                let inset = px(6.0);
+                add_rounded_box(
+                    c,
+                    &layers,
+                    name_left - inset,
+                    px(3.0),
+                    name.width + inset * 2.0,
+                    height - px(6.0),
+                    px(5.0),
+                    pressed_fill(look.light),
+                    None,
+                )?;
+            }
             // Centring the line box leaves the letters low, under the tall
             // ascent of Segoe UI: this centres the capitals on the icon.
             let visual = place(&layers, &name, left_end, px(NAME_LIFT))?;
@@ -282,6 +297,8 @@ impl MenuBar {
                 visual.SetOpacity(0.45)?;
             }
             left_end += name.width;
+            self.zones
+                .push((name_left - px(6.0), left_end + px(6.0), Action::ActiveApp));
         }
 
         if let Some(lines) = &look.monitor {

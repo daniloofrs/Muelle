@@ -15,6 +15,7 @@
 //! registered as an AppBar, reserving a strip along its configured screen edge.
 
 mod activation;
+mod active_app_menu;
 mod assets;
 mod backdrops;
 mod clock;
@@ -515,6 +516,7 @@ pub(crate) enum Outside {
         look: crate::appearance::Look,
         kind: crate::menubar::StatusMenu,
     },
+    ActiveAppMenu(active_app_menu::Request),
     QuitDock,
     OpenSettings {
         page: crate::shell_work::SettingsPage,

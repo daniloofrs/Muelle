@@ -167,6 +167,12 @@ pub struct Strings {
     pub battery_significant_energy: &'static str,
     pub battery_no_significant_energy: &'static str,
     pub battery_measuring: &'static str,
+    pub app_new_window: &'static str,
+    pub app_hide: &'static str,
+    pub app_hide_others: &'static str,
+    pub app_always_on_top: &'static str,
+    pub app_move_display: &'static str,
+    pub app_quit: &'static str,
 }
 
 /// 0 = not chosen yet (follow Windows). Nonzero values identify static catalogs.

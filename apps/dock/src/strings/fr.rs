@@ -155,4 +155,10 @@ pub(super) const TEXT: Strings = Strings {
     battery_significant_energy: "Consommation d’énergie importante",
     battery_no_significant_energy: "Aucune app très énergivore",
     battery_measuring: "Mesure en cours…",
+    app_new_window: "Nouvelle fenêtre",
+    app_hide: "Masquer",
+    app_hide_others: "Masquer les autres",
+    app_always_on_top: "Toujours au premier plan",
+    app_move_display: "Déplacer vers un autre écran",
+    app_quit: "Quitter",
 };
