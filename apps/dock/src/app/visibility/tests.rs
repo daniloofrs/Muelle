@@ -125,6 +125,8 @@ impl Fixture {
             flights: Vec::new(),
             snapshots: Vec::new(),
             menubar: None,
+            volume_osd: None,
+            volume_keys: None,
             edge_watch: None,
             dock_display: None,
             display_ids: Vec::new(),

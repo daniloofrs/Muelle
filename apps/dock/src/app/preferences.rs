@@ -480,6 +480,30 @@ impl App {
         }
         self.sync_menu_bar_displays();
         self.apply_edge_settings();
+        self.sync_volume_osd_hook();
+    }
+
+    /// Installs or tears down the low-level hardware volume key hook according to
+    /// `menu_bar` and `menu_bar_volume_osd` preferences.
+    pub(super) fn sync_volume_osd_hook(&mut self) {
+        let enabled = !cfg!(test) && self.config.menu_bar && self.config.menu_bar_volume_osd;
+        if enabled {
+            if self.volume_keys.is_none() {
+                match muelle_shell::volume_keys::VolumeKeyHook::new(
+                    self.input.0 as isize,
+                    super::VOLUME_KEY_EVENT,
+                ) {
+                    Ok(hook) => self.volume_keys = Some(hook),
+                    Err(error) => eprintln!("muelle: volume key hook: {error:#}"),
+                }
+            }
+        } else {
+            self.volume_keys = None;
+            if let Some(osd) = &mut self.volume_osd {
+                osd.hide();
+            }
+            self.volume_osd = None;
+        }
     }
 
     /// Copies of the menu bar on the other displays, when chosen; run again

@@ -37,8 +37,8 @@ use super::{
     PBT_POWERSETTINGCHANGE, PINS_CHANGED, PINS_DELAY_MS, PINS_TIMER, PREVIEW_TIMER,
     REFRESH_DELAY_MS, REFRESH_TIMER, RETAKE_TASKBAR, SHELL_HOOK, SPI_SETWORKAREA, SPRING_TIMER,
     SWITCHER_TIMER, SYNC_DELAY_MS, SYNC_TIMER, TASKBAR_CREATED, TASKBAR_DELAY_MS,
-    TASKBAR_PREFS_CHANGED, TASKBAR_TAKEN, TASKBAR_TIMER, TRIM_TIMER, UPDATE_TIMER, WELCOME_TIMER,
-    WM_MOUSELEAVE, WM_POWERBROADCAST, app_busy,
+    TASKBAR_PREFS_CHANGED, TASKBAR_TAKEN, TASKBAR_TIMER, TRIM_TIMER, UPDATE_TIMER,
+    VOLUME_KEY_EVENT, WELCOME_TIMER, WM_MOUSELEAVE, WM_POWERBROADCAST, app_busy,
     feedback::query_bin_in_background,
     lifecycle::{is_tracked, main_window},
     with_app, with_app_then,
@@ -838,6 +838,27 @@ pub(super) unsafe extern "system" fn wndproc(
         WM_MOUSEMOVE => with_app("movimiento del ratón", App::on_mouse_move),
         WM_MOUSELEAVE => with_app("salida del ratón", App::on_tracked_mouse_leave),
         MENU_BAR_START => with_app("barra superior", App::start_menu_bar),
+        VOLUME_KEY_EVENT => with_app("tecla de volume", |app| {
+            let Some(key) = muelle_shell::volume_keys::VolumeKey::from_wparam(w.0) else {
+                return Ok(());
+            };
+            let Some(bar) = &mut app.menubar else {
+                return Ok(());
+            };
+            if let Some(volume) = bar.handle_volume_key(&app.gfx, key)?
+                && app.config.menu_bar_volume_osd
+                && let Some(monitor) = crate::volume_osd::active_monitor()
+            {
+                if app.volume_osd.is_none() {
+                    app.volume_osd = Some(crate::volume_osd::VolumeOsd::new(&app.gfx)?);
+                }
+                if let Some(osd) = &mut app.volume_osd {
+                    let light = crate::appearance::menu_bar().light;
+                    osd.show(&app.gfx, volume, monitor, light)?;
+                }
+            }
+            Ok(())
+        }),
         crate::claude::CHANGED => menu_bar_claude_changed(),
         DOCK_MOVED => with_app("cambio de pantalla", |app| {
             app.set_moving(false);

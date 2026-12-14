@@ -175,6 +175,8 @@ const APP_BADGES_CHANGED: u32 = WM_APP + 14;
 const MENU_BAR_START: u32 = WM_APP + 15;
 /// Posted by the guard when the UI responds again after a temporary pause.
 pub(crate) const RETAKE_TASKBAR: u32 = WM_APP + 16;
+/// Posted by `VolumeKeyHook` when `VK_VOLUME_UP/DOWN/MUTE` is pressed.
+const VOLUME_KEY_EVENT: u32 = WM_APP + 56;
 /// Shows the dock's window anyway if that word never comes.
 const DOCK_MOVED_LIMIT: std::time::Duration = std::time::Duration::from_millis(400);
 const TASKBAR_PREFS_CHANGED: u32 = WM_APP + 10;
@@ -893,6 +895,8 @@ pub(crate) struct App {
     /// What the windows minimized with the genie looked like, oldest first.
     snapshots: Vec<(isize, Snapshot)>,
     menubar: Option<MenuBar>,
+    volume_osd: Option<crate::volume_osd::VolumeOsd>,
+    volume_keys: Option<muelle_shell::volume_keys::VolumeKeyHook>,
     dock_mirrors: Vec<mirrors::DockMirror>,
     edge_watch: Option<EdgeWatch>,
     /// The display a hiding dock was last brought to by resting the pointer

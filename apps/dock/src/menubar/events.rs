@@ -110,6 +110,44 @@ impl MenuBar {
         self.apply_volume_reading(gfx, volume)
     }
 
+    /// Applies a hardware volume key press (`Up`/`Down`/`Mute`), updates the
+    /// menu bar indicator, and returns the resulting [`Volume`] for the OSD.
+    pub fn handle_volume_key(
+        &mut self,
+        gfx: &Gfx,
+        key: muelle_shell::volume_keys::VolumeKey,
+    ) -> Result<Option<Volume>> {
+        let Some(audio) = &mut self.audio else {
+            return Ok(None);
+        };
+        let Some(current) = audio.volume().or(self.status.volume) else {
+            return Ok(None);
+        };
+        let (next_percent, next_muted) =
+            muelle_shell::volume_keys::step_volume(current.percent, current.muted, key, 2);
+        if next_percent != current.percent {
+            audio.set_percent(next_percent)?;
+        }
+        if next_muted != current.muted {
+            audio.toggle_mute()?;
+        }
+        let updated = audio.volume().or(Some(Volume {
+            muted: next_muted,
+            level: if next_muted || next_percent == 0 {
+                0
+            } else if next_percent <= 33 {
+                1
+            } else if next_percent <= 66 {
+                2
+            } else {
+                3
+            },
+            percent: next_percent,
+        }));
+        self.apply_volume_reading(gfx, updated)?;
+        Ok(updated)
+    }
+
     pub(super) fn apply_volume_reading(&mut self, gfx: &Gfx, volume: Option<Volume>) -> Result<()> {
         self.status.volume = volume;
         // The volume's hint shows the figure, so it redraws with each change.

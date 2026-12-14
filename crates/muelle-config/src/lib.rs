@@ -144,6 +144,8 @@ pub struct Config {
     /// music library (playback + searchable list), even when no external media
     /// session is active.
     pub menu_bar_local_music: bool,
+    /// Replace Windows' stock hardware volume flyout with a Liquid Glass OSD.
+    pub menu_bar_volume_osd: bool,
     /// Optional override folder for the local music library. `None` scans the
     /// user's Windows Music library (`FOLDERID_Music`).
     pub menu_bar_music_folder: Option<String>,
@@ -989,6 +991,7 @@ impl Default for Config {
             menu_bar_music: true,
             menu_bar_music_visualizer: true,
             menu_bar_local_music: true,
+            menu_bar_volume_osd: true,
             menu_bar_music_folder: None,
             menu_bar_island_style: IslandStyle::Notch,
             menu_bar_island_hover_expand: false,
@@ -1980,6 +1983,16 @@ mod tests {
         assert!(older.menu_bar_local_music);
         let chosen: Config = serde_json::from_str(r#"{"menuBarLocalMusic":false}"#)?;
         assert!(!chosen.menu_bar_local_music);
+        Ok(())
+    }
+
+    #[test]
+    fn menu_bar_volume_osd_defaults_to_true_and_roundtrips() -> Result<(), serde_json::Error> {
+        assert!(Config::default().menu_bar_volume_osd);
+        let older: Config = serde_json::from_str("{}")?;
+        assert!(older.menu_bar_volume_osd);
+        let chosen: Config = serde_json::from_str(r#"{"menuBarVolumeOsd":false}"#)?;
+        assert!(!chosen.menu_bar_volume_osd);
         Ok(())
     }
 

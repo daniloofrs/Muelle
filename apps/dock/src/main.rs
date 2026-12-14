@@ -43,6 +43,7 @@ mod thumbnails;
 use muelle_shell::tiles;
 mod tray;
 mod usage;
+mod volume_osd;
 mod weather;
 
 use std::env;
