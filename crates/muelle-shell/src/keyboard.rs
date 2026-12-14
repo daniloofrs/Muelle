@@ -17,8 +17,8 @@ use windows::{
         UI::{
             Input::KeyboardAndMouse::{GetKeyboardLayout, GetKeyboardLayoutList, HKL},
             WindowsAndMessaging::{
-                GUITHREADINFO, GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId,
-                IsWindow, PostMessageW, WM_INPUTLANGCHANGEREQUEST,
+                FindWindowExW, GUITHREADINFO, GetClassNameW, GetForegroundWindow, GetGUIThreadInfo,
+                GetWindowThreadProcessId, IsWindow, PostMessageW, WM_INPUTLANGCHANGEREQUEST,
             },
         },
     },
@@ -123,7 +123,7 @@ impl Context {
                 if GetGUIThreadInfo(thread, &mut info).is_ok() && !info.hwndFocus.is_invalid() {
                     info.hwndFocus
                 } else {
-                    window
+                    hosted_core_window(window).unwrap_or(window)
                 };
             let thread = GetWindowThreadProcessId(target, None);
             if thread == 0 {
@@ -419,6 +419,27 @@ impl Context {
         Self::ime_control(ime, IMC_SETCONVERSIONMODE, next as isize).ok_or_else(invalid)?;
         Ok(())
     }
+}
+
+fn hosted_core_window(window: HWND) -> Option<HWND> {
+    let mut class = [0u16; 32];
+    // SAFETY: Read-only class query into a stack buffer.
+    let len = unsafe { GetClassNameW(window, &mut class) } as usize;
+    if len == 0 || len >= class.len() {
+        return None;
+    }
+    let name = String::from_utf16_lossy(&class[..len]);
+    if name != "ApplicationFrameWindow" {
+        return None;
+    }
+    // SAFETY: Read-only child lookup for hosted UWP CoreWindow.
+    unsafe { FindWindowExW(Some(window), None, w!("Windows.UI.Core.CoreWindow"), None) }.ok()
+}
+
+/// Whether Windows currently has at least two keyboard layouts installed.
+#[must_use]
+pub fn has_multiple_layouts() -> bool {
+    handles().len() >= 2
 }
 
 fn handles() -> Vec<isize> {
