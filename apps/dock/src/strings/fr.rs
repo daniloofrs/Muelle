@@ -161,4 +161,10 @@ pub(super) const TEXT: Strings = Strings {
     app_always_on_top: "Toujours au premier plan",
     app_move_display: "Déplacer vers un autre écran",
     app_quit: "Quitter",
+    cc_display: "Écran",
+    cc_theme_light: "Mode clair",
+    cc_theme_dark: "Mode sombre",
+    cc_focus: "Concentration",
+    cc_windows_quick: "Param. rapides…",
+    cc_on: "Activé",
 };

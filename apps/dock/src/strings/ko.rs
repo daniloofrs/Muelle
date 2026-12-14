@@ -157,4 +157,10 @@ pub(super) const TEXT: Strings = Strings {
     app_always_on_top: "항상 위에 표시",
     app_move_display: "다음 디스플레이로 이동",
     app_quit: "종료",
+    cc_display: "디스플레이",
+    cc_theme_light: "라이트 모드",
+    cc_theme_dark: "다크 모드",
+    cc_focus: "집중",
+    cc_windows_quick: "빠른 설정…",
+    cc_on: "켬",
 };

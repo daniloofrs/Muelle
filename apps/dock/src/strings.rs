@@ -173,6 +173,12 @@ pub struct Strings {
     pub app_always_on_top: &'static str,
     pub app_move_display: &'static str,
     pub app_quit: &'static str,
+    pub cc_display: &'static str,
+    pub cc_theme_light: &'static str,
+    pub cc_theme_dark: &'static str,
+    pub cc_focus: &'static str,
+    pub cc_windows_quick: &'static str,
+    pub cc_on: &'static str,
 }
 
 /// 0 = not chosen yet (follow Windows). Nonzero values identify static catalogs.

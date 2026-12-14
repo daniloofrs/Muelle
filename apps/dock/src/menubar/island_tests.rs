@@ -2535,3 +2535,16 @@ fn bluetooth_panel_height_grows_and_caps_cleanly() {
         "bluetooth panel height {capped} must fit comfortably within WINDOW_HEIGHT={WINDOW_HEIGHT}"
     );
 }
+
+#[test]
+fn control_center_panel_height_adapts_to_sliders() {
+    let base = super::control_center_panel::control_center_panel_height(false, false);
+    let one = super::control_center_panel::control_center_panel_height(true, false);
+    let both = super::control_center_panel::control_center_panel_height(true, true);
+    assert!(one > base);
+    assert!(both > one);
+    assert!(
+        both < WINDOW_HEIGHT - 200.0,
+        "control center height {both} must fit comfortably within WINDOW_HEIGHT={WINDOW_HEIGHT}"
+    );
+}

@@ -157,4 +157,10 @@ pub(super) const TEXT: Strings = Strings {
     app_always_on_top: "हमेशा सबसे ऊपर",
     app_move_display: "अगले डिस्प्ले पर ले जाएँ",
     app_quit: "बंद करें",
+    cc_display: "डिस्प्ले",
+    cc_theme_light: "लाइट मोड",
+    cc_theme_dark: "डार्क मोड",
+    cc_focus: "फ़ोकस",
+    cc_windows_quick: "त्वरित सेटिंग्स…",
+    cc_on: "चालू",
 };

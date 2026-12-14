@@ -153,4 +153,10 @@ pub(super) const TEXT: Strings = Strings {
     app_always_on_top: "Siempre visible",
     app_move_display: "Mover a otra pantalla",
     app_quit: "Salir",
+    cc_display: "Pantalla",
+    cc_theme_light: "Modo claro",
+    cc_theme_dark: "Modo oscuro",
+    cc_focus: "Concentración",
+    cc_windows_quick: "Config. rápida…",
+    cc_on: "Activado",
 };

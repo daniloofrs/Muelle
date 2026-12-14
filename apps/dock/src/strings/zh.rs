@@ -157,4 +157,10 @@ pub(super) const TEXT: Strings = Strings {
     app_always_on_top: "始终置顶",
     app_move_display: "移至下一个显示器",
     app_quit: "退出",
+    cc_display: "显示器",
+    cc_theme_light: "浅色模式",
+    cc_theme_dark: "深色模式",
+    cc_focus: "专注",
+    cc_windows_quick: "快速设置…",
+    cc_on: "已开启",
 };

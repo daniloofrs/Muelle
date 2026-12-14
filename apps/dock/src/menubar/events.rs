@@ -569,6 +569,68 @@ impl MenuBar {
                     let _ = launcher::open_from("ms-settings:bluetooth", origin);
                     return Ok(());
                 }
+                IslandAction::CcWifiToggle => {
+                    wifi::set_power(wifi::snapshot().power != wifi::Power::On);
+                    return Ok(());
+                }
+                IslandAction::CcBluetoothToggle => {
+                    if let Some(bt) = &self.bluetooth {
+                        bt.set_power(!self.status.bluetooth_on);
+                    }
+                    return Ok(());
+                }
+                IslandAction::CcToggleTheme => {
+                    let _ = muelle_shell::system::set_light_theme(
+                        !muelle_shell::system::uses_light_theme(),
+                    );
+                    return self.refresh(gfx);
+                }
+                IslandAction::CcCyclePowerMode => {
+                    let next = match muelle_shell::power::active_power_mode() {
+                        Some(muelle_shell::power::PowerMode::Efficiency) => {
+                            muelle_shell::power::PowerMode::Balanced
+                        }
+                        Some(muelle_shell::power::PowerMode::Balanced) | None => {
+                            muelle_shell::power::PowerMode::Performance
+                        }
+                        Some(muelle_shell::power::PowerMode::Performance) => {
+                            muelle_shell::power::PowerMode::Efficiency
+                        }
+                    };
+                    muelle_shell::power::set_power_mode(next);
+                    return self.refresh(gfx);
+                }
+                IslandAction::CcSetBrightness { left, width } => {
+                    let frac = ((x - left) / width.max(1.0)).clamp(0.0, 1.0);
+                    let percent = (frac * 100.0).round() as u8;
+                    let center = POINT {
+                        x: (self.bounds.left + self.bounds.right) / 2,
+                        y: (self.bounds.top + self.bounds.bottom) / 2,
+                    };
+                    let _ = muelle_shell::brightness::set_brightness(center, percent);
+                    self.brightness = Some(percent);
+                    return self.refresh(gfx);
+                }
+                IslandAction::CcOpenFocus => {
+                    self.dismiss_island(gfx)?;
+                    let origin = launcher::Origin {
+                        hwnd: self.hwnd.0 as isize,
+                        x: self.bounds.left + x as i32,
+                        y: self.bounds.bottom,
+                    };
+                    let _ = launcher::open_from("ms-settings:quiethours", origin);
+                    return Ok(());
+                }
+                IslandAction::CcOpenQuickSettings => {
+                    self.dismiss_island(gfx)?;
+                    let origin = launcher::Origin {
+                        hwnd: self.hwnd.0 as isize,
+                        x: self.bounds.left + x as i32,
+                        y: self.bounds.bottom,
+                    };
+                    launcher::open_quick_settings_from(origin);
+                    return Ok(());
+                }
             }
             self.refresh(gfx)?;
             if matches!(
@@ -630,7 +692,11 @@ impl MenuBar {
             Some(Action::AccessoryIndicator) => {}
             // The dock opens it: it knows the apps that are running.
             Some(Action::SystemMenu) | Some(Action::ActiveApp) => {}
-            Some(Action::QuickSettings) => launcher::open_quick_settings_from(origin),
+            Some(Action::QuickSettings) => {
+                if icon_panel_was_open != Some(Island::ControlCenter) {
+                    self.open_control_center_panel(gfx)?;
+                }
+            }
             Some(Action::Notifications) => launcher::open_notifications_from(origin),
             Some(Action::Clock) => match &self.clock_target {
                 // A target that no longer opens (an uninstalled app) falls
@@ -921,7 +987,7 @@ impl MenuBar {
             picture: self.picture.as_ref().map(|(file, _)| file.clone()),
             wifi: None,
             battery_hover: self.battery_hover,
-            power_mode: (self.panel == Some(Island::Battery))
+            power_mode: (matches!(self.panel, Some(Island::Battery | Island::ControlCenter)))
                 .then(muelle_shell::power::active_power_mode)
                 .flatten(),
             energy_apps: (self.panel == Some(Island::Battery))
@@ -942,6 +1008,9 @@ impl MenuBar {
             } else {
                 Vec::new()
             },
+            brightness: (self.panel == Some(Island::ControlCenter))
+                .then_some(self.brightness)
+                .flatten(),
         };
         self.apply_look(gfx, look)
     }

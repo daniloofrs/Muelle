@@ -19,6 +19,7 @@
 mod battery_panel;
 mod bluetooth_panel;
 mod clock;
+mod control_center_panel;
 mod controls;
 mod events;
 mod island;
@@ -45,6 +46,7 @@ mod mascot_tests;
 use anyhow::Result;
 use battery_panel::battery_panel_height;
 use bluetooth_panel::bluetooth_panel_height;
+use control_center_panel::control_center_panel_height;
 use muelle_config::{
     ClockFormat, IslandPosition, IslandStyle, Language, MenuBarIcon, PlayerStyle, UsageGauge,
     UsageGrouping,
@@ -426,6 +428,7 @@ struct Look {
     audio_outputs: Vec<muelle_shell::audio_devices::Device>,
     audio_sessions: Vec<muelle_shell::audio_sessions::AppSession>,
     bluetooth_devices: Vec<bluetooth::PairedDevice>,
+    brightness: Option<u8>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -517,6 +520,9 @@ impl Look {
             Some(Island::Bluetooth) => {
                 bluetooth_panel_height(self.status.bluetooth_on, self.bluetooth_devices.len())
             }
+            Some(Island::ControlCenter) => {
+                control_center_panel_height(self.brightness.is_some(), self.status.volume.is_some())
+            }
             Some(Island::Network) => match &self.wifi {
                 Some(wifi) => wifi_list_height(wifi),
                 None => network_panel_height(self.status.network),
@@ -560,6 +566,8 @@ enum Island {
     Battery,
     /// The Bluetooth popover under the Bluetooth icon.
     Bluetooth,
+    /// Unified Control Center popover under the QuickSettings icon.
+    ControlCenter,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -579,6 +587,7 @@ impl Island {
                 | Island::Network
                 | Island::Battery
                 | Island::Bluetooth
+                | Island::ControlCenter
                 | Island::Hint(_)
         )
     }
@@ -683,6 +692,16 @@ enum IslandAction {
     BluetoothPower,
     BluetoothDevice(usize),
     BluetoothSettings,
+    CcWifiToggle,
+    CcBluetoothToggle,
+    CcToggleTheme,
+    CcCyclePowerMode,
+    CcSetBrightness {
+        left: f32,
+        width: f32,
+    },
+    CcOpenFocus,
+    CcOpenQuickSettings,
 }
 
 /// Identifies a cached cover brush (either real embedded/SMTC artwork or one
@@ -1102,6 +1121,7 @@ pub struct MenuBar {
     audio_sessions: Vec<muelle_shell::audio_sessions::AppSession>,
     bluetooth_devices: Vec<bluetooth::PairedDevice>,
     bluetooth_devices_shared: Arc<Mutex<Vec<bluetooth::PairedDevice>>>,
+    brightness: Option<u8>,
 }
 
 /// What a copy of the bar on another display needs of its own.

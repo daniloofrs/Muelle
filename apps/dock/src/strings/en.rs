@@ -148,4 +148,10 @@ pub(super) const TEXT: Strings = Strings {
     app_always_on_top: "Always on Top",
     app_move_display: "Move to Next Display",
     app_quit: "Quit",
+    cc_display: "Display",
+    cc_theme_light: "Light Mode",
+    cc_theme_dark: "Dark Mode",
+    cc_focus: "Focus",
+    cc_windows_quick: "Quick Settings…",
+    cc_on: "On",
 };

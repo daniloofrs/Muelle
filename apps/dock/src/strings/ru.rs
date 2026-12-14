@@ -161,4 +161,10 @@ pub(super) const TEXT: Strings = Strings {
     app_always_on_top: "Поверх всех окон",
     app_move_display: "Переместить на другой экран",
     app_quit: "Завершить",
+    cc_display: "Дисплей",
+    cc_theme_light: "Светлая тема",
+    cc_theme_dark: "Тёмная тема",
+    cc_focus: "Фокус",
+    cc_windows_quick: "Быстрые настройки…",
+    cc_on: "Вкл.",
 };

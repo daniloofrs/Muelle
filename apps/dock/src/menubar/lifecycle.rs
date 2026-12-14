@@ -292,6 +292,7 @@ impl MenuBar {
             audio_sessions: Vec::new(),
             bluetooth_devices: Vec::new(),
             bluetooth_devices_shared: Arc::new(Mutex::new(Vec::new())),
+            brightness: None,
         };
         // A copy draws once the primary bar gives it something to draw.
         if primary {
@@ -580,7 +581,7 @@ impl MenuBar {
         look.panel = self.panel;
         look.held = self.held;
         look.battery_hover = self.battery_hover;
-        look.power_mode = (self.panel == Some(Island::Battery))
+        look.power_mode = (matches!(self.panel, Some(Island::Battery | Island::ControlCenter)))
             .then(muelle_shell::power::active_power_mode)
             .flatten();
         look.energy_apps = (self.panel == Some(Island::Battery))
@@ -601,6 +602,9 @@ impl MenuBar {
         } else {
             Vec::new()
         };
+        look.brightness = (self.panel == Some(Island::ControlCenter))
+            .then_some(self.brightness)
+            .flatten();
         look.picture = self.picture.as_ref().map(|(file, _)| file.clone());
         look.dim_app = active.is_some_and(|active| active != display);
         // Only the primary bar shows the notices.
@@ -917,6 +921,16 @@ impl MenuBar {
             self.bluetooth_devices.clear();
         }
         self.open_icon_panel(gfx, Island::Bluetooth)
+    }
+
+    pub(super) fn open_control_center_panel(&mut self, gfx: &Gfx) -> Result<()> {
+        let center = POINT {
+            x: (self.bounds.left + self.bounds.right) / 2,
+            y: (self.bounds.top + self.bounds.bottom) / 2,
+        };
+        self.brightness = muelle_shell::brightness::get_brightness(center);
+        self.network_name = muelle_shell::status::network_name();
+        self.open_icon_panel(gfx, Island::ControlCenter)
     }
 
     pub(super) fn open_icon_panel(&mut self, gfx: &Gfx, island: Island) -> Result<()> {
