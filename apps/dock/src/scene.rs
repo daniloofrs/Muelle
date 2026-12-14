@@ -110,12 +110,14 @@ impl Theme {
             // All the light is on the edge, like a lens.
             (Material::Clear, _) => (56, [235, 80, 60, 190]),
             (Material::LiquidGlass, _) if !translucent => (0, [100, 30, 25, 70]),
-            (Material::LiquidGlass, true) => {
-                (if glass.has_backdrop() { 0 } else { 76 }, [245, 95, 25, 220])
-            }
-            (Material::LiquidGlass, false) => {
-                (if glass.has_backdrop() { 0 } else { 60 }, [220, 70, 20, 185])
-            }
+            (Material::LiquidGlass, true) => (
+                if glass.has_backdrop() { 0 } else { 76 },
+                [245, 95, 25, 220],
+            ),
+            (Material::LiquidGlass, false) => (
+                if glass.has_backdrop() { 0 } else { 60 },
+                [220, 70, 20, 185],
+            ),
         };
         let panel_tint = match (material, light) {
             // A single translucent coating over the native blur. Do not add

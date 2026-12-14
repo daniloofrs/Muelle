@@ -1132,10 +1132,10 @@ impl MenuBar {
                         self.draw_usage_panel(gfx, &content, geometry, height, look, &providers)?
                     }
                     Island::Volume
-                | Island::Notice
-                | Island::Network
-                | Island::Battery
-                | Island::Hint(_) => {}
+                    | Island::Notice
+                    | Island::Network
+                    | Island::Battery
+                    | Island::Hint(_) => {}
                 }
                 layers.InsertAtTop(&panel_group)?;
                 self.animate_merged(gfx, look, &group, &clip, closed)?;
