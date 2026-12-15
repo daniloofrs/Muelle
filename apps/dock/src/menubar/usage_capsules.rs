@@ -378,7 +378,7 @@ impl MenuBar {
                 right: left + widths[index],
             };
             let geometry = IslandGeometry::new(span, 0.0, look);
-            let (content, height) = bubble_surface(gfx, look, layers, geometry, bar_height)?;
+            let (content, height) = bubble_surface(gfx, look, layers, geometry, bar_height, None)?;
             let anchors = if let Some(between) = between {
                 let first = index * per_capsule;
                 let shown = &groups[first..first + group.len()];

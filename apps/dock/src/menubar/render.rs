@@ -11,8 +11,9 @@ use windows::{
     UI::{
         Color,
         Composition::{
-            CompositionColorSpace, CompositionSpriteShape, CompositionSurfaceBrush,
-            ContainerVisual, SpriteVisual, VisualCollection,
+            AnimationIterationBehavior, CompositionColorSpace, CompositionGradientExtendMode,
+            CompositionSpriteShape, CompositionSurfaceBrush, Compositor, ContainerVisual,
+            SpriteVisual, VisualCollection,
         },
     },
     Win32::Foundation::RECT,
@@ -57,6 +58,111 @@ const NAME_LIFT: f32 = 1.2;
 const OPENING: Duration = Duration::from_millis(280);
 /// Duration of the smooth menu-bar album tint transition.
 const MUSIC_TINT_MS: i64 = 400;
+/// Periodic GPU aurora drift durations (calm on the bar, fluid inside the music island).
+const BAR_AURORA_MS: i64 = 12_000;
+const ISLAND_AURORA_MS: i64 = 4_500;
+
+fn sync_gradient_layer(
+    c: &Compositor,
+    slot: &mut Option<super::MusicTintGradient>,
+    prev: Option<[Color; 2]>,
+    target: Option<[Color; 2]>,
+    was_idle: bool,
+    drift_ms: i64,
+) -> Result<()> {
+    let end_stops = match target {
+        Some([edge, center]) => [edge, center, edge],
+        None => prev.map_or([rgba(0, 0, 0, 0); 3], |[edge, center]| {
+            [
+                Color { A: 0, ..edge },
+                Color { A: 0, ..center },
+                Color { A: 0, ..edge },
+            ]
+        }),
+    };
+
+    let (brush, stops) = match slot {
+        Some(gradient) => (gradient.brush.clone(), gradient.stops.clone()),
+        None => {
+            let brush = c.CreateLinearGradientBrush()?;
+            brush.SetExtendMode(CompositionGradientExtendMode::Wrap)?;
+            brush.SetStartPoint(Vector2::new(0.0, 0.5))?;
+            brush.SetEndPoint(Vector2::new(1.0, 0.5))?;
+            let offsets = [0.0_f32, 0.5, 1.0];
+            let list = brush.ColorStops()?;
+            let make_stop = |i: usize| -> Result<_> {
+                let initial = if target.is_some() {
+                    Color {
+                        A: 0,
+                        ..end_stops[i]
+                    }
+                } else {
+                    end_stops[i]
+                };
+                let stop = c.CreateColorGradientStopWithOffsetAndColor(offsets[i], initial)?;
+                list.Append(&stop)?;
+                Ok(stop)
+            };
+            let stops = [make_stop(0)?, make_stop(1)?, make_stop(2)?];
+            *slot = Some(super::MusicTintGradient {
+                brush: brush.clone(),
+                stops: stops.clone(),
+            });
+            (brush, stops)
+        }
+    };
+
+    let animations = system::animations_enabled();
+    for (stop, end_color) in stops.iter().zip(end_stops) {
+        if animations {
+            if target.is_some() && was_idle {
+                stop.StopAnimation(h!("Color"))?;
+                stop.SetColor(Color { A: 0, ..end_color })?;
+            }
+            let anim = c.CreateColorKeyFrameAnimation()?;
+            anim.SetDuration(TimeSpan {
+                Duration: MUSIC_TINT_MS * 10_000,
+            })?;
+            anim.SetInterpolationColorSpace(CompositionColorSpace::Rgb)?;
+            let ease =
+                c.CreateCubicBezierEasingFunction(Vector2::new(0.2, 0.8), Vector2::new(0.2, 1.0))?;
+            anim.InsertExpressionKeyFrame(0.0, h!("this.StartingValue"))?;
+            anim.InsertKeyFrameWithEasingFunction(1.0, end_color, &ease)?;
+            stop.StartAnimation(h!("Color"), &anim)?;
+        } else {
+            stop.StopAnimation(h!("Color"))?;
+            stop.SetColor(end_color)?;
+        }
+    }
+
+    if target.is_some() && animations {
+        if prev.is_none() {
+            let linear = c.CreateLinearEasingFunction()?;
+            let dur = TimeSpan {
+                Duration: drift_ms * 10_000,
+            };
+            let start_anim = c.CreateVector2KeyFrameAnimation()?;
+            start_anim.SetDuration(dur)?;
+            start_anim.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
+            start_anim.InsertKeyFrameWithEasingFunction(0.0, Vector2::new(0.0, 0.5), &linear)?;
+            start_anim.InsertKeyFrameWithEasingFunction(1.0, Vector2::new(1.0, 0.5), &linear)?;
+            brush.StartAnimation(h!("StartPoint"), &start_anim)?;
+
+            let end_anim = c.CreateVector2KeyFrameAnimation()?;
+            end_anim.SetDuration(dur)?;
+            end_anim.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
+            end_anim.InsertKeyFrameWithEasingFunction(0.0, Vector2::new(1.0, 0.5), &linear)?;
+            end_anim.InsertKeyFrameWithEasingFunction(1.0, Vector2::new(2.0, 0.5), &linear)?;
+            brush.StartAnimation(h!("EndPoint"), &end_anim)?;
+        }
+    } else {
+        brush.StopAnimation(h!("StartPoint"))?;
+        brush.StopAnimation(h!("EndPoint"))?;
+        brush.SetStartPoint(Vector2::new(0.0, 0.5))?;
+        brush.SetEndPoint(Vector2::new(1.0, 0.5))?;
+    }
+    Ok(())
+}
 
 impl MenuBar {
     /// The icon before the app's name, `side` pixels square, as it is while
@@ -160,10 +266,14 @@ impl MenuBar {
         Ok(icon)
     }
 
-    /// Updates the persistent 3-stop `CompositionLinearGradientBrush` used for
-    /// the Apple Music-style music tint overlay, smoothly animating all stops
-    /// over 400ms without restarting on unrelated bar redraws.
-    fn sync_music_tint(&mut self, gfx: &Gfx, target: Option<[Color; 2]>) -> Result<()> {
+    /// Updates the persistent 3-stop `CompositionLinearGradientBrush` layers for
+    /// both the menu bar and the music island aurora, animating color changes
+    /// over 400ms and running continuous GPU drift while playing.
+    fn sync_music_tint(
+        &mut self,
+        gfx: &Gfx,
+        target: Option<super::merged::MusicTintColors>,
+    ) -> Result<()> {
         if target == self.music_tint_target {
             return Ok(());
         }
@@ -175,72 +285,23 @@ impl MenuBar {
         self.music_tint_target = target;
         self.music_tint_changed_at = Some(Instant::now());
 
-        let end_stops = match target {
-            Some([edge, center]) => [edge, center, edge],
-            None => prev.map_or([rgba(0, 0, 0, 0); 3], |[edge, center]| {
-                [
-                    Color { A: 0, ..edge },
-                    Color { A: 0, ..center },
-                    Color { A: 0, ..edge },
-                ]
-            }),
-        };
-
         let c = &gfx.compositor;
-        let stops = match &self.music_tint_gradient {
-            Some(gradient) => gradient.stops.clone(),
-            None => {
-                let brush = c.CreateLinearGradientBrush()?;
-                brush.SetStartPoint(Vector2::new(0.0, 0.5))?;
-                brush.SetEndPoint(Vector2::new(1.0, 0.5))?;
-                let offsets = [0.0_f32, 0.5, 1.0];
-                let list = brush.ColorStops()?;
-                let make_stop = |i: usize| -> Result<_> {
-                    let initial = if target.is_some() {
-                        Color {
-                            A: 0,
-                            ..end_stops[i]
-                        }
-                    } else {
-                        end_stops[i]
-                    };
-                    let stop = c.CreateColorGradientStopWithOffsetAndColor(offsets[i], initial)?;
-                    list.Append(&stop)?;
-                    Ok(stop)
-                };
-                let stops = [make_stop(0)?, make_stop(1)?, make_stop(2)?];
-                self.music_tint_gradient = Some(super::MusicTintGradient {
-                    brush,
-                    stops: stops.clone(),
-                });
-                stops
-            }
-        };
-
-        let animations = system::animations_enabled();
-        for (stop, end_color) in stops.iter().zip(end_stops) {
-            if animations {
-                if target.is_some() && was_idle {
-                    stop.StopAnimation(h!("Color"))?;
-                    stop.SetColor(Color { A: 0, ..end_color })?;
-                }
-                let anim = c.CreateColorKeyFrameAnimation()?;
-                anim.SetDuration(TimeSpan {
-                    Duration: MUSIC_TINT_MS * 10_000,
-                })?;
-                anim.SetInterpolationColorSpace(CompositionColorSpace::Rgb)?;
-                let ease = c.CreateCubicBezierEasingFunction(
-                    Vector2::new(0.2, 0.8),
-                    Vector2::new(0.2, 1.0),
-                )?;
-                anim.InsertExpressionKeyFrame(0.0, h!("this.StartingValue"))?;
-                anim.InsertKeyFrameWithEasingFunction(1.0, end_color, &ease)?;
-                stop.StartAnimation(h!("Color"), &anim)?;
-            } else {
-                stop.StopAnimation(h!("Color"))?;
-                stop.SetColor(end_color)?;
-            }
-        }
+        sync_gradient_layer(
+            c,
+            &mut self.music_tint_gradient,
+            prev.map(|p| p.bar),
+            target.map(|t| t.bar),
+            was_idle,
+            BAR_AURORA_MS,
+        )?;
+        sync_gradient_layer(
+            c,
+            &mut self.music_island_gradient,
+            prev.map(|p| p.island),
+            target.map(|t| t.island),
+            was_idle,
+            ISLAND_AURORA_MS,
+        )?;
         Ok(())
     }
 
@@ -1005,15 +1066,20 @@ impl MenuBar {
             right: last.right,
         };
         let geometry = IslandGeometry::new(self.triggers_span, 0.0, look);
+        let island_aurora = look
+            .tint
+            .is_none()
+            .then(|| self.music_island_gradient.as_ref().map(|g| &g.brush))
+            .flatten();
         let (compact, compact_height, divider_inset) = match style {
             IslandStyle::Notch => (
-                island_surface(gfx, look, layers, geometry, bar_height)?,
+                island_surface(gfx, look, layers, geometry, bar_height, island_aurora)?,
                 bar_height,
                 px(7.0),
             ),
             IslandStyle::Bubble => {
                 let (surface, pill_height) =
-                    bubble_surface(gfx, look, layers, geometry, bar_height)?;
+                    bubble_surface(gfx, look, layers, geometry, bar_height, island_aurora)?;
                 (surface, pill_height, px(5.0))
             }
         };

@@ -394,8 +394,8 @@ struct Look {
     app_name: String,
     /// The colour of the maximized window under the bar, while tinting.
     tint: Option<[u8; 3]>,
-    /// Translucent 3-stop gradient overlay (`[edge, center]`) derived from the playing track's album cover.
-    music_tint: Option<[Color; 2]>,
+    /// Translucent 3-stop gradient palette (`bar` + vivid `island`) derived from the playing track's album cover.
+    music_tint: Option<merged::MusicTintColors>,
     /// The app in front is on another display: its name shows dimmed here,
     /// as macOS does on the menu bars of the other displays.
     dim_app: bool,
@@ -1030,7 +1030,8 @@ pub struct MenuBar {
     window_source: isize,
     window_color: Option<[u8; 3]>,
     music_tint_gradient: Option<MusicTintGradient>,
-    music_tint_target: Option<[Color; 2]>,
+    music_island_gradient: Option<MusicTintGradient>,
+    music_tint_target: Option<merged::MusicTintColors>,
     music_tint_changed_at: Option<Instant>,
     visual_height: i32,
     triggers_span: Span,

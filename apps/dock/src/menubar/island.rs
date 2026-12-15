@@ -6,8 +6,8 @@ use windows::{
     UI::{
         Color,
         Composition::{
-            CompositionBrush, CompositionSurfaceBrush, Compositor, ShapeVisual, SpriteVisual,
-            VisualCollection,
+            CompositionBrush, CompositionLinearGradientBrush, CompositionSurfaceBrush, Compositor,
+            ShapeVisual, SpriteVisual, VisualCollection,
         },
     },
     core::Interface,
@@ -338,6 +338,7 @@ pub(super) fn island_surface(
     layers: &VisualCollection,
     geometry: IslandGeometry,
     island_height: f32,
+    aurora: Option<&CompositionLinearGradientBrush>,
 ) -> Result<VisualCollection> {
     let c = &gfx.compositor;
     let px = |v| geometry.px(v);
@@ -407,6 +408,20 @@ pub(super) fn island_surface(
         island_width,
         island_height,
     )?;
+    if let Some(aurora) = aurora {
+        let aurora_mask = c.CreateMaskBrush()?;
+        aurora_mask.SetSource(aurora)?;
+        aurora_mask.SetMask(&silhouette)?;
+        add_visual(
+            c,
+            &content,
+            &aurora_mask.cast()?,
+            0.0,
+            0.0,
+            island_width,
+            island_height,
+        )?;
+    }
 
     layers.InsertAtTop(&island)?;
     Ok(content)
@@ -418,6 +433,7 @@ pub(super) fn bubble_surface(
     layers: &VisualCollection,
     geometry: IslandGeometry,
     bar_height: f32,
+    aurora: Option<&CompositionLinearGradientBrush>,
 ) -> Result<(VisualCollection, f32)> {
     let c = &gfx.compositor;
     let inset_y = geometry.px(BUBBLE_VERTICAL_INSET);
@@ -467,6 +483,27 @@ pub(super) fn bubble_surface(
         tint,
         None,
     )?;
+    if let Some(aurora) = aurora {
+        let clip_box = c.CreateContainerVisual()?;
+        clip_box.SetSize(size)?;
+        let outline = c.CreateRoundedRectangleGeometry()?;
+        outline.SetSize(size)?;
+        outline.SetCornerRadius(Vector2 {
+            X: radius,
+            Y: radius,
+        })?;
+        clip_box.SetClip(&c.CreateGeometricClipWithGeometry(&outline)?)?;
+        add_visual(
+            c,
+            &clip_box.Children()?,
+            &aurora.cast()?,
+            0.0,
+            0.0,
+            geometry.width,
+            pill_height,
+        )?;
+        content.InsertAtTop(&clip_box)?;
+    }
 
     layers.InsertAtTop(&bubble)?;
     Ok((content, pill_height))

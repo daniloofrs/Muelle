@@ -152,6 +152,7 @@ impl MenuBar {
             window_source: 0,
             window_color: None,
             music_tint_gradient: None,
+            music_island_gradient: None,
             music_tint_target: None,
             music_tint_changed_at: None,
             look: None,

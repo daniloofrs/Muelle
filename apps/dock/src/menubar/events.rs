@@ -1153,7 +1153,11 @@ impl MenuBar {
         &self,
         appearance: appearance::Look,
         track: Option<&Track>,
-    ) -> (Option<[windows::UI::Color; 2]>, Option<[u8; 3]>, bool) {
+    ) -> (
+        Option<super::merged::MusicTintColors>,
+        Option<[u8; 3]>,
+        bool,
+    ) {
         let music_tint = self
             .widgets
             .music_tint
@@ -1162,7 +1166,7 @@ impl MenuBar {
                     .filter(|t| t.playing)
                     .and_then(|t| t.artwork.as_deref())
                     .and_then(|art| {
-                        super::merged::music_bar_gradient(
+                        super::merged::music_bar_palette(
                             art,
                             appearance.light,
                             appearance.glass.is_translucent(),

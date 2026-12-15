@@ -184,13 +184,13 @@ fn tune_music_bar_color([r, g, b]: [f32; 3], light: bool, translucent: bool) -> 
     )
 }
 
-/// Bold Apple Music-style 2-color pair (`[edge, center]`) for the menu bar
-/// 3-stop horizontal gradient, derived from the playing track's album cover.
-pub(super) fn music_bar_gradient(
-    artwork: &IconImage,
-    light: bool,
-    translucent: bool,
-) -> Option<[Color; 2]> {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct MusicTintColors {
+    pub(super) bar: [Color; 2],
+    pub(super) island: [Color; 2],
+}
+
+fn extract_two_colors(artwork: &IconImage, light: bool) -> Option<[[f32; 3]; 2]> {
     let primary_raw = predominant(artwork)?;
     let [pr, pg, pb] = primary_raw;
     let mut total_weight = 0.0_f32;
@@ -222,10 +222,63 @@ pub(super) fn music_bar_gradient(
         harmonious_variant(primary_raw, light)
     };
 
-    Some([
-        tune_music_bar_color(primary_raw, light, translucent),
-        tune_music_bar_color(secondary_raw, light, translucent),
-    ])
+    Some([primary_raw, secondary_raw])
+}
+
+fn tune_music_island_color(
+    [r, g, b]: [f32; 3],
+    light: bool,
+    translucent: bool,
+    center_boost: bool,
+) -> Color {
+    let lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    let [mut r, mut g, mut b] = [r, g, b].map(|c| (lum + (c - lum) * 1.95).clamp(0.0, 255.0));
+
+    let alpha = if light {
+        [r, g, b] = [r, g, b].map(|c| 255.0 - (255.0 - c) * 0.72);
+        if translucent { 240 } else { 255 }
+    } else {
+        if center_boost {
+            [r, g, b] = [r * 1.12, g * 1.12, b * 1.12];
+        }
+        let max_cap = if center_boost { 235.0 } else { 220.0 };
+        let brightest = r.max(g).max(b);
+        if brightest > max_cap {
+            let scale = max_cap / brightest;
+            [r, g, b] = [r * scale, g * scale, b * scale];
+        } else if brightest > 1.0 && brightest < 125.0 {
+            let scale = 125.0 / brightest;
+            [r, g, b] = [r * scale, g * scale, b * scale];
+        }
+        if translucent { 238 } else { 255 }
+    };
+
+    rgba(
+        r.clamp(0.0, 255.0) as u8,
+        g.clamp(0.0, 255.0) as u8,
+        b.clamp(0.0, 255.0) as u8,
+        alpha,
+    )
+}
+
+/// Apple Music-style 2-color palette (`[edge, center]`) for both the calm menu
+/// bar gradient and the brighter, higher-saturation music island aurora.
+pub(super) fn music_bar_palette(
+    artwork: &IconImage,
+    light: bool,
+    translucent: bool,
+) -> Option<MusicTintColors> {
+    let [primary_raw, secondary_raw] = extract_two_colors(artwork, light)?;
+    Some(MusicTintColors {
+        bar: [
+            tune_music_bar_color(primary_raw, light, translucent),
+            tune_music_bar_color(secondary_raw, light, translucent),
+        ],
+        island: [
+            tune_music_island_color(primary_raw, light, translucent, false),
+            tune_music_island_color(secondary_raw, light, translucent, true),
+        ],
+    })
 }
 
 fn opaque([red, green, blue]: [u8; 3]) -> Color {
@@ -520,11 +573,11 @@ mod music_bar_tint_tests {
     #[test]
     fn returns_none_for_transparent_or_empty_artwork() {
         assert_eq!(
-            music_bar_gradient(&solid_icon(200, 100, 50, 0), false, true),
+            music_bar_palette(&solid_icon(200, 100, 50, 0), false, true),
             None
         );
         assert_eq!(
-            music_bar_gradient(
+            music_bar_palette(
                 &IconImage {
                     width: 0,
                     height: 0,
@@ -538,7 +591,7 @@ mod music_bar_tint_tests {
     }
 
     #[test]
-    fn two_color_artwork_extracts_distinct_edge_and_center_with_bold_caps() -> Result<()> {
+    fn two_color_artwork_extracts_distinct_edge_and_center_with_brighter_island() -> Result<()> {
         let mut bgra = [20, 20, 240, 255].repeat(4);
         bgra.extend([235, 30, 10, 255].repeat(2));
         let image = IconImage {
@@ -546,36 +599,41 @@ mod music_bar_tint_tests {
             height: 2,
             bgra,
         };
-        let [edge, center] =
-            music_bar_gradient(&image, false, true).context("expected two-color gradient")?;
+        let palette =
+            music_bar_palette(&image, false, true).context("expected two-color palette")?;
+        let [edge, center] = palette.bar;
+        let [i_edge, i_center] = palette.island;
         assert_ne!(edge, center);
-        assert_eq!(edge.A, 166);
-        assert_eq!(center.A, 166);
+        assert_ne!(i_edge, i_center);
+        assert_eq!((edge.A, center.A), (166, 166));
+        assert_eq!((i_edge.A, i_center.A), (238, 238));
         assert!(edge.R.max(edge.G).max(edge.B) <= 175);
-        assert!(center.R.max(center.G).max(center.B) <= 175);
+        assert!(i_center.R.max(i_center.G).max(i_center.B) <= 235);
+        assert!(i_edge.R.max(i_edge.G).max(i_edge.B) > edge.R.max(edge.G).max(edge.B));
         assert!(center.B > center.R);
         Ok(())
     }
 
     #[test]
     fn single_color_artwork_synthesizes_harmonious_center_variant() -> Result<()> {
-        let [edge, center] = music_bar_gradient(&solid_icon(30, 5, 25, 255), false, true)
-            .context("expected single-color gradient")?;
-        assert_ne!(edge, center);
-        assert_eq!(edge.A, 166);
-        assert_eq!(center.A, 166);
-        let max_ch = edge.R.max(edge.G).max(edge.B);
+        let palette = music_bar_palette(&solid_icon(30, 5, 25, 255), false, true)
+            .context("expected single-color palette")?;
+        assert_ne!(palette.bar[0], palette.bar[1]);
+        assert_ne!(palette.island[0], palette.island[1]);
+        assert_eq!(palette.island[0].A, 238);
+        let max_ch = palette.bar[0].R.max(palette.bar[0].G).max(palette.bar[0].B);
         assert!((80..=175).contains(&max_ch));
         Ok(())
     }
 
     #[test]
     fn light_translucent_keeps_readable_bold_tint() -> Result<()> {
-        let [edge, center] = music_bar_gradient(&solid_icon(20, 180, 30, 255), true, true)
-            .context("expected light gradient")?;
+        let palette = music_bar_palette(&solid_icon(20, 180, 30, 255), true, true)
+            .context("expected light palette")?;
+        let [edge, center] = palette.bar;
         assert_ne!(edge, center);
-        assert_eq!(edge.A, 155);
-        assert_eq!(center.A, 155);
+        assert_eq!((edge.A, center.A), (155, 155));
+        assert_eq!((palette.island[0].A, palette.island[1].A), (240, 240));
         assert!(edge.R >= 110 && edge.G >= 110 && edge.B >= 110);
         assert!(edge.G > edge.R && edge.G > edge.B);
         Ok(())
@@ -583,15 +641,15 @@ mod music_bar_tint_tests {
 
     #[test]
     fn solid_mode_uses_opaque_alpha() -> Result<()> {
-        let [dark_edge, dark_center] =
-            music_bar_gradient(&solid_icon(20, 20, 240, 255), false, false)
-                .context("expected dark solid gradient")?;
-        assert_eq!((dark_edge.A, dark_center.A), (235, 235));
+        let dark = music_bar_palette(&solid_icon(20, 20, 240, 255), false, false)
+            .context("expected dark solid palette")?;
+        assert_eq!((dark.bar[0].A, dark.bar[1].A), (235, 235));
+        assert_eq!((dark.island[0].A, dark.island[1].A), (255, 255));
 
-        let [light_edge, light_center] =
-            music_bar_gradient(&solid_icon(20, 20, 240, 255), true, false)
-                .context("expected light solid gradient")?;
-        assert_eq!((light_edge.A, light_center.A), (235, 235));
+        let light = music_bar_palette(&solid_icon(20, 20, 240, 255), true, false)
+            .context("expected light solid palette")?;
+        assert_eq!((light.bar[0].A, light.bar[1].A), (235, 235));
+        assert_eq!((light.island[0].A, light.island[1].A), (255, 255));
         Ok(())
     }
 }
