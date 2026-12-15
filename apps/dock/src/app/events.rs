@@ -471,10 +471,40 @@ pub fn menu_bar_music_levels_changed() {
     });
 }
 
+fn show_volume_osd(app: &mut App, volume: muelle_shell::status::Volume) -> Result<()> {
+    if !app.config.menu_bar_volume_osd {
+        return Ok(());
+    }
+    let Some(monitor) = crate::volume_osd::active_monitor() else {
+        return Ok(());
+    };
+    if app.volume_osd.is_none() {
+        app.volume_osd = Some(crate::volume_osd::VolumeOsd::new(&app.gfx)?);
+    }
+    if let Some(osd) = &mut app.volume_osd {
+        let light = crate::appearance::menu_bar().light;
+        osd.show(&app.gfx, volume, monitor, light)?;
+    }
+    Ok(())
+}
+
 pub fn menu_bar_audio_changed() {
-    with_app("audio", |app| match &mut app.menubar {
-        Some(bar) => bar.audio_changed(&app.gfx),
-        None => Ok(()),
+    with_app("audio", |app| {
+        let Some(bar) = &mut app.menubar else {
+            return Ok(());
+        };
+        let prev = bar.current_volume();
+        bar.audio_changed(&app.gfx)?;
+        let after = bar.current_volume();
+        let controls_open = bar.shows_volume_controls();
+        if prev.is_some()
+            && after != prev
+            && !controls_open
+            && let Some(volume) = after
+        {
+            show_volume_osd(app, volume)?;
+        }
+        Ok(())
     });
 }
 
@@ -857,17 +887,8 @@ pub(super) unsafe extern "system" fn wndproc(
             let Some(bar) = &mut app.menubar else {
                 return Ok(());
             };
-            if let Some(volume) = bar.handle_volume_key(&app.gfx, key)?
-                && app.config.menu_bar_volume_osd
-                && let Some(monitor) = crate::volume_osd::active_monitor()
-            {
-                if app.volume_osd.is_none() {
-                    app.volume_osd = Some(crate::volume_osd::VolumeOsd::new(&app.gfx)?);
-                }
-                if let Some(osd) = &mut app.volume_osd {
-                    let light = crate::appearance::menu_bar().light;
-                    osd.show(&app.gfx, volume, monitor, light)?;
-                }
+            if let Some(volume) = bar.handle_volume_key(&app.gfx, key)? {
+                show_volume_osd(app, volume)?;
             }
             Ok(())
         }),

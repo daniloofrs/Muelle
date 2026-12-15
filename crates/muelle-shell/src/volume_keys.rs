@@ -15,9 +15,9 @@ use windows::Win32::{
     System::Threading::GetCurrentThreadId,
     UI::Input::KeyboardAndMouse::{VK_VOLUME_DOWN, VK_VOLUME_MUTE, VK_VOLUME_UP},
     UI::WindowsAndMessaging::{
-        CallNextHookEx, GetMessageW, HC_ACTION, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG, PM_NOREMOVE,
-        PeekMessageW, PostMessageW, PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx,
-        WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP,
+        CallNextHookEx, GetMessageW, HC_ACTION, KBDLLHOOKSTRUCT, MSG, PM_NOREMOVE, PeekMessageW,
+        PostMessageW, PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL,
+        WM_KEYDOWN, WM_KEYUP, WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP,
     },
 };
 
@@ -173,9 +173,9 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
     if code == HC_ACTION as i32 {
         // SAFETY: When code == HC_ACTION, lparam points to a valid KBDLLHOOKSTRUCT.
         let info = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
-        if (info.flags.0 & LLKHF_INJECTED.0) == 0
-            && let Some(key) = VolumeKey::from_vk(info.vkCode)
-        {
+        // Intercept both hardware and driver-injected volume keys (e.g. keyboard
+        // scroll wheels); Muelle updates audio directly via WASAPI, never SendInput.
+        if let Some(key) = VolumeKey::from_vk(info.vkCode) {
             let msg = wparam.0 as u32;
             if matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN) {
                 let hwnd = TARGET_HWND.load(Ordering::Acquire);

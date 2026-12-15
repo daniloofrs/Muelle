@@ -92,6 +92,19 @@ impl MenuBar {
     /// Ordinary audio notifications do not requery network, registry, providers
     /// or clock. Route changes rebind the optional peak meter and notify the
     /// accessory worker, preserving USB readings and discovery rate limits.
+    /// Current endpoint volume reading shown on the bar.
+    pub fn current_volume(&self) -> Option<Volume> {
+        self.status.volume
+    }
+
+    /// Whether an open popover already displays live volume controls.
+    pub fn shows_volume_controls(&self) -> bool {
+        matches!(
+            self.panel,
+            Some(Island::Volume | Island::ControlCenter | Island::Music)
+        )
+    }
+
     pub fn audio_changed(&mut self, gfx: &Gfx) -> Result<()> {
         let volume = self.audio.as_mut().and_then(AudioWatch::volume);
         let route_changed = self
