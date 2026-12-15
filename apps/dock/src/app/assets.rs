@@ -8,8 +8,8 @@ use muelle_shell::{icons::IconImage, recycle_bin, tracker};
 use crate::{assets::fallback_name, strings::text};
 
 use super::{
-    App, Asset, GROUP_LABEL_CHARS, LAUNCHPAD_ID, Role, START_ID, WINDOW_TITLE_CHARS,
-    preferences::explorer_id, shorten, window_of,
+    App, Asset, GROUP_LABEL_CHARS, Role, START_ID, WINDOW_TITLE_CHARS, preferences::explorer_id,
+    shorten, window_of,
 };
 
 impl App {
@@ -134,7 +134,7 @@ impl App {
             } else {
                 ""
             };
-            let visual = if id == START_ID || id == LAUNCHPAD_ID || window_of(id).is_some() {
+            let visual = if id == START_ID || window_of(id).is_some() {
                 None
             } else {
                 self.icons.get(id, variant)
@@ -151,27 +151,6 @@ impl App {
                         icon: None,
                         label,
                         label_text: title,
-                        drawn_for: Vec::new(),
-                    },
-                );
-                continue;
-            }
-            if id == LAUNCHPAD_ID {
-                // On the same tile as the apps while they are on one.
-                let tiled = self.config.icon_tiles.then(|| {
-                    crate::tiles::launchpad(wanted, crate::tiles::Style::of(&self.config))
-                });
-                let icon = match tiled.flatten() {
-                    Some(image) => self.gfx.icon_brush(&image, wanted).ok(),
-                    None => self.gfx.launchpad_brush(wanted, 0.08).ok(),
-                };
-                let label = self.gfx.label_brush("Launchpad", scale, light, edge).ok();
-                self.assets.insert(
-                    id.clone(),
-                    Asset {
-                        icon,
-                        label,
-                        label_text: "Launchpad".to_owned(),
                         drawn_for: Vec::new(),
                     },
                 );

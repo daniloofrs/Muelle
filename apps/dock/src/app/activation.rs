@@ -23,8 +23,9 @@ use windows::Win32::{
 use crate::flight::{Flight, Placement as FlightPlacement};
 
 use super::{
-    App, Bounce, EXTERNAL_LAUNCH_HOPS, HIDE_TIMER, LAST_FRONT, MAX_PENDING_CREATED, Outside, Role,
-    SWITCHER_APPEAR, SWITCHER_ECHO, SWITCHER_POLL_MS, SWITCHER_TIMER, SwitcherFollow,
+    App, Bounce, EXTERNAL_LAUNCH_HOPS, HIDE_DELAY_MS, HIDE_TIMER, LAST_FRONT, MAX_PENDING_CREATED,
+    Outside, Role, SWITCHER_APPEAR, SWITCHER_ECHO, SWITCHER_POLL_MS, SWITCHER_TIMER,
+    SwitcherFollow,
     feedback::active_attention_window,
     preferences::{explorer_id, save_settings},
     window_id,
@@ -991,6 +992,38 @@ impl App {
             self.render()?;
         }
         Ok(())
+    }
+
+    /// Start's window was shown or hidden. An auto-hiding dock comes out with
+    /// Start, on Start's display, as the Windows taskbar does; it stays out
+    /// while Start is open and goes once Start closes, after the usual delay
+    /// unless the pointer is on it.
+    pub(super) fn start_shown(&mut self, open: bool) -> Result<()> {
+        if open == self.start_open {
+            return Ok(());
+        }
+        self.start_open = open;
+        if open
+            && self.config.hides_automatically()
+            && let Some(point) = launcher::start_point()
+            && let Some(monitor) = monitor_at(point)
+        {
+            self.reveal_dock(point, monitor.screen)?;
+        }
+        if !open && !self.hovering && self.config.hides_automatically() {
+            // SAFETY: Timer on our own window.
+            unsafe { SetTimer(Some(self.input), HIDE_TIMER, HIDE_DELAY_MS, None) };
+        }
+        Ok(())
+    }
+
+    /// Start's hide event can be missed: dropped while the dock was busy, or
+    /// never sent when Start's host restarted while open. Checked before the
+    /// dock hides, so it does not stay out for a Start that is gone.
+    pub(super) fn forget_hidden_start(&mut self) {
+        if self.start_open && !launcher::start_is_shown() {
+            self.start_open = false;
+        }
     }
 
     /// The hidden taskbar got the focus (see `taskbar::is_hidden`): it goes

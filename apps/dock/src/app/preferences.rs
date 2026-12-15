@@ -188,9 +188,12 @@ impl App {
         if config == self.config {
             return Ok(());
         }
-        if config.weather_temperature_unit != self.config.weather_temperature_unit {
+        if config.weather_temperature_unit != self.config.weather_temperature_unit
+            || config.weather_style != self.config.weather_style
+        {
             let mut presentation = self.config.clone();
             presentation.weather_temperature_unit = config.weather_temperature_unit;
+            presentation.weather_style = config.weather_style;
             if presentation == config {
                 // Repaint cached weather only. Keep requests, deadlines, open
                 // selections, other popups and the companion untouched.
@@ -260,6 +263,7 @@ impl App {
         }
         self.sync_thumbnails();
         self.apply_menu_bar_setting();
+        self.watch_win_key();
         self.update_menu_bar_app()?;
         self.calm_windows();
         if appearance_changed {

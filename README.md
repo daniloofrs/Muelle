@@ -52,7 +52,9 @@
   Liquid Glass; plus a wallpaper gallery with optional automatic changes.
   Previews are bundled; originals download once and Windows handles rotation offline.
 - An optional system monitor in the menu bar: CPU, memory and network speed.
-- A search window, opened with Alt+Space or the menu bar's Search button:
+- A search window, opened with Win+S or the menu bar's Search button. Win+S
+  replaces Windows Search in Spotlight and Both styles; Launchpad-only leaves
+  Windows Search available:
   apps, Windows settings, files by name and by content (through the Windows
   Search index), a calculator, web and keyword searches, and offline
   definitions. Chips, or Ctrl+1 to Ctrl+4, narrow the results to one category.

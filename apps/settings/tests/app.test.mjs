@@ -36,8 +36,8 @@ const base = {
   menuBarIslandStyle: "notch", checkUpdates: false, appearance: "auto",
   pinned: [], recent: [], shortcutsFolder: null,
   search: {
-    enabled: true, hotkey: "Alt+Space", monitor: "mouse", keepQuery: true, closeOnBlur: true,
-    width: 680, position: 17, maxRows: 10, compact: false, headers: false, style: "spotlight", windowsKey: false, launchBlur: true, launchDim: 30, theme: "dock", glass: true, opacity: 80, corners: 20,
+    enabled: true, hotkey: "Win+S", monitor: "mouse", keepQuery: true, closeOnBlur: true,
+    width: 680, position: 17, maxRows: 10, compact: false, headers: false, style: "spotlight", launchBlur: true, launchDim: 30, theme: "dock", glass: true, opacity: 80, corners: 20,
     showApps: true, showSystemSettings: true, showFolders: true, showFiles: true, showContents: true,
     showDefinitions: true, showCalculator: true, showAddresses: true, showWebSearch: true,
     contentResults: 3, learn: true,
@@ -925,6 +925,7 @@ test("Santa is the default mascot, all saved choices stay available, and the pic
   const view = fixture("dock", { mascot: true, mascotCharacter: undefined });
   const unmount = await view.mount();
   try {
+    assert.equal(picker(view).props.columns, 4);
     assert.equal(picker(view).props.value, "santa");
     assert.deepEqual(picker(view).props.options.map((option) => option.value), ["santa", "crab", "cat", "fox", "capybara", "mochi", "girl"]);
     // The break reminder is off unless chosen.
@@ -1189,6 +1190,7 @@ test("the theme picker offers every theme with a preview, saves only the choice 
   for (const language of Object.keys(texts)) {
     const view = fixture("appearance", { language });
     const picker = [...elements(view.body())].find((node) => node.props.label === texts[language].theme);
+    assert.equal(picker.props.columns, 3);
     assert.deepEqual(picker.props.options.map((option) => option.value), themes);
     assert.ok(picker.props.options.every((option) => option.preview && option.label));
     assert.equal(picker.props.value, "auto");

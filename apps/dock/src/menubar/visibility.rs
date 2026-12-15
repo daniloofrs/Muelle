@@ -35,11 +35,12 @@ use muelle_config::ClockFormat;
 
 use super::{
     Action, BATTERY_FIRST_MS, BATTERY_TIMER, ExitAnimation, HIDE_ANIMATION_DONE,
-    HIDE_ANIMATION_TIMER, HIDE_FALLBACK_MS, HIDE_MS, Hint, ISLAND_HOVER_DELAY_MS,
-    ISLAND_HOVER_TIMER, Island, IslandAction, MenuBar, PANEL_CLOSE_DONE, PANEL_CLOSE_FALLBACK_MS,
-    PANEL_CLOSE_MS, PANEL_CLOSE_TIMER, POINTER_CHECK_MS, POINTER_TIMER, REVEAL_MS, WINDOW_HEIGHT,
+    HIDE_ANIMATION_TIMER, HIDE_FALLBACK_MS, HIDE_MS, ISLAND_HOVER_DELAY_MS, ISLAND_HOVER_TIMER,
+    Island, IslandAction, MenuBar, PANEL_CLOSE_DONE, PANEL_CLOSE_FALLBACK_MS, PANEL_CLOSE_MS,
+    PANEL_CLOSE_TIMER, POINTER_CHECK_MS, POINTER_TIMER, REVEAL_MS, WINDOW_HEIGHT,
     controls::primary_button_pressed,
     merged::Reveal,
+    status_tip::{StatusTip, Tip},
     window::{ISLAND_HOOK_WINDOW, hit_zones, outside_click_proc},
 };
 
@@ -341,7 +342,7 @@ impl MenuBar {
             // catch it mid-air and spring it smoothly back to full scale!
             self.catch_closing_panel(gfx)?;
         }
-        self.hover_hint(gfx, x, y)?;
+        self.update_status_tip(x, y);
         self.update_island_hover(x, y)?;
         let bar_height = (self.bounds.bottom - self.bounds.top) as f32;
         let over_battery = y >= 0.0
@@ -366,35 +367,63 @@ impl MenuBar {
         self.hover(gfx, true)
     }
 
-    /// The battery, the speaker and a clock that shows only the time tell
-    /// their figure while pointed at.
-    fn hover_hint(&mut self, gfx: &Gfx, x: f32, y: f32) -> Result<()> {
-        if self.held.is_some()
-            || self.holds_notice()
-            || self
-                .panel
-                .is_some_and(|panel| !matches!(panel, Island::Hint(_)))
-            || y < 0.0
-            || y >= (self.bounds.bottom - self.bounds.top) as f32
+    /// The tip on `tip`'s icon, if the pointer rests there, says `text` now.
+    pub(super) fn retell_status_tip(&mut self, tip: Tip, text: impl FnOnce() -> String) {
+        let height = self.bounds.bottom - self.bounds.top;
+        if let Some(status_tip) = &mut self.status_tip
+            && status_tip.showing() == Some(tip)
         {
-            return Ok(());
+            status_tip.retell(height, text());
         }
-        let hint = self
-            .zones
-            .iter()
-            .find(|(left, right, _)| x >= *left && x < *right)
-            .and_then(|(_, _, action)| match action {
-                Action::Clock if self.widgets.clock_format == ClockFormat::Time => Some(Hint::Date),
-                Action::Power => Some(Hint::Battery),
-                Action::Sound if self.status.volume.is_some() => Some(Hint::Volume),
-                _ => None,
+    }
+
+    /// The battery, the speaker and a clock that shows only the time tell
+    /// their figure in Windows' own tooltip while pointed at, with no panel
+    /// open: the bar itself is left as it is.
+    fn update_status_tip(&mut self, x: f32, y: f32) {
+        let height = self.bounds.bottom - self.bounds.top;
+        let at = if self.held.is_some() || self.panel.is_some() || y < 0.0 || y >= height as f32 {
+            None
+        } else {
+            self.zones
+                .iter()
+                .find(|(left, right, _)| x >= *left && x < *right)
+                .and_then(|(left, right, action)| {
+                    let tip = match action {
+                        Action::Clock if self.widgets.clock_format == ClockFormat::Time => {
+                            Tip::Date
+                        }
+                        Action::Power
+                            if self
+                                .look
+                                .as_ref()
+                                .is_some_and(|look| look.battery.is_some()) =>
+                        {
+                            Tip::Battery
+                        }
+                        Action::Sound if self.status.volume.is_some() => Tip::Volume,
+                        _ => return None,
+                    };
+                    Some((tip, (*left, *right)))
+                })
+        };
+        if at.is_none() && self.status_tip.is_none() {
+            return;
+        }
+        if self.status_tip.is_none() {
+            self.status_tip = StatusTip::new(self.hwnd);
+        }
+        let battery = self.look.as_ref().and_then(|look| look.battery);
+        let volume = self.status.volume;
+        if let Some(status_tip) = &mut self.status_tip {
+            status_tip.cover(at, height, || match at.map(|(tip, _)| tip) {
+                Some(Tip::Date) => super::clock::long_date(),
+                Some(Tip::Battery) => {
+                    battery.map_or_else(String::new, |b| format!("{}%", b.percent))
+                }
+                Some(Tip::Volume) => volume.map_or_else(String::new, |v| format!("{}%", v.percent)),
+                None => String::new(),
             });
-        match hint {
-            Some(hint) if self.panel != Some(Island::Hint(hint)) => {
-                self.cancel_panel_close();
-                self.open_icon_panel(gfx, Island::Hint(hint))
-            }
-            _ => Ok(()),
         }
     }
 
@@ -756,7 +785,7 @@ impl MenuBar {
         } else {
             SWP_HIDEWINDOW
         };
-        let scale = self.look.as_ref().map_or(1.0, |look| look.scale);
+        let scale = self.scale;
         let window_height = self.visual_height.max((WINDOW_HEIGHT * scale) as i32);
         // SAFETY: Our own live window.
         unsafe {

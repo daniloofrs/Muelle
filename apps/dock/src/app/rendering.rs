@@ -18,10 +18,11 @@ use muelle_shell::{
 use windows::Win32::{Foundation::RECT, UI::WindowsAndMessaging::SetTimer};
 
 use crate::scene::{Drag, Frame, Scene, SceneInput, SlotContent, Theme};
+use crate::thumbnails::Corners;
 
 use super::{
-    App, BADGE_CORNER, BOUNCE_HEIGHT, ENTER_HALO, Entry, FLOAT_MARGIN, LABEL_ROOM, LAUNCHPAD_ID,
-    LEAVE_HALO, RANGE_IN_ICONS, REORDER_DURATION, REVEAL_STRIP, ReorderMotion, Role, SHADOW_ROOM,
+    App, BADGE_CORNER, BOUNCE_HEIGHT, ENTER_HALO, Entry, FLOAT_MARGIN, LABEL_ROOM, LEAVE_HALO,
+    RANGE_IN_ICONS, REORDER_DURATION, REVEAL_STRIP, ReorderMotion, Role, SHADOW_ROOM,
     SIDE_LABEL_MAX, START_ID, Stage, StageKey, TRIM_DELAY_MS, TRIM_TIMER, place, window_id,
     window_of,
 };
@@ -124,9 +125,6 @@ impl App {
             entries.len(),
         ) {
             entries.insert(at, separator());
-        }
-        if self.config.search.launchpad() {
-            entries.insert(0, icon(LAUNCHPAD_ID, Role::Launchpad, false));
         }
         if self.config.show_start {
             entries.insert(0, icon(START_ID, Role::Start, false));
@@ -590,6 +588,7 @@ impl App {
             appbar.reserve(side, reservation, strip);
         }
         self.sync_dock_mirrors(screen)?;
+        self.sync_desktop_corner();
         Ok(())
     }
 
@@ -610,6 +609,9 @@ impl App {
         };
         place(self.input, input_zone, visible)?;
         self.raise_cards();
+        if let Some(corner) = &self.desktop_corner {
+            corner.raise();
+        }
         Ok(())
     }
 
@@ -739,7 +741,7 @@ impl App {
         })?;
 
         let visible = !self.fullscreen;
-        for (entry, rect) in self.entries.iter().zip(&state.rects) {
+        for (index, (entry, rect)) in self.entries.iter().zip(&state.rects).enumerate() {
             if let Some(hwnd) = entry.id.as_deref().and_then(window_of) {
                 let box_ = stage.window_frame.rect(*rect);
                 let (slide_x, slide_y) = stage.window_frame.outward(slide);
@@ -750,13 +752,16 @@ impl App {
                     .find(|window| window.hwnd == hwnd)
                     .and_then(|window| self.assets.get(&window.app_id))
                     .is_some_and(|asset| asset.icon.is_some());
-                let corner = if has_badge { BADGE_CORNER } else { 0.0 };
+                let corners = Corners {
+                    app: if has_badge { BADGE_CORNER } else { 0.0 },
+                    notice: stage.scene.top_badge(index, rect.width),
+                };
                 let opacity = match self.flights.iter().find(|flight| flight.hwnd == hwnd) {
                     _ if !visible => 0,
                     Some(flight) => flight.landing_opacity(now),
                     None => 255,
                 };
-                self.thumbnails.place(hwnd, slot, corner, opacity);
+                self.thumbnails.place(hwnd, slot, corners, opacity);
             }
         }
         self.sync_weather();

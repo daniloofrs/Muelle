@@ -103,11 +103,7 @@ pub(super) fn available_panel(
         Island::Usage => usage,
         Island::Volume => volume,
         Island::Battery => battery,
-        Island::Notice
-        | Island::Network
-        | Island::Bluetooth
-        | Island::ControlCenter
-        | Island::Hint(_) => true,
+        Island::Notice | Island::Bluetooth | Island::ControlCenter => true,
     })
 }
 

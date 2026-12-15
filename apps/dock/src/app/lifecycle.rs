@@ -1,6 +1,12 @@
 //! Startup, shutdown, taskbar takeover, updates and the message loop.
 
-use std::{collections::HashMap, env, sync::atomic::Ordering, thread, time::Instant};
+use std::{
+    collections::HashMap,
+    env,
+    sync::atomic::Ordering,
+    thread,
+    time::{Duration, Instant},
+};
 
 use anyhow::{Context, Result};
 use muelle_core::{attention::Attention, spring::Spring};
@@ -296,6 +302,7 @@ pub fn run() -> Result<()> {
             taskbar_worker: None,
             taskbar_retry: None,
             taskbar_attempts: 0,
+            taskbar_repaired: None,
             fullscreen: false,
             smart_hidden: false,
             peek_until: None,
@@ -351,6 +358,7 @@ pub fn run() -> Result<()> {
             volume_osd: None,
             volume_keys: None,
             dock_mirrors: Vec::new(),
+            desktop_corner: None,
             edge_watch: None,
             dock_display,
             display_ids: Vec::new(),
@@ -371,6 +379,8 @@ pub fn run() -> Result<()> {
             folder_stack_was_open: None,
             ghost: None,
             menu_open: false,
+            start_open: false,
+            win_key: None,
             mascot: None,
             companion: super::companion::State::default(),
             weather: super::weather::State::default(),
@@ -511,6 +521,7 @@ pub fn run() -> Result<()> {
         crate::search_worker::launch(app.config.search.enabled);
         app.sync_break_timer();
         app.sync_taskband();
+        app.sync_desktop_corner();
         // The day's greeting, or a new version's celebration; and again
         // after an unlock (see `on_session_change`).
         app.arm_welcome();
@@ -544,6 +555,8 @@ pub fn run() -> Result<()> {
             let _ = UnhookWinEvent(HWINEVENTHOOK(hook.load(Ordering::Relaxed) as *mut _));
         }
     }
+    // Start opened on another display goes back where Windows keeps it.
+    muelle_shell::launcher::restore_start_menu();
     let taking_over = APP.with_borrow_mut(|app| {
         app.as_mut().and_then(|app| {
             app.restore_transitions();
@@ -686,6 +699,10 @@ impl App {
     pub(super) fn start_menu_bar(&mut self) -> Result<()> {
         let started = Instant::now();
         self.apply_menu_bar_setting();
+        self.watch_win_key();
+        // A dock that ended without exiting may have left Start's window on
+        // another display.
+        muelle_shell::launcher::restore_start_menu();
         // Otherwise the bar shows no app name until the user switches windows.
         if let Err(error) = self.update_menu_bar_app() {
             eprintln!("muelle: barra superior: {error:#}");
@@ -732,11 +749,22 @@ impl App {
         Ok(())
     }
 
-    pub(super) fn repair_taskbar_if_needed(&mut self) -> Result<()> {
-        if self.taskbar_attempts < TASKBAR_MAX_ATTEMPTS && taskbar::needs_visibility_repair() {
-            self.request_taskbar(false)?;
+    /// A taskbar shows although the dock hides them all (issue #230): Explorer
+    /// drew it again, or finished starting after the retries ran out, as on a
+    /// slow Windows 10 sign-in. Hides it at once, with a new set of retries.
+    /// A taskbar sliding in reports many moves: one request per retry delay.
+    pub(super) fn repair_taskbar(&mut self) -> Result<()> {
+        let now = Instant::now();
+        let recent = self.taskbar_repaired.is_some_and(|at| {
+            now.duration_since(at) < Duration::from_millis(TASKBAR_DELAY_MS.into())
+        });
+        if self.taskbar_worker.is_some() || recent {
+            return Ok(());
         }
-        Ok(())
+        self.taskbar_repaired = Some(now);
+        self.taskbar_attempts = 0;
+        muelle_shell::log::line("barra de Windows visible de nuevo; se vuelve a ocultar");
+        self.request_taskbar(false)
     }
 
     pub(super) fn taskbar_taken(&mut self, rebuild: bool, hidden: bool) -> Result<()> {
@@ -754,12 +782,15 @@ impl App {
                 }
             } else {
                 muelle_shell::log::line(
-                    "barra de Windows pendiente tras 50 intentos; se reintentará al reiniciarse Explorer o reanudar Windows",
+                    "barra de Windows pendiente tras 50 intentos; se reintentará en cuanto se muestre, al reiniciarse Explorer o al reanudar Windows",
                 );
             }
             return Ok(());
         }
         self.taskbar_attempts = 0;
+        // The taskbar may have had the focus while it showed, as Windows gives
+        // it at sign-in: it is invisible now, so the focus leaves it (#48).
+        self.leave_hidden_taskbar()?;
         if rebuild {
             self.appbar = None;
             self.appbar = AppBar::register(self.input, APPBAR_CALLBACK);

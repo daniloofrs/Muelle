@@ -1448,6 +1448,51 @@ impl Scene {
         Ok(())
     }
 
+    /// How much of an icon `side` pixels wide slot `index`'s notification
+    /// badge covers at its top-right corner (an overlay, a count or the
+    /// attention dot), as fractions of the icon: from its right edge, and
+    /// from its top. A minimized window's thumbnail leaves that corner free:
+    /// DWM draws it above everything the dock draws (issue #219).
+    pub fn top_badge(&self, index: usize, side: f32) -> Option<(f32, f32)> {
+        if side <= 0.0 {
+            return None;
+        }
+        let icon = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: side,
+            height: side,
+        };
+        let count = self.counts.get(index)?.as_ref().map(|(_, _, aspect)| {
+            let corner = overlay_rect(icon);
+            let wide = corner.height * aspect;
+            Rect {
+                x: corner.x + corner.width - wide,
+                width: wide,
+                ..corner
+            }
+        });
+        let badges = [
+            self.overlays
+                .get(index)
+                .and_then(Option::as_ref)
+                .map(|_| overlay_rect(icon)),
+            count,
+            self.attention
+                .get(index)
+                .and_then(Option::as_ref)
+                .filter(|badge| badge.visible)
+                .map(|_| attention_rect(icon, self.scale)),
+        ];
+        badges.into_iter().flatten().fold(None, |covered, badge| {
+            let (width, height) = covered.unwrap_or((0.0, 0.0));
+            Some((
+                ((side - badge.x) / side).clamp(width, 1.0),
+                ((badge.y + badge.height) / side).clamp(height, 1.0),
+            ))
+        })
+    }
+
     /// Each slot's progress bar, if any. A bar keeps its visual while it
     /// shows; only what changed is redrawn.
     pub fn set_progress(

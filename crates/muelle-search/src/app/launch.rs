@@ -1,27 +1,31 @@
 //! The window as the full-screen launcher.
 
+use std::collections::HashSet;
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
-use muelle_shell::session;
-use windows::Win32::Foundation::{HWND, LPARAM};
+use muelle_shell::{session, start_pins};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::Security::Authentication::Identity::{GetUserNameExW, NameDisplay};
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     VIRTUAL_KEY, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GWL_EXSTYLE, GetWindowLongW, GetWindowThreadProcessId, HWND_TOPMOST,
-    IsWindowVisible, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos,
-    WS_EX_TOPMOST,
+    IsWindowVisible, PostMessageW, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SetWindowPos, WS_EX_TOPMOST,
 };
 use windows::core::{BOOL, PWSTR};
 
 use super::{Action, App};
 use crate::launchpad::{self, Choice, Popup, Slot};
-use crate::search::Kind;
+use crate::search::{Entry, Kind};
 use crate::state::{Held, Launch};
 use crate::{dates, shell, uninstall};
 
-/// Apps pinned until the user chooses: the dock's, then these of Windows.
+/// Apps pinned until the user chooses, where Start's pins cannot be read:
+/// the dock's, then these of Windows.
 const USUAL: [&str; 10] = [
     "Microsoft.Windows.Explorer",
     "MSEdge",
@@ -34,6 +38,50 @@ const USUAL: [&str; 10] = [
     "Microsoft.ScreenSketch_8wekyb3d8bbwe!App",
     "Microsoft.Paint_8wekyb3d8bbwe!App",
 ];
+
+/// Recent files the launcher recommends, as Start does.
+const RECOMMENDED: usize = 6;
+
+/// What Start shows, read again each time the launcher opens.
+#[derive(Default)]
+pub(super) struct StartView {
+    /// The apps pinned to Start, as `start_pins::pinned` gives them; `None`
+    /// where Windows gives no list.
+    pins: Option<Vec<String>>,
+    recent: Vec<Entry>,
+}
+
+/// Reads what Start shows on a thread of its own, as asked, and tells
+/// `window` with `message` once it is there: Start's pins take tens of
+/// milliseconds, which the launcher's opening does not wait for.
+pub(super) fn spawn_start_reader(window: HWND, message: u32) -> (Sender<()>, Receiver<StartView>) {
+    let (requests, incoming) = channel::<()>();
+    let (outgoing, views) = channel();
+    let window = window.0 as isize;
+    std::thread::spawn(move || {
+        // SAFETY: COM for this thread, which lives as long as the process.
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        while incoming.recv().is_ok() {
+            // Asked again meanwhile: one reading answers all.
+            while incoming.try_recv().is_ok() {}
+            let view = StartView {
+                pins: start_pins::pinned(),
+                recent: launchpad::recent_files(RECOMMENDED),
+            };
+            if outgoing.send(view).is_err() {
+                break;
+            }
+            // SAFETY: Posting to the search window, which may be gone.
+            unsafe {
+                let _ = PostMessageW(Some(HWND(window as *mut _)), message, WPARAM(0), LPARAM(0));
+            }
+        }
+    });
+    (requests, views)
+}
+
+/// How many apps of the list, after the pinned ones, show on the first page.
+const FIRST_PAGE: usize = 40;
 
 /// One notch of a mouse wheel.
 const NOTCH: i32 = 120;
@@ -76,20 +124,15 @@ pub(super) fn raise(dock: u32) {
 }
 
 impl App {
-    /// Fills the launcher for a screen of this size.
+    /// Fills the launcher for a screen of this size, with what Start showed
+    /// last until it is read again.
     pub(super) fn open_launch(&mut self, width: f32, height: f32) {
-        let recommended = launchpad::recent_files(6)
-            .into_iter()
-            .map(|file| {
-                let when = dates::when(&file.target, self.strings).unwrap_or_default();
-                (file, when)
-            })
-            .collect();
+        self.read_start();
         self.launch = Some(Launch {
             width,
             height,
             pinned: Vec::new(),
-            recommended,
+            recommended: self.recommended(),
             apps: Vec::new(),
             page: 0,
             selected: None,
@@ -102,18 +145,93 @@ impl App {
         self.list_apps();
     }
 
-    /// Reads the launcher's icons before it is first opened, so they do not
-    /// pop in one by one.
+    /// Asks for Start's pins and recent files again.
+    pub(super) fn read_start(&mut self) {
+        let _ = self.start_requests.send(());
+    }
+
+    fn recommended(&self) -> Vec<(Entry, String)> {
+        self.start
+            .recent
+            .iter()
+            .map(|file| {
+                let when = dates::when(&file.target, self.strings).unwrap_or_default();
+                (file.clone(), when)
+            })
+            .collect()
+    }
+
+    /// What Start shows has been read: the launcher shows it if open.
+    pub(super) fn receive_start(&mut self) -> Action {
+        let Some(view) = self.start_views.try_iter().last() else {
+            return Action::None;
+        };
+        self.start = view;
+        // Start's pins and recent files are part of the first page.
+        self.preload_icons();
+        let recommended = self.recommended();
+        let Some(launch) = &mut self.launch else {
+            return Action::None;
+        };
+        launch.recommended = recommended;
+        self.list_apps();
+        Action::Redraw
+    }
+
+    /// Reads the icons of the launcher's first page before it is first opened,
+    /// so that page does not pop in one by one. The rest are read on opening.
     pub(super) fn preload_icons(&mut self) {
         if !self.config.launchpad() {
             return;
         }
-        for app in launchpad::all_apps(&self.apps) {
-            let key = launchpad::large(&app.target);
+        for key in self.first_page_icons() {
             if self.icons_requested.insert(key.clone()) {
                 let _ = self.icon_requests.send(key);
             }
         }
+    }
+
+    /// Lets go of the icons beyond the first page, which the next opening
+    /// reads again.
+    pub(super) fn forget_launcher_icons(&mut self) {
+        self.launch = None;
+        let kept = if self.config.launchpad() {
+            self.first_page_icons()
+        } else {
+            Vec::new()
+        };
+        let kept: HashSet<String> = kept.into_iter().collect();
+        let stays = |key: &str| !key.starts_with(launchpad::LARGE) || kept.contains(key);
+        self.renderer.retain_icons(stays);
+        self.icons_requested.retain(|key| stays(key));
+    }
+
+    /// The icons seen on opening: the recommended files, the pinned apps and
+    /// the start of the list.
+    fn first_page_icons(&self) -> Vec<String> {
+        let mut apps = launchpad::all_apps(&self.apps);
+        apps.retain(|app| !self.hidden.contains(&app.target));
+        let pinned = self.pinned_entries(&apps);
+        self.start
+            .recent
+            .iter()
+            .chain(&pinned)
+            .chain(apps.iter().take(FIRST_PAGE))
+            .map(|entry| launchpad::large(&entry.target))
+            .collect()
+    }
+
+    /// The apps under "Pinned": Start's own, as Start shows them, unless the
+    /// user has chosen others.
+    fn pinned_entries(&self, apps: &[Entry]) -> Vec<Entry> {
+        let suggested: Vec<String> = self.start.pins.clone().unwrap_or_else(|| {
+            self.dock_pins
+                .iter()
+                .cloned()
+                .chain(USUAL.iter().map(|id| (*id).to_string()))
+                .collect()
+        });
+        self.pins.entries(apps, &suggested)
     }
 
     /// Brings the launcher's lists up to date with the index.
@@ -126,13 +244,13 @@ impl App {
             let hidden = &self.hidden;
             launch.apps.retain(|app| !hidden.contains(&app.target));
         }
-        let suggested: Vec<String> = self
-            .dock_pins
-            .iter()
-            .cloned()
-            .chain(USUAL.iter().map(|id| (*id).to_string()))
-            .collect();
-        launch.pinned = self.pins.entries(&launch.apps, &suggested);
+        let Some(pinned) = self.launch.as_ref().map(|l| self.pinned_entries(&l.apps)) else {
+            return;
+        };
+        let Some(launch) = &mut self.launch else {
+            return;
+        };
+        launch.pinned = pinned;
         // The few recommended files first, so they are not kept waiting.
         let wanted: Vec<String> = launch
             .recommended

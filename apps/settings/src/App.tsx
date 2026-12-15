@@ -555,7 +555,7 @@ export function App() {
               <Card>
                 <VisualChoices<Appearance>
                   label={ownMenuBarTheme ? t.themeDock : t.theme}
-                  columns={4}
+                  columns={3}
                   value={config.appearance ?? "auto"}
                   options={themeChoices}
                   onChange={(appearance) => update({ appearance })}
@@ -666,6 +666,12 @@ export function App() {
                     <Select<DockApps> label={t.dockApps} value={config.dockApps ?? "all"}
                       options={[{ value: "all", label: t.dockAppsAll }, { value: "display", label: t.dockAppsDisplay }]}
                       onChange={(dockApps) => update({ dockApps })} />
+                  </Row>
+                )}
+                {(displays.length > 1 || config.startOnPointerDisplay) && (
+                  <Row label={t.startOnPointerDisplay} hint={t.startOnPointerDisplayHint}>
+                    <Toggle label={t.startOnPointerDisplay} checked={config.startOnPointerDisplay ?? false}
+                      onChange={(startOnPointerDisplay) => update({ startOnPointerDisplay })} />
                   </Row>
                 )}
                 <Row label={t.dockEdgeGap}>
@@ -788,7 +794,7 @@ export function App() {
                   <VisualChoices<MascotCharacter>
                     label={t.mascotCharacter}
                     hideLabel
-                    columns={3}
+                    columns={4}
                     value={config.mascotCharacter ?? "santa"}
                     options={[
                       { value: "santa", label: t.mascotSanta, preview: <MascotPreview character="santa" enabled={animations && config.mascot} /> },
@@ -847,12 +853,13 @@ export function App() {
                 </Row>
               </Card>
               <div id="weather-settings">
-                <WeatherSettings config={config} texts={t} onChange={update} />
+                <WeatherSettings config={config} texts={t} onChange={update} wallpaper={wallpaper} />
               </div>
               <Card>
                 <DockClockPreview
                   on={config.dockClock ?? false}
                   weather={config.weather ?? true}
+                  weatherStyle={config.weatherStyle ?? "sky"}
                   order={dockWidgets(config.dockWidgetOrder)}
                   locale={config.language === "auto" ? navigator.language : config.language}
                   wallpaper={wallpaper}
