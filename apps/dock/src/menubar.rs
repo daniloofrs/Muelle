@@ -69,9 +69,10 @@ use windows::{
     Foundation::TimeSpan,
     UI::Color,
     UI::Composition::{
-        CompositionBrush, CompositionColorBrush, CompositionRoundedRectangleGeometry,
-        CompositionScopedBatch, CompositionSurfaceBrush, Compositor, ContainerVisual,
-        Desktop::DesktopWindowTarget, ShapeVisual, SpriteVisual, Visual,
+        CompositionBrush, CompositionColorGradientStop, CompositionLinearGradientBrush,
+        CompositionRoundedRectangleGeometry, CompositionScopedBatch, CompositionSurfaceBrush,
+        Compositor, ContainerVisual, Desktop::DesktopWindowTarget, ShapeVisual, SpriteVisual,
+        Visual,
     },
     Win32::{
         Foundation::{HWND, POINT, RECT},
@@ -393,8 +394,8 @@ struct Look {
     app_name: String,
     /// The colour of the maximized window under the bar, while tinting.
     tint: Option<[u8; 3]>,
-    /// Translucent overlay tint derived from the playing track's album cover.
-    music_tint: Option<Color>,
+    /// Translucent 3-stop gradient overlay (`[edge, center]`) derived from the playing track's album cover.
+    music_tint: Option<[Color; 2]>,
     /// The app in front is on another display: its name shows dimmed here,
     /// as macOS does on the menu bars of the other displays.
     dim_app: bool,
@@ -887,6 +888,11 @@ impl Drop for ExitAnimation {
     }
 }
 
+struct MusicTintGradient {
+    brush: CompositionLinearGradientBrush,
+    stops: [CompositionColorGradientStop; 3],
+}
+
 pub struct MenuBar {
     bluetooth: Option<bluetooth::Monitor>,
     /// In the bar row, where the pointer keeps the volume slider open: the
@@ -1023,8 +1029,8 @@ pub struct MenuBar {
     /// The maximized window the bar takes its colour from, and that colour.
     window_source: isize,
     window_color: Option<[u8; 3]>,
-    music_tint_brush: Option<CompositionColorBrush>,
-    music_tint_target: Option<Color>,
+    music_tint_gradient: Option<MusicTintGradient>,
+    music_tint_target: Option<[Color; 2]>,
     music_tint_changed_at: Option<Instant>,
     visual_height: i32,
     triggers_span: Span,
