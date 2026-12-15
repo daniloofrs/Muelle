@@ -24,8 +24,8 @@ use windows::{
             Input::KeyboardAndMouse::{ReleaseCapture, SetCapture},
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetCursorPos,
-                GetSystemMetrics, GetWindowLongPtrW, HWND_BOTTOM, IDC_ARROW, LoadCursorW,
-                MA_NOACTIVATE, PostMessageW, RegisterClassW, SM_CXDRAG, SM_CYDRAG,
+                GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, HWND_BOTTOM, IDC_ARROW,
+                LoadCursorW, MA_NOACTIVATE, PostMessageW, RegisterClassW, SM_CXDRAG, SM_CYDRAG,
                 SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetCursor,
                 SetWindowLongPtrW, SetWindowPos, ShowWindow, WINDOWPOS, WM_CAPTURECHANGED,
                 WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCDESTROY,
@@ -252,7 +252,11 @@ impl DesktopWidgets {
                 st.rect = item.rect;
             }
 
-            if geom_changed {
+            let mut actual_rect = RECT::default();
+            let window_moved = unsafe { GetWindowRect(live.hwnd, &mut actual_rect) }
+                .is_ok_and(|()| actual_rect != item.rect);
+
+            if geom_changed || window_moved {
                 unsafe {
                     let _ = SetWindowPos(
                         live.hwnd,
@@ -503,167 +507,188 @@ unsafe extern "system" fn widget_wndproc(
         return LRESULT(0);
     }
 
+    unsafe {
+        Rc::increment_strong_count(ptr);
+    }
     let state_rc = unsafe { Rc::from_raw(ptr) };
-    let result = {
-        let mut state = state_rc.borrow_mut();
-        match msg {
-            WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
-            WM_WINDOWPOSCHANGING => {
-                // Keep desktop widgets strictly behind all normal windows.
-                let wp = unsafe { &mut *(lparam.0 as *mut WINDOWPOS) };
-                wp.flags &= !SWP_NOZORDER;
-                wp.hwndInsertAfter = HWND_BOTTOM;
-                LRESULT(0)
-            }
-            WM_SETCURSOR => {
-                unsafe {
-                    if let Ok(cursor) = LoadCursorW(None, IDC_ARROW) {
-                        let _ = SetCursor(Some(cursor));
-                    }
+    match msg {
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_WINDOWPOSCHANGING => {
+            // Keep desktop widgets strictly behind all normal windows.
+            let wp = unsafe { &mut *(lparam.0 as *mut WINDOWPOS) };
+            wp.flags &= !SWP_NOZORDER;
+            wp.hwndInsertAfter = HWND_BOTTOM;
+            LRESULT(0)
+        }
+        WM_SETCURSOR => {
+            unsafe {
+                if let Ok(cursor) = LoadCursorW(None, IDC_ARROW) {
+                    let _ = SetCursor(Some(cursor));
                 }
-                LRESULT(1)
             }
-            WM_LBUTTONDOWN => {
-                let pt = lparam_point(lparam);
-                let mut handled_media = false;
-                if state.kind == DesktopWidgetKind::Media {
-                    let w = (state.rect.right - state.rect.left) as f32;
-                    let h = (state.rect.bottom - state.rect.top) as f32;
-                    for (hit, rect) in media_hit_rects(state.size, w, h, state.scale) {
-                        if unsafe { PtInRect(&rect, pt).as_bool() } {
-                            let action = match hit {
-                                MediaHit::Prev => MediaAction::Prev,
-                                MediaHit::PlayPause => MediaAction::PlayPause,
-                                MediaHit::Next => MediaAction::Next,
-                            };
-                            unsafe {
-                                let _ = PostMessageW(
-                                    Some(state.owner),
-                                    state.media_msg,
-                                    WPARAM(action as usize),
-                                    LPARAM(0),
-                                );
-                            }
-                            handled_media = true;
-                            break;
+            LRESULT(1)
+        }
+        WM_LBUTTONDOWN => {
+            let pt = lparam_point(lparam);
+            let (kind, size, scale, rect, locked, owner, media_msg) = {
+                let st = state_rc.borrow();
+                (
+                    st.kind,
+                    st.size,
+                    st.scale,
+                    st.rect,
+                    st.locked,
+                    st.owner,
+                    st.media_msg,
+                )
+            };
+            let mut handled_media = false;
+            if kind == DesktopWidgetKind::Media {
+                let w = (rect.right - rect.left) as f32;
+                let h = (rect.bottom - rect.top) as f32;
+                for (hit, hit_rect) in media_hit_rects(size, w, h, scale) {
+                    if unsafe { PtInRect(&hit_rect, pt).as_bool() } {
+                        let action = match hit {
+                            MediaHit::Prev => MediaAction::Prev,
+                            MediaHit::PlayPause => MediaAction::PlayPause,
+                            MediaHit::Next => MediaAction::Next,
+                        };
+                        unsafe {
+                            let _ = PostMessageW(
+                                Some(owner),
+                                media_msg,
+                                WPARAM(action as usize),
+                                LPARAM(0),
+                            );
                         }
+                        handled_media = true;
+                        break;
                     }
                 }
-                if !handled_media && !state.locked {
-                    let mut cursor = POINT::default();
-                    unsafe {
-                        let _ = GetCursorPos(&mut cursor);
-                        let _ = SetCapture(hwnd);
-                    }
-                    state.drag = Some(DragState {
-                        start_cursor: cursor,
-                        start_rect: state.rect,
-                        active: false,
-                    });
-                }
-                LRESULT(0)
             }
-            WM_MOUSEMOVE => {
-                if let Some(drag) = state.drag.as_mut() {
+            if !handled_media && !locked {
+                let mut cursor = POINT::default();
+                unsafe {
+                    let _ = GetCursorPos(&mut cursor);
+                    let _ = SetCapture(hwnd);
+                }
+                state_rc.borrow_mut().drag = Some(DragState {
+                    start_cursor: cursor,
+                    start_rect: rect,
+                    active: false,
+                });
+            }
+            LRESULT(0)
+        }
+        WM_MOUSEMOVE => {
+            let mut cursor = POINT::default();
+            unsafe {
+                let _ = GetCursorPos(&mut cursor);
+            }
+            let thresh_x = unsafe { GetSystemMetrics(SM_CXDRAG) }.max(4);
+            let thresh_y = unsafe { GetSystemMetrics(SM_CYDRAG) }.max(4);
+            let next_pos = {
+                let mut st = state_rc.borrow_mut();
+                if let Some(drag) = st.drag.as_mut() {
+                    let dx = cursor.x - drag.start_cursor.x;
+                    let dy = cursor.y - drag.start_cursor.y;
+                    if !drag.active && (dx.abs() >= thresh_x || dy.abs() >= thresh_y) {
+                        drag.active = true;
+                    }
+                    drag.active
+                        .then_some((drag.start_rect.left + dx, drag.start_rect.top + dy))
+                } else {
+                    None
+                }
+            };
+            if let Some((nx, ny)) = next_pos {
+                unsafe {
+                    let _ = SetWindowPos(
+                        hwnd,
+                        Some(HWND_BOTTOM),
+                        nx,
+                        ny,
+                        0,
+                        0,
+                        SWP_NOSIZE | SWP_NOACTIVATE,
+                    );
+                }
+            }
+            LRESULT(0)
+        }
+        WM_LBUTTONUP => {
+            let (drag, owner, moved_msg, index) = {
+                let mut st = state_rc.borrow_mut();
+                (st.drag.take(), st.owner, st.moved_msg, st.index)
+            };
+            if let Some(drag) = drag {
+                unsafe {
+                    let _ = ReleaseCapture();
+                }
+                if drag.active {
                     let mut cursor = POINT::default();
                     unsafe {
                         let _ = GetCursorPos(&mut cursor);
                     }
                     let dx = cursor.x - drag.start_cursor.x;
                     let dy = cursor.y - drag.start_cursor.y;
-                    if !drag.active {
-                        let thresh_x = unsafe { GetSystemMetrics(SM_CXDRAG) }.max(4);
-                        let thresh_y = unsafe { GetSystemMetrics(SM_CYDRAG) }.max(4);
-                        if dx.abs() >= thresh_x || dy.abs() >= thresh_y {
-                            drag.active = true;
-                        }
-                    }
-                    if drag.active {
-                        let nx = drag.start_rect.left + dx;
-                        let ny = drag.start_rect.top + dy;
-                        unsafe {
-                            let _ = SetWindowPos(
-                                hwnd,
-                                Some(HWND_BOTTOM),
-                                nx,
-                                ny,
-                                0,
-                                0,
-                                SWP_NOSIZE | SWP_NOACTIVATE,
-                            );
-                        }
-                    }
-                }
-                LRESULT(0)
-            }
-            WM_LBUTTONUP => {
-                if let Some(drag) = state.drag.take() {
+                    let w = drag.start_rect.right - drag.start_rect.left;
+                    let h = drag.start_rect.bottom - drag.start_rect.top;
+                    let cx = drag.start_rect.left + dx + w / 2;
+                    let cy = drag.start_rect.top + dy + h / 2;
+                    let packed = ((cy as i16 as u16 as usize) << 16) | (cx as i16 as u16 as usize);
                     unsafe {
-                        let _ = ReleaseCapture();
-                    }
-                    if drag.active {
-                        let mut cursor = POINT::default();
-                        unsafe {
-                            let _ = GetCursorPos(&mut cursor);
-                        }
-                        let dx = cursor.x - drag.start_cursor.x;
-                        let dy = cursor.y - drag.start_cursor.y;
-                        let w = drag.start_rect.right - drag.start_rect.left;
-                        let h = drag.start_rect.bottom - drag.start_rect.top;
-                        let cx = drag.start_rect.left + dx + w / 2;
-                        let cy = drag.start_rect.top + dy + h / 2;
-                        let packed =
-                            ((cy as i16 as u16 as usize) << 16) | (cx as i16 as u16 as usize);
-                        unsafe {
-                            let _ = PostMessageW(
-                                Some(state.owner),
-                                state.moved_msg,
-                                WPARAM(state.index),
-                                LPARAM(packed as isize),
-                            );
-                        }
-                    }
-                }
-                LRESULT(0)
-            }
-            WM_CAPTURECHANGED => {
-                if let Some(drag) = state.drag.take()
-                    && drag.active
-                {
-                    unsafe {
-                        let _ = SetWindowPos(
-                            hwnd,
-                            Some(HWND_BOTTOM),
-                            drag.start_rect.left,
-                            drag.start_rect.top,
-                            0,
-                            0,
-                            SWP_NOSIZE | SWP_NOACTIVATE,
+                        let _ = PostMessageW(
+                            Some(owner),
+                            moved_msg,
+                            WPARAM(index),
+                            LPARAM(packed as isize),
                         );
                     }
                 }
-                LRESULT(0)
             }
-            WM_RBUTTONUP => {
-                let mut cursor = POINT::default();
+            LRESULT(0)
+        }
+        WM_CAPTURECHANGED => {
+            let drag = state_rc.borrow_mut().drag.take();
+            if let Some(drag) = drag
+                && drag.active
+            {
                 unsafe {
-                    let _ = GetCursorPos(&mut cursor);
-                }
-                let packed =
-                    ((cursor.y as i16 as u16 as usize) << 16) | (cursor.x as i16 as u16 as usize);
-                unsafe {
-                    let _ = PostMessageW(
-                        Some(state.owner),
-                        state.context_msg,
-                        WPARAM(state.index),
-                        LPARAM(packed as isize),
+                    let _ = SetWindowPos(
+                        hwnd,
+                        Some(HWND_BOTTOM),
+                        drag.start_rect.left,
+                        drag.start_rect.top,
+                        0,
+                        0,
+                        SWP_NOSIZE | SWP_NOACTIVATE,
                     );
                 }
-                LRESULT(0)
             }
-            _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+            LRESULT(0)
         }
-    };
-    std::mem::forget(state_rc);
-    result
+        WM_RBUTTONUP => {
+            let (owner, context_msg, index) = {
+                let st = state_rc.borrow();
+                (st.owner, st.context_msg, st.index)
+            };
+            let mut cursor = POINT::default();
+            unsafe {
+                let _ = GetCursorPos(&mut cursor);
+            }
+            let packed =
+                ((cursor.y as i16 as u16 as usize) << 16) | (cursor.x as i16 as u16 as usize);
+            unsafe {
+                let _ = PostMessageW(
+                    Some(owner),
+                    context_msg,
+                    WPARAM(index),
+                    LPARAM(packed as isize),
+                );
+            }
+            LRESULT(0)
+        }
+        _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
 }
