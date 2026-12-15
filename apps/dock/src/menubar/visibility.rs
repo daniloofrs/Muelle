@@ -753,11 +753,7 @@ impl MenuBar {
         if let Some(monitor) = &self.accessories {
             monitor.set_visible(on_screen && !hidden);
         }
-        let bar_shown = self.visible && !hidden;
-        self.sync_monitor(bar_shown);
-        let has_input = self.look.as_ref().is_some_and(|look| look.input.is_some())
-            || muelle_shell::keyboard::has_multiple_layouts();
-        self.sync_input_timer(bar_shown, has_input);
+        self.sync_monitor_state();
         if !on_screen {
             self.stop_battery_sampler();
             self.cancel_panel_close();

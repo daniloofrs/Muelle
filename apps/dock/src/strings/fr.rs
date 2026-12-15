@@ -149,4 +149,12 @@ pub(super) const TEXT: Strings = Strings {
     notifications_clear_all: "Tout effacer",
     notifications_empty: "Aucune notification",
     notifications_now: "à l’instant",
+    widget_small: "Petit (1×1)",
+    widget_medium: "Moyen (2×1)",
+    widget_lock: "Verrouiller les widgets",
+    widget_unlock: "Déverrouiller les widgets",
+    widget_remove: "Supprimer le widget",
+    widget_settings: "Réglages des widgets…",
+    widget_no_media: "À l’arrêt",
+    widget_loading: "Chargement…",
 };

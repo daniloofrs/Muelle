@@ -506,7 +506,9 @@ impl MenuBar {
             self.mirrors.push(bar);
         }
         // The name dims on the other displays only while there are some.
-        self.refresh(gfx)
+        self.refresh(gfx)?;
+        self.sync_monitor_state();
+        Ok(())
     }
 
     /// The display of the window in front changed: the app name dims on
@@ -705,6 +707,7 @@ impl MenuBar {
             self.lend(index, action)?
         };
         self.close_other_panels(gfx, hwnd)?;
+        self.sync_monitor_state();
         Ok(Some(result))
     }
 

@@ -145,4 +145,12 @@ pub(super) const TEXT: Strings = Strings {
     notifications_clear_all: "全部清除",
     notifications_empty: "暂无通知",
     notifications_now: "现在",
+    widget_small: "小号 (1×1)",
+    widget_medium: "中号 (2×1)",
+    widget_lock: "锁定小组件",
+    widget_unlock: "解锁小组件",
+    widget_remove: "移除小组件",
+    widget_settings: "小组件设置…",
+    widget_no_media: "未在播放",
+    widget_loading: "加载中…",
 };

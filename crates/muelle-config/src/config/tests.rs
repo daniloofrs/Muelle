@@ -664,3 +664,63 @@ fn menu_bar_custom_notifications_default_and_roundtrip() -> Result<(), serde_jso
     }
     Ok(())
 }
+
+#[test]
+fn desktop_widgets_default_roundtrip_and_sanitization() -> Result<(), serde_json::Error> {
+    let from_empty: Config = serde_json::from_str("{}")?;
+    assert!(from_empty.desktop_widgets);
+    assert_eq!(from_empty.desktop_widgets_style, DesktopWidgetStyle::Auto);
+    assert!(!from_empty.desktop_widgets_locked);
+    assert_eq!(from_empty.desktop_widgets_items.len(), 5);
+    assert_eq!(
+        from_empty.desktop_widgets_items[0].kind,
+        DesktopWidgetKind::Clock
+    );
+    assert_eq!(
+        from_empty.desktop_widgets_items[2].size,
+        DesktopWidgetSize::Medium
+    );
+
+    let custom: Config = serde_json::from_value(serde_json::json!({
+        "desktopWidgets": false,
+        "desktopWidgetsStyle": "color",
+        "desktopWidgetsLocked": true,
+        "desktopWidgetsItems": [
+            { "id": "", "kind": "media", "size": "medium", "monitor": 1, "col": -2, "row": -3 },
+            { "id": "dup", "kind": "clock", "size": "small", "monitor": 0, "col": 0, "row": 1 },
+            { "id": "DUP", "kind": "calendar", "size": "small", "monitor": 0, "col": 1, "row": 1 }
+        ]
+    }))?;
+    let sanitized = custom.sanitized();
+    assert!(!sanitized.desktop_widgets);
+    assert_eq!(sanitized.desktop_widgets_style, DesktopWidgetStyle::Color);
+    assert!(sanitized.desktop_widgets_locked);
+    assert_eq!(sanitized.desktop_widgets_items.len(), 3);
+    assert_eq!(sanitized.desktop_widgets_items[0].row, 0);
+    assert!(!sanitized.desktop_widgets_items[0].id.is_empty());
+    assert_ne!(
+        sanitized.desktop_widgets_items[1].id.to_ascii_lowercase(),
+        sanitized.desktop_widgets_items[2].id.to_ascii_lowercase()
+    );
+
+    let serialized = serde_json::to_string(&sanitized)?;
+    let roundtrip: Config = serde_json::from_str(&serialized)?;
+    assert_eq!(roundtrip, sanitized);
+    Ok(())
+}
+
+#[test]
+fn update_source_defaults_to_fork_and_roundtrips() -> Result<(), serde_json::Error> {
+    let from_empty: Config = serde_json::from_str("{}")?;
+    assert_eq!(from_empty.update_source, UpdateSource::Fork);
+    assert_eq!(Config::default().update_source, UpdateSource::Fork);
+
+    let upstream: Config = serde_json::from_str(r#"{"updateSource":"upstream"}"#)?;
+    assert_eq!(upstream.update_source, UpdateSource::Upstream);
+    let roundtrip_upstream: Config = serde_json::from_str(&serde_json::to_string(&upstream)?)?;
+    assert_eq!(roundtrip_upstream.update_source, UpdateSource::Upstream);
+
+    let unknown: Config = serde_json::from_str(r#"{"updateSource":"future-source"}"#)?;
+    assert_eq!(unknown.update_source, UpdateSource::Fork);
+    Ok(())
+}

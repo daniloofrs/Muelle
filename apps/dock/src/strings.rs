@@ -161,6 +161,14 @@ pub struct Strings {
     pub notifications_clear_all: &'static str,
     pub notifications_empty: &'static str,
     pub notifications_now: &'static str,
+    pub widget_small: &'static str,
+    pub widget_medium: &'static str,
+    pub widget_lock: &'static str,
+    pub widget_unlock: &'static str,
+    pub widget_remove: &'static str,
+    pub widget_settings: &'static str,
+    pub widget_no_media: &'static str,
+    pub widget_loading: &'static str,
 }
 
 /// 0 = not chosen yet (follow Windows). Nonzero values identify static catalogs.

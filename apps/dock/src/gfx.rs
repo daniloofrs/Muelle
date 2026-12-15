@@ -259,7 +259,7 @@ impl Gfx {
 
     /// Creates a `width` × `height` pixel surface, draws on it, and returns it
     /// as a brush for a visual.
-    fn draw(
+    pub(crate) fn draw(
         &self,
         width: u32,
         height: u32,
@@ -267,6 +267,22 @@ impl Gfx {
     ) -> Result<CompositionSurfaceBrush> {
         let surface = self.draw_surface(width, height, paint)?;
         Ok(self.compositor.CreateSurfaceBrushWithSurface(&surface)?)
+    }
+
+    pub(crate) fn dwrite(&self) -> &IDWriteFactory {
+        &self.dwrite
+    }
+
+    pub(crate) fn text_font_family(&self) -> windows::core::PCWSTR {
+        text_font(&self.dwrite)
+    }
+
+    pub(crate) fn draw_bitmap_in(
+        dc: &ID2D1DeviceContext,
+        image: &IconImage,
+        dest: D2D_RECT_F,
+    ) -> Result<()> {
+        draw_image_in(dc, image, dest, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC)
     }
 
     fn draw_surface(
@@ -1949,7 +1965,12 @@ const BATTERY_CHARGING_COLOR: D2D1_COLOR_F = rgb(0.20, 0.78, 0.35, 1.0);
 const BATTERY_CRITICAL_COLOR: D2D1_COLOR_F = rgb(1.0, 0.27, 0.23, 1.0);
 const BATTERY_SAVER_COLOR: D2D1_COLOR_F = rgb(0.98, 0.60, 0.0, 1.0);
 
-fn battery_fill_color(percent: u8, charging: bool, saver: bool, ink: Ink) -> D2D1_COLOR_F {
+pub(crate) fn battery_fill_color(
+    percent: u8,
+    charging: bool,
+    saver: bool,
+    ink: Ink,
+) -> D2D1_COLOR_F {
     if charging {
         BATTERY_CHARGING_COLOR
     } else if percent <= BATTERY_CRITICAL_PERCENT {

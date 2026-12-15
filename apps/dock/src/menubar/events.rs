@@ -1101,11 +1101,28 @@ impl MenuBar {
         self.apply_look(gfx, look)
     }
 
-    /// Samples only while the monitor is on and the bar shows; a hidden or
-    /// auto-hidden bar costs nothing (issue #64).
-    pub(super) fn sync_monitor(&mut self, shown: bool) {
+    /// Samples only while the monitor is on and at least one bar (primary or
+    /// mirror) shows; when all bars are hidden it costs nothing (issue #64).
+    pub fn sync_monitor_state(&mut self) {
+        if self.mirror.is_some() {
+            return;
+        }
+        let primary_shown = self.shown();
+        let any_mirror_shown = self.mirrors.iter().any(MenuBar::shown);
+        self.sync_monitor(primary_shown, any_mirror_shown);
+        let has_input = self.look.as_ref().is_some_and(|look| look.input.is_some())
+            || muelle_shell::keyboard::has_multiple_layouts();
+        self.sync_input_timer(primary_shown || any_mirror_shown, has_input);
+    }
+
+    pub(super) fn sync_monitor(&mut self, primary_shown: bool, any_mirror_shown: bool) {
         // A copy shows the primary bar's readings.
-        let wanted = self.widgets.system_monitor && shown && self.mirror.is_none();
+        let wanted = should_sample_monitor(
+            self.widgets.system_monitor,
+            self.mirror.is_some(),
+            primary_shown,
+            any_mirror_shown,
+        );
         if wanted == self.monitor.is_some() {
             return;
         }
@@ -1518,6 +1535,54 @@ impl MenuBar {
             );
         self.cue = Some((act, x));
     }
+
+    pub fn widget_media(&self) -> Option<crate::desktop_widgets::render::WidgetMedia> {
+        let track = self
+            .media
+            .as_ref()
+            .and_then(media::Watch::snapshot)
+            .or_else(|| self.look.as_ref().and_then(|l| l.track.clone()))?;
+        Some(crate::desktop_widgets::render::WidgetMedia {
+            title: track.title,
+            artist: track.artist,
+            playing: track.playing,
+            cover: track.artwork.as_deref().cloned(),
+        })
+    }
+
+    pub fn widget_accessories(&self) -> Vec<crate::desktop_widgets::render::WidgetAccessory> {
+        let Some(monitor) = &self.accessories else {
+            return Vec::new();
+        };
+        monitor
+            .snapshot()
+            .devices
+            .iter()
+            .map(|dev| crate::desktop_widgets::render::WidgetAccessory {
+                name: dev.name.clone(),
+                percent: dev.percent,
+                kind: match dev.kind {
+                    muelle_shell::accessories::Kind::Mouse => "🖱",
+                    muelle_shell::accessories::Kind::Headset => "🎧",
+                },
+            })
+            .collect()
+    }
+
+    pub fn widget_monitor_reading(&self) -> Option<muelle_shell::monitor::Reading> {
+        self.monitor.as_ref().map(|_| self.monitor_reading)
+    }
+
+    pub fn media_control(&self, control: MediaControl) -> bool {
+        let Some(media) = &self.media else {
+            return false;
+        };
+        let Some(track) = media.snapshot() else {
+            return false;
+        };
+        media.send(&track, control);
+        true
+    }
 }
 
 /// How much longer a track its player no longer reports stays shown, after
@@ -1528,13 +1593,22 @@ pub(super) fn track_gap_left(gone_for: Duration) -> Option<Duration> {
         .filter(|left| !left.is_zero())
 }
 
+fn should_sample_monitor(
+    system_monitor: bool,
+    is_mirror: bool,
+    primary_shown: bool,
+    any_mirror_shown: bool,
+) -> bool {
+    system_monitor && !is_mirror && (primary_shown || any_mirror_shown)
+}
+
 fn should_poll_input(shown: bool, is_mirror: bool, has_indicator: bool) -> bool {
     shown && !is_mirror && has_indicator
 }
 
 #[cfg(test)]
 mod input_timer_tests {
-    use super::should_poll_input;
+    use super::{should_poll_input, should_sample_monitor};
 
     #[test]
     fn polls_only_on_visible_primary_bar_when_language_indicator_is_shown() {
@@ -1545,5 +1619,14 @@ mod input_timer_tests {
         // Hidden / auto-hidden / fullscreen bar and secondary-display mirrors do not poll.
         assert!(!should_poll_input(false, false, true));
         assert!(!should_poll_input(true, true, true));
+    }
+
+    #[test]
+    fn samples_monitor_when_primary_or_any_mirror_is_shown() {
+        assert!(should_sample_monitor(true, false, true, false));
+        assert!(should_sample_monitor(true, false, false, true));
+        assert!(!should_sample_monitor(true, false, false, false));
+        assert!(!should_sample_monitor(false, false, true, true));
+        assert!(!should_sample_monitor(true, true, true, true));
     }
 }

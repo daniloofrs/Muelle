@@ -360,6 +360,8 @@ pub fn run() -> Result<()> {
             notification_watch: None,
             toast_suppressor: None,
             notification_banners: None,
+            desktop_widgets: crate::desktop_widgets::DesktopWidgets::default(),
+            widget_sys_sampler: muelle_shell::monitor::Sampler::default(),
             dock_mirrors: Vec::new(),
             desktop_corner: None,
             edge_watch: None,
@@ -437,6 +439,7 @@ pub fn run() -> Result<()> {
             muelle_shell::log::line(&format!("inicio: primer fotograma del Dock: {error:#}"));
             app.start_menu_bar()?;
         }
+        app.sync_desktop_widgets_setting();
 
         // The shell notifies this window when a window is created, closed,
         // activated, or requests attention.

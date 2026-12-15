@@ -462,9 +462,12 @@ pub fn menu_bar_progress_tick() {
 }
 
 pub fn menu_bar_monitor_tick() {
-    with_app("monitor del sistema", |app| match &mut app.menubar {
-        Some(bar) => bar.monitor_tick(&app.gfx),
-        None => Ok(()),
+    with_app("monitor del sistema", |app| {
+        if let Some(bar) = &mut app.menubar {
+            bar.monitor_tick(&app.gfx)?;
+        }
+        app.refresh_desktop_widgets(Some(&[muelle_config::DesktopWidgetKind::System]));
+        Ok(())
     });
 }
 
@@ -483,16 +486,22 @@ pub fn menu_bar_seconds_tick() {
 }
 
 pub fn menu_bar_media_changed() {
-    with_app("reproducción", |app| match &mut app.menubar {
-        Some(bar) => bar.media_changed(&app.gfx),
-        None => Ok(()),
+    with_app("reproducción", |app| {
+        if let Some(bar) = &mut app.menubar {
+            bar.media_changed(&app.gfx)?;
+        }
+        app.refresh_desktop_widgets(Some(&[muelle_config::DesktopWidgetKind::Media]));
+        Ok(())
     });
 }
 
 pub fn menu_bar_battery_tick() {
-    with_app("energía de apps", |app| match &mut app.menubar {
-        Some(bar) => bar.battery_tick(&app.gfx),
-        None => Ok(()),
+    with_app("energía de apps", |app| {
+        if let Some(bar) = &mut app.menubar {
+            bar.battery_tick(&app.gfx)?;
+        }
+        app.refresh_desktop_widgets(Some(&[muelle_config::DesktopWidgetKind::Battery]));
+        Ok(())
     });
 }
 pub fn menu_bar_music_levels_changed() {
@@ -625,9 +634,12 @@ pub fn menu_bar_bluetooth_devices_changed() {
 }
 
 pub fn menu_bar_accessories_changed() {
-    with_app("accesorios", |app| match &mut app.menubar {
-        Some(bar) => bar.accessories_changed(&app.gfx),
-        None => Ok(()),
+    with_app("accesorios", |app| {
+        if let Some(bar) = &mut app.menubar {
+            bar.accessories_changed(&app.gfx)?;
+        }
+        app.refresh_desktop_widgets(Some(&[muelle_config::DesktopWidgetKind::Battery]));
+        Ok(())
     });
 }
 
@@ -906,6 +918,10 @@ pub fn menu_bar_tick() {
             bar.tick(&app.gfx)?;
         }
         app.take_bar_cue();
+        app.refresh_desktop_widgets(Some(&[
+            muelle_config::DesktopWidgetKind::Clock,
+            muelle_config::DesktopWidgetKind::Calendar,
+        ]));
         Ok(())
     });
 }
@@ -1158,7 +1174,23 @@ pub(super) unsafe extern "system" fn wndproc(
         super::weather::EVENT => with_app_then("tarjeta del Dock", |app| {
             app.card_event(HWND(l.0 as *mut _), w.0)
         }),
-        WM_TIMER if w.0 == super::CLOCK_TIMER => with_app("reloj del Dock", App::clock_tick),
+        WM_TIMER if w.0 == super::CLOCK_TIMER => with_app("reloj del Dock", |app| {
+            app.clock_tick()?;
+            app.refresh_desktop_widgets(Some(&[
+                muelle_config::DesktopWidgetKind::Clock,
+                muelle_config::DesktopWidgetKind::Calendar,
+            ]));
+            Ok(())
+        }),
+        WM_TIMER if w.0 == super::WIDGET_SYS_TIMER => {
+            with_app("widgets de sistema", |app| {
+                app.refresh_desktop_widgets(Some(&[
+                    muelle_config::DesktopWidgetKind::System,
+                    muelle_config::DesktopWidgetKind::Battery,
+                ]));
+                Ok(())
+            });
+        }
         WM_TIMER if w.0 == super::weather::TIMER => {
             with_app("actualización del clima", App::weather_tick)
         }
@@ -1250,6 +1282,7 @@ pub(super) unsafe extern "system" fn wndproc(
                     }
                     app.update_fullscreen()?;
                     app.repair_taskbar()?;
+                    app.sync_desktop_widgets_setting();
                     app.power_moment();
                     Ok(())
                 }),
@@ -1323,6 +1356,71 @@ pub(super) unsafe extern "system" fn wndproc(
             }
             Ok(())
         }),
+        super::WIDGET_MOVED => with_app("mover widget", |app| {
+            let index = w.0;
+            let raw = l.0 as u32;
+            let center = POINT {
+                x: (raw & 0xFFFF) as i16 as i32,
+                y: ((raw >> 16) & 0xFFFF) as i16 as i32,
+            };
+            if let Some(id) = app.desktop_widgets.widget_id_at(index).map(str::to_owned)
+                && let Some(pos) = app
+                    .config
+                    .desktop_widgets_items
+                    .iter()
+                    .position(|item| item.id == id)
+            {
+                let size = app.config.desktop_widgets_items[pos].size;
+                let monitors: Vec<(windows::Win32::Foundation::RECT, f32)> =
+                    muelle_shell::system::monitors()
+                        .into_iter()
+                        .map(|m| (m.screen, m.scale))
+                        .collect();
+                let resolved = crate::desktop_widgets::grid::resolve_layout(
+                    &app.config.desktop_widgets_items,
+                    &monitors,
+                );
+                let occupied: Vec<_> = resolved
+                    .iter()
+                    .filter(|r| r.id != id)
+                    .map(|r| (r.monitor, r.col, r.row, r.size))
+                    .collect();
+                let (monitor, col, row) =
+                    crate::desktop_widgets::grid::snap_to_grid(center, size, &monitors, &occupied);
+                app.config.desktop_widgets_items[pos].monitor = monitor;
+                app.config.desktop_widgets_items[pos].col = col;
+                app.config.desktop_widgets_items[pos].row = row;
+                if let Ok(val) = serde_json::to_value(&app.config.desktop_widgets_items) {
+                    let patch =
+                        serde_json::Map::from_iter([("desktopWidgetsItems".to_owned(), val)]);
+                    let _ =
+                        muelle_config::update_preferences(&muelle_config::default_path(), patch);
+                }
+                app.sync_desktop_widgets_setting();
+            }
+            Ok(())
+        }),
+        super::WIDGET_MEDIA_ACTION => with_app("media widget", |app| {
+            let Some(action) = crate::desktop_widgets::MediaAction::from_wparam(w.0) else {
+                return Ok(());
+            };
+            let control = match action {
+                crate::desktop_widgets::MediaAction::Prev => crate::media::Control::Previous,
+                crate::desktop_widgets::MediaAction::PlayPause => crate::media::Control::PlayPause,
+                crate::desktop_widgets::MediaAction::Next => crate::media::Control::Next,
+            };
+            if !app
+                .menubar
+                .as_ref()
+                .is_some_and(|bar| bar.media_control(control))
+            {
+                send_media_key_fallback(action);
+            }
+            Ok(())
+        }),
+        super::WIDGET_CONTEXT_MENU => {
+            handle_widget_context_menu(w.0, l.0);
+        }
         crate::overlays::OVERLAYS_CHANGED => {
             with_app("insignias de apps", |app| {
                 app.sync_badge_visuals()?;
@@ -1410,6 +1508,175 @@ pub(super) unsafe extern "system" fn wndproc(
         _ => return unsafe { DefWindowProcW(hwnd, msg, w, l) },
     }
     LRESULT(0)
+}
+
+fn send_media_key_fallback(action: crate::desktop_widgets::MediaAction) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY,
+        VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK,
+    };
+    let vk: VIRTUAL_KEY = match action {
+        crate::desktop_widgets::MediaAction::Prev => VK_MEDIA_PREV_TRACK,
+        crate::desktop_widgets::MediaAction::PlayPause => VK_MEDIA_PLAY_PAUSE,
+        crate::desktop_widgets::MediaAction::Next => VK_MEDIA_NEXT_TRACK,
+    };
+    let inputs = [
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: vk,
+                    ..Default::default()
+                },
+            },
+        },
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: vk,
+                    dwFlags: KEYEVENTF_KEYUP,
+                    ..Default::default()
+                },
+            },
+        },
+    ];
+    unsafe {
+        let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+    }
+}
+
+fn handle_widget_context_menu(index: usize, packed_point: isize) {
+    const CMD_SMALL: u32 = 1;
+    const CMD_MEDIUM: u32 = 2;
+    const CMD_LOCK: u32 = 3;
+    const CMD_REMOVE: u32 = 4;
+    const CMD_SETTINGS: u32 = 5;
+
+    let raw = packed_point as u32;
+    let anchor = POINT {
+        x: (raw & 0xFFFF) as i16 as i32,
+        y: ((raw >> 16) & 0xFFFF) as i16 as i32,
+    };
+
+    let ctx = with_app_value("menu de widget", |app| {
+        let Some(id) = app.desktop_widgets.widget_id_at(index).map(str::to_owned) else {
+            return Ok(None);
+        };
+        let Some(size) = app
+            .config
+            .desktop_widgets_items
+            .iter()
+            .find(|it| it.id == id)
+            .map(|it| it.size)
+        else {
+            return Ok(None);
+        };
+        app.menu_open = true;
+        app.suspend_companion();
+        Ok(Some((
+            app.gfx.clone(),
+            id,
+            size,
+            app.config.desktop_widgets_locked,
+            crate::appearance::current(),
+        )))
+    });
+
+    let Some((gfx, id, size, locked, look)) = ctx else {
+        return;
+    };
+
+    let strings = crate::strings::text();
+    let items = [
+        crate::menu::MenuItem::Action {
+            command: CMD_SMALL,
+            label: strings.widget_small.to_owned(),
+            checked: size == muelle_config::DesktopWidgetSize::Small,
+            enabled: true,
+            icon: None,
+        },
+        crate::menu::MenuItem::Action {
+            command: CMD_MEDIUM,
+            label: strings.widget_medium.to_owned(),
+            checked: size == muelle_config::DesktopWidgetSize::Medium,
+            enabled: true,
+            icon: None,
+        },
+        crate::menu::MenuItem::Separator,
+        crate::menu::MenuItem::Action {
+            command: CMD_LOCK,
+            label: if locked {
+                strings.widget_unlock.to_owned()
+            } else {
+                strings.widget_lock.to_owned()
+            },
+            checked: locked,
+            enabled: true,
+            icon: None,
+        },
+        crate::menu::MenuItem::action(CMD_REMOVE, strings.widget_remove),
+        crate::menu::MenuItem::Separator,
+        crate::menu::MenuItem::action(CMD_SETTINGS, strings.widget_settings),
+    ];
+
+    let chosen = crate::menu::show_below(&gfx, main_window(), &items, anchor, look);
+    with_app("fechar menu de widget", App::after_menu);
+
+    let Some(cmd) = chosen else {
+        return;
+    };
+
+    if cmd == CMD_SETTINGS {
+        super::menus::run_outside(super::Outside::OpenSettings {
+            page: crate::shell_work::SettingsPage::Any,
+            point: anchor,
+        });
+        return;
+    }
+
+    with_app("atualizar widget", |app| {
+        let mut patch = serde_json::Map::new();
+        match cmd {
+            CMD_SMALL | CMD_MEDIUM => {
+                let next_size = if cmd == CMD_SMALL {
+                    muelle_config::DesktopWidgetSize::Small
+                } else {
+                    muelle_config::DesktopWidgetSize::Medium
+                };
+                if let Some(item) = app
+                    .config
+                    .desktop_widgets_items
+                    .iter_mut()
+                    .find(|it| it.id == id)
+                {
+                    item.size = next_size;
+                    if let Ok(val) = serde_json::to_value(&app.config.desktop_widgets_items) {
+                        patch.insert("desktopWidgetsItems".to_owned(), val);
+                    }
+                }
+            }
+            CMD_LOCK => {
+                app.config.desktop_widgets_locked = !app.config.desktop_widgets_locked;
+                patch.insert(
+                    "desktopWidgetsLocked".to_owned(),
+                    serde_json::Value::Bool(app.config.desktop_widgets_locked),
+                );
+            }
+            CMD_REMOVE => {
+                app.config.desktop_widgets_items.retain(|it| it.id != id);
+                if let Ok(val) = serde_json::to_value(&app.config.desktop_widgets_items) {
+                    patch.insert("desktopWidgetsItems".to_owned(), val);
+                }
+            }
+            _ => {}
+        }
+        if !patch.is_empty() {
+            let _ = muelle_config::update_preferences(&muelle_config::default_path(), patch);
+            app.sync_desktop_widgets_setting();
+        }
+        Ok(())
+    });
 }
 
 #[cfg(test)]

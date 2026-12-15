@@ -1821,3 +1821,67 @@ test("sliders render the tactile pill track, ticks, vertical handle, and safe ed
     assert.ok(html.includes('<output class="slider-value" aria-hidden="true">8</output>'));
   } finally { cleanupSearch(); }
 });
+
+test("desktop widgets card toggles, switches style, adds, resizes, and removes widgets", async () => {
+  const view = fixture("appearance", {
+    desktopWidgets: true,
+    desktopWidgetsStyle: "auto",
+    desktopWidgetsLocked: false,
+    desktopWidgetsItems: [
+      { id: "clock-1", kind: "clock", size: "small", monitor: 0, col: -2, row: 0 },
+    ],
+  });
+  const cleanup = await view.mount();
+  try {
+    view.change(texts.en.desktopWidgetsStyle, "color");
+    view.fire(32); await settle();
+    assert.deepEqual(view.calls.at(-1), { desktopWidgetsStyle: "color" });
+
+    view.change("Clock clock-1", "medium");
+    view.fire(32); await settle();
+    assert.equal(view.calls.at(-1).desktopWidgetsItems[0].size, "medium");
+
+    const addMedia = [...elements(view.body())].find(
+      (node) => node.type === "button" && String(node.props.children).includes(texts.en.desktopWidgetMedia),
+    );
+    assert.ok(addMedia);
+    addMedia.props.onClick();
+    view.fire(32); await settle();
+    assert.equal(view.calls.at(-1).desktopWidgetsItems.length, 2);
+    assert.equal(view.calls.at(-1).desktopWidgetsItems[1].kind, "media");
+
+    const removeButtons = [...elements(view.body())].filter(
+      (node) => node.type === "button" && node.props.children === texts.en.desktopWidgetRemove,
+    );
+    assert.equal(removeButtons.length, 2);
+    removeButtons[0].props.onClick();
+    view.fire(32); await settle();
+    assert.equal(view.calls.at(-1).desktopWidgetsItems.length, 1);
+
+    view.change(texts.en.desktopWidgets, false);
+    view.fire(32); await settle();
+    assert.deepEqual(view.calls.at(-1), { desktopWidgets: false });
+  } finally { cleanup(); }
+});
+
+test("update source switches between fork and upstream and shows Danilo fork signature", async () => {
+  const view = fixture("system", { checkUpdates: false, updateSource: "fork" });
+  const cleanup = await view.mount();
+  try {
+    const html = renderToStaticMarkup(view.body());
+    assert.ok(html.includes(texts.en.forkSignature));
+    assert.ok(html.includes(texts.en.forkAboutTitle));
+    assert.ok(html.includes(texts.en.forkAboutRepo));
+    assert.ok(html.includes(texts.en.forkAboutUpstream));
+
+    const selector = [...elements(view.body())].find(
+      (node) => node.props.label === texts.en.updateSource && typeof node.props.onChange === "function",
+    );
+    assert.ok(selector);
+    assert.equal(selector.props.value, "fork");
+
+    view.change(texts.en.updateSource, "upstream");
+    view.fire(32); await settle();
+    assert.deepEqual(view.calls.at(-1), { updateSource: "upstream" });
+  } finally { cleanup(); }
+});

@@ -47,6 +47,16 @@ pub enum VolumeOsdPosition {
     BottomRight,
 }
 
+/// Where Settings checks for Muelle updates.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UpdateSource {
+    Upstream,
+    #[default]
+    #[serde(other)]
+    Fork,
+}
+
 /// Screen corner where custom macOS-style notification banners appear.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -65,6 +75,101 @@ pub enum NotificationMonitor {
     #[default]
     Focused,
     Primary,
+}
+
+/// Built-in macOS-style desktop widget categories.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DesktopWidgetKind {
+    Clock,
+    Calendar,
+    Weather,
+    Battery,
+    System,
+    Media,
+}
+
+/// Desktop widget grid size (`Small` = 1×1, `Medium` = 2×1).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DesktopWidgetSize {
+    #[default]
+    Small,
+    Medium,
+}
+
+/// Visual focus behavior for desktop widgets.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DesktopWidgetStyle {
+    /// Colorful when desktop is focused, softly dimmed monochrome glass when an app window is focused.
+    #[default]
+    Auto,
+    /// Always keep full-color accents regardless of window focus.
+    Color,
+}
+
+/// Saved placement and kind of a single desktop widget.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopWidgetPlacement {
+    pub id: String,
+    pub kind: DesktopWidgetKind,
+    #[serde(default)]
+    pub size: DesktopWidgetSize,
+    #[serde(default)]
+    pub monitor: usize,
+    #[serde(default)]
+    pub col: i32,
+    #[serde(default)]
+    pub row: i32,
+}
+
+const MAX_DESKTOP_WIDGETS: usize = 24;
+
+fn default_desktop_widgets_items() -> Vec<DesktopWidgetPlacement> {
+    vec![
+        DesktopWidgetPlacement {
+            id: "clock-1".to_owned(),
+            kind: DesktopWidgetKind::Clock,
+            size: DesktopWidgetSize::Small,
+            monitor: 0,
+            col: -2,
+            row: 0,
+        },
+        DesktopWidgetPlacement {
+            id: "calendar-1".to_owned(),
+            kind: DesktopWidgetKind::Calendar,
+            size: DesktopWidgetSize::Small,
+            monitor: 0,
+            col: -1,
+            row: 0,
+        },
+        DesktopWidgetPlacement {
+            id: "weather-1".to_owned(),
+            kind: DesktopWidgetKind::Weather,
+            size: DesktopWidgetSize::Medium,
+            monitor: 0,
+            col: -2,
+            row: 1,
+        },
+        DesktopWidgetPlacement {
+            id: "system-1".to_owned(),
+            kind: DesktopWidgetKind::System,
+            size: DesktopWidgetSize::Small,
+            monitor: 0,
+            col: -2,
+            row: 2,
+        },
+        DesktopWidgetPlacement {
+            id: "battery-1".to_owned(),
+            kind: DesktopWidgetKind::Battery,
+            size: DesktopWidgetSize::Small,
+            monitor: 0,
+            col: -1,
+            row: 2,
+        },
+    ]
 }
 
 /// User settings. Missing fields use their default values, so adding fields
@@ -318,6 +423,9 @@ pub struct Config {
     /// With `check_updates`: once a day, while the user is away from the
     /// computer, new versions are downloaded and installed without asking.
     pub auto_update: bool,
+    /// Where updates are fetched from: Danilo's fork (`Fork`, default) or the
+    /// official upstream repository (`Upstream`).
+    pub update_source: UpdateSource,
     pub language: Language,
     /// The look of the dock, the menu bar and their menus and panels.
     /// `Auto` (the default) follows Windows' light or dark mode.
@@ -334,6 +442,14 @@ pub struct Config {
     pub pinned_folders: Vec<PinnedFolder>,
     /// The search window, opened by its shortcut or the menu bar's button.
     pub search: SearchConfig,
+    /// Show macOS-style Liquid Glass widgets directly on the desktop behind windows.
+    pub desktop_widgets: bool,
+    /// Color/focus behavior for desktop widgets (`auto` dims when an app is focused; `color` stays vibrant).
+    pub desktop_widgets_style: DesktopWidgetStyle,
+    /// Prevent dragging desktop widgets to new grid cells.
+    pub desktop_widgets_locked: bool,
+    /// Active desktop widgets and their monitor/grid coordinates.
+    pub desktop_widgets_items: Vec<DesktopWidgetPlacement>,
     // Retired switches, whose saved values are ignored: the attention
     // indicator follows Windows' own "Show badges on taskbar apps"; icons
     // always bounce for attention; window previews always have a close
@@ -498,6 +614,34 @@ impl Config {
                     loc.latitude_e2 == city.latitude_e2 && loc.longitude_e2 == city.longitude_e2
                 })
         });
+        let mut seen_widget_ids = std::collections::HashSet::new();
+        let mut next_fallback_id = 1usize;
+        self.desktop_widgets_items = self
+            .desktop_widgets_items
+            .into_iter()
+            .take(MAX_DESKTOP_WIDGETS)
+            .map(|mut item| {
+                item.row = item.row.max(0);
+                let trimmed = item.id.trim().to_owned();
+                let valid = !trimmed.is_empty()
+                    && trimmed.len() <= 64
+                    && !trimmed.chars().any(char::is_control)
+                    && seen_widget_ids.insert(trimmed.to_ascii_lowercase());
+                if valid {
+                    item.id = trimmed;
+                } else {
+                    loop {
+                        let candidate = format!("widget-{next_fallback_id}");
+                        next_fallback_id += 1;
+                        if seen_widget_ids.insert(candidate.clone()) {
+                            item.id = candidate;
+                            break;
+                        }
+                    }
+                }
+                item
+            })
+            .collect();
         self
     }
 
@@ -633,12 +777,17 @@ impl Default for Config {
             mascot_break_reminder: false,
             check_updates: true,
             auto_update: true,
+            update_source: UpdateSource::Fork,
             language: Language::Auto,
             appearance: Appearance::Auto,
             menu_bar_appearance: None,
             shortcuts_folder: None,
             pinned_folders: Vec::new(),
             search: SearchConfig::default(),
+            desktop_widgets: true,
+            desktop_widgets_style: DesktopWidgetStyle::Auto,
+            desktop_widgets_locked: false,
+            desktop_widgets_items: default_desktop_widgets_items(),
         }
     }
 }

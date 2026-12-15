@@ -45,6 +45,7 @@ impl App {
         if let Some(popup) = &self.weather.popup {
             popup.refresh_backdrops(&self.gfx)?;
         }
+        self.desktop_widgets.refresh_backdrops(&self.gfx);
         Ok(())
     }
 
@@ -76,6 +77,7 @@ impl App {
         if let Some(popup) = &self.weather.popup {
             popup.refresh_backdrops(&self.gfx)?;
         }
+        self.desktop_widgets.reset_backdrops(&self.gfx);
         Ok(())
     }
 

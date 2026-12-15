@@ -145,4 +145,12 @@ pub(super) const TEXT: Strings = Strings {
     notifications_clear_all: "모두 지우기",
     notifications_empty: "알림 없음",
     notifications_now: "방금",
+    widget_small: "작게 (1×1)",
+    widget_medium: "중간 (2×1)",
+    widget_lock: "위젯 잠금",
+    widget_unlock: "위젯 잠금 해제",
+    widget_remove: "위젯 제거",
+    widget_settings: "위젯 설정…",
+    widget_no_media: "재생 중 아님",
+    widget_loading: "불러오는 중…",
 };

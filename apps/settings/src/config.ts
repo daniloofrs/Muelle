@@ -72,6 +72,17 @@ export type SearchStyle = "spotlight" | "launchpad" | "both";
 export type SearchTheme = "dock" | "windows" | "light" | "dark";
 export type NotificationPosition = "top-right" | "top-left" | "bottom-right" | "bottom-left";
 export type NotificationMonitor = "focused" | "primary";
+export type DesktopWidgetKind = "clock" | "calendar" | "weather" | "battery" | "system" | "media";
+export type DesktopWidgetSize = "small" | "medium";
+export type DesktopWidgetStyle = "auto" | "color";
+export interface DesktopWidgetPlacement {
+  id: string;
+  kind: DesktopWidgetKind;
+  size: DesktopWidgetSize;
+  monitor: number;
+  col: number;
+  row: number;
+}
 export interface SearchKeyword {
   word: string;
   url: string;
@@ -141,6 +152,8 @@ export type VolumeOsdPosition =
   | "top-right"
   | "bottom-left"
   | "bottom-right";
+
+export type UpdateSource = "fork" | "upstream";
 
 export interface Config {
   version: number;
@@ -237,6 +250,14 @@ export interface Config {
   menuBarNotificationPosition?: NotificationPosition;
   /** Which display shows floating custom notification banners. */
   menuBarNotificationMonitor?: NotificationMonitor;
+  /** Show macOS-style Liquid Glass widgets on the desktop behind windows. */
+  desktopWidgets?: boolean;
+  /** Focus dimming style for desktop widgets ("auto" or "color"). */
+  desktopWidgetsStyle?: DesktopWidgetStyle;
+  /** Lock desktop widget positions against accidental dragging. */
+  desktopWidgetsLocked?: boolean;
+  /** Active desktop widgets and their grid coordinates. */
+  desktopWidgetsItems?: DesktopWidgetPlacement[];
   /** Whether the island shows in the menu bar. */
   menuBarIsland?: boolean;
   /** Where the island sits; "auto" keeps each style's own place. */
@@ -281,6 +302,7 @@ export interface Config {
   mascotBreakReminder?: boolean;
   checkUpdates: boolean;
   autoUpdate: boolean;
+  updateSource?: UpdateSource;
   language: Language;
   appearance: Appearance;
   /** The menu bar's own theme; null (or missing) gives it the dock's. */
@@ -358,11 +380,14 @@ export interface UpdateInfo {
 }
 
 /** Resolves to the newer version available, or null when up to date. */
-export const checkUpdate = () => invoke<UpdateInfo | null>("check_update");
+export const checkUpdate = (source?: UpdateSource) =>
+  invoke<UpdateInfo | null>("check_update", source ? { source } : {});
 export const openReleaseNotes = (url: string) =>
   invoke<void>("open_release_notes", { url });
 /** Fixed project URL, opened only when the user asks. */
 export const openRepository = () => invoke<void>("open_repository");
+/** Fixed upstream project URL, opened only when the user asks. */
+export const openUpstreamRepository = () => invoke<void>("open_upstream_repository");
 /** Version, Windows build, displays and settings without location or user name. */
 export const diagnostics = () => invoke<string>("diagnostics");
 /** Applies a pasted report or config.json; pinned and recent apps stay. */

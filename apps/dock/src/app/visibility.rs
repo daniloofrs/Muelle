@@ -735,6 +735,7 @@ impl App {
                 }
             }
             bar.sync_music_meter();
+            bar.sync_monitor_state();
         }
         let needs_recheck = fullscreen_recheck_needed(
             fullscreen,

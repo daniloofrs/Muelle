@@ -120,6 +120,8 @@ input:focus-visible {
 .project-link strong { display: block; font-size: 12px; font-weight: 600; }
 .project-link span span { display: block; margin-top: 3px; font-size: 10.5px; color: var(--text-dim); }
 .sidebar-version { display: flex; justify-content: space-between; padding: 10px 8px 0; font-size: 11px; color: var(--text-dim); }
+.sidebar-signature { padding: 4px 8px 0; font-size: 10.5px; color: var(--text-dim); opacity: 0.85; }
+.fork-links { display: flex; gap: 8px; flex-wrap: wrap; }
 .project-error { margin: 8px; color: var(--text-dim); font-size: 11px; }
 
 .traffic {

@@ -987,6 +987,11 @@ impl App {
         tracker::recover_browser_z_order(&self.windows, foreground);
         self.follow_focus();
         self.update_fullscreen()?;
+        self.desktop_widgets.set_desktop_focused(
+            &self.gfx,
+            is_desktop_focused(foreground),
+            crate::strings::text(),
+        );
         if attention_changed {
             self.sync_badge_visuals()?;
             self.render()?;
@@ -1076,6 +1081,37 @@ impl App {
             None => {}
         }
     }
+}
+
+fn is_desktop_focused(fg: isize) -> bool {
+    use windows::Win32::{
+        Foundation::HWND,
+        System::Threading::GetCurrentProcessId,
+        UI::WindowsAndMessaging::{GetClassNameW, GetWindowThreadProcessId},
+    };
+    if fg == 0 {
+        return true;
+    }
+    let hwnd = HWND(fg as *mut _);
+    let mut pid = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == GetCurrentProcessId() {
+            return true;
+        }
+        let mut buf = [0u16; 64];
+        let len = GetClassNameW(hwnd, &mut buf) as usize;
+        if len > 0 {
+            let class = String::from_utf16_lossy(&buf[..len]);
+            if matches!(
+                class.as_str(),
+                "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+            ) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 #[cfg(test)]

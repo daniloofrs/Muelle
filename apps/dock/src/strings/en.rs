@@ -136,4 +136,12 @@ pub(super) const TEXT: Strings = Strings {
     notifications_clear_all: "Clear All",
     notifications_empty: "No notifications",
     notifications_now: "now",
+    widget_small: "Small (1×1)",
+    widget_medium: "Medium (2×1)",
+    widget_lock: "Lock Widgets",
+    widget_unlock: "Unlock Widgets",
+    widget_remove: "Remove Widget",
+    widget_settings: "Widget Settings…",
+    widget_no_media: "Not Playing",
+    widget_loading: "Loading…",
 };

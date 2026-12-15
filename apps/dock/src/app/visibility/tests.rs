@@ -132,6 +132,8 @@ impl Fixture {
             notification_watch: None,
             toast_suppressor: None,
             notification_banners: None,
+            desktop_widgets: crate::desktop_widgets::DesktopWidgets::default(),
+            widget_sys_sampler: muelle_shell::monitor::Sampler::default(),
             edge_watch: None,
             dock_display: None,
             display_ids: Vec::new(),

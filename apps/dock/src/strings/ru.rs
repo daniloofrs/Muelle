@@ -149,4 +149,12 @@ pub(super) const TEXT: Strings = Strings {
     notifications_clear_all: "Очистить все",
     notifications_empty: "Нет уведомлений",
     notifications_now: "сейчас",
+    widget_small: "Малый (1×1)",
+    widget_medium: "Средний (2×1)",
+    widget_lock: "Закрепить виджеты",
+    widget_unlock: "Открепить виджеты",
+    widget_remove: "Удалить виджет",
+    widget_settings: "Настройки виджетов…",
+    widget_no_media: "Не воспроизводится",
+    widget_loading: "Загрузка…",
 };

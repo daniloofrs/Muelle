@@ -199,6 +199,7 @@ impl App {
                 // selections, other popups and the companion untouched.
                 self.config = config;
                 self.sync_weather();
+                self.refresh_desktop_widgets(Some(&[muelle_config::DesktopWidgetKind::Weather]));
                 return Ok(());
             }
         }
@@ -488,6 +489,7 @@ impl App {
         self.apply_edge_settings();
         self.sync_volume_osd_hook();
         self.sync_notifications_setting();
+        self.sync_desktop_widgets_setting();
     }
 
     /// Installs or tears down the low-level hardware volume key hook according to
@@ -547,6 +549,156 @@ impl App {
             }
             self.notification_banners = None;
         }
+    }
+
+    pub(super) fn build_widget_data_snapshot(
+        &mut self,
+        sample_system: bool,
+    ) -> crate::desktop_widgets::render::WidgetDataSnapshot {
+        use muelle_shell::system;
+        use windows::{Win32::System::SystemInformation::GetLocalTime, core::w};
+        let st = unsafe { GetLocalTime() };
+        let lines = system::clock_lines(w!("ddd d MMM"));
+        let wk_lines = system::clock_lines(w!("ddd"));
+        let mon_lines = system::clock_lines(w!("MMM"));
+
+        let weather = self.weather_forecast().map(|forecast| {
+            let city = self
+                .config
+                .display_weather_city()
+                .map_or_else(String::new, |c| c.label.clone());
+            crate::desktop_widgets::render::build_widget_weather(
+                &city,
+                forecast,
+                self.config.weather_temperature_unit,
+            )
+        });
+
+        let battery = system::battery();
+        let (battery_percent, battery_charging, battery_saver, battery_remaining) = match battery {
+            Some(b) => {
+                let rem = b.remaining_minutes.map(|mins| {
+                    let h = mins / 60;
+                    let m = mins % 60;
+                    if h > 0 {
+                        format!("{h}h {m:02}m")
+                    } else {
+                        format!("{m}m")
+                    }
+                });
+                (Some(b.percent), b.charging, b.saver, rem)
+            }
+            None => (None, false, false, None),
+        };
+
+        let accessories = self
+            .menubar
+            .as_ref()
+            .map(MenuBar::widget_accessories)
+            .unwrap_or_default();
+        let media = self.menubar.as_ref().and_then(MenuBar::widget_media);
+
+        let reading = self
+            .menubar
+            .as_ref()
+            .and_then(MenuBar::widget_monitor_reading)
+            .unwrap_or_else(|| {
+                if sample_system {
+                    self.widget_sys_sampler.sample()
+                } else {
+                    muelle_shell::monitor::Reading::default()
+                }
+            });
+
+        let dark = !crate::appearance::current().light;
+
+        crate::desktop_widgets::render::WidgetDataSnapshot {
+            year: i32::from(st.wYear),
+            month: u32::from(st.wMonth),
+            day: u32::from(st.wDay),
+            hour: u32::from(st.wHour),
+            minute: u32::from(st.wMinute),
+            time_str: lines.time,
+            weekday_str: wk_lines.date.replace('.', ""),
+            weekday_month_str: lines.date.replace('.', ""),
+            month_upper_str: mon_lines.date.replace('.', "").to_uppercase(),
+            full_date_str: system::long_date(),
+            weather,
+            battery_percent,
+            battery_charging,
+            battery_saver,
+            battery_remaining,
+            accessories,
+            cpu_percent: reading.cpu.unwrap_or(0),
+            ram_percent: reading.memory.unwrap_or(0),
+            net_up: reading.up.unwrap_or(0),
+            net_down: reading.down.unwrap_or(0),
+            media,
+            dark,
+            dimmed: false,
+        }
+    }
+
+    pub(super) fn sync_desktop_widgets_setting(&mut self) {
+        if cfg!(test) {
+            return;
+        }
+        let monitors: Vec<(windows::Win32::Foundation::RECT, f32)> =
+            muelle_shell::system::monitors()
+                .into_iter()
+                .map(|m| (m.screen, m.scale))
+                .collect();
+        let need_sample = self.config.desktop_widgets
+            && self
+                .config
+                .desktop_widgets_items
+                .iter()
+                .any(|item| item.kind == muelle_config::DesktopWidgetKind::System);
+        let data = self.build_widget_data_snapshot(need_sample);
+        self.desktop_widgets.sync(
+            &self.gfx,
+            self.input,
+            self.config.desktop_widgets,
+            self.config.desktop_widgets_style,
+            self.config.desktop_widgets_locked,
+            &self.config.desktop_widgets_items,
+            &monitors,
+            data,
+            strings::text(),
+            super::WIDGET_CONTEXT_MENU,
+            super::WIDGET_MOVED,
+            super::WIDGET_MEDIA_ACTION,
+        );
+        self.sync_weather();
+        unsafe {
+            if self.desktop_widgets.needs_system_tick() && !self.config.menu_bar_system_monitor {
+                let _ = windows::Win32::UI::WindowsAndMessaging::SetTimer(
+                    Some(self.input),
+                    super::WIDGET_SYS_TIMER,
+                    2_000,
+                    None,
+                );
+            } else {
+                let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(
+                    Some(self.input),
+                    super::WIDGET_SYS_TIMER,
+                );
+            }
+        }
+    }
+
+    pub(super) fn refresh_desktop_widgets(
+        &mut self,
+        kinds: Option<&[muelle_config::DesktopWidgetKind]>,
+    ) {
+        if cfg!(test) || !self.desktop_widgets.is_enabled() {
+            return;
+        }
+        let sample_sys =
+            kinds.is_none_or(|ks| ks.contains(&muelle_config::DesktopWidgetKind::System));
+        let data = self.build_widget_data_snapshot(sample_sys);
+        self.desktop_widgets
+            .update_data(&self.gfx, data, strings::text(), kinds);
     }
 
     /// Copies of the menu bar on the other displays, when chosen; run again

@@ -17,6 +17,7 @@ import {
   type UsageGrouping, type UsageGauge, type ClockFormat,
   type Language,
   type UpdateInfo,
+  type UpdateSource,
   type WindowsPreferences,
   type WindowPreviews,
   ICON_SIZE,
@@ -30,6 +31,10 @@ import {
   type NotificationMonitor,
   type NotificationPosition,
   type VolumeOsdPosition,
+  type DesktopWidgetKind,
+  type DesktopWidgetPlacement,
+  type DesktopWidgetSize,
+  type DesktopWidgetStyle,
   menuIconPreview,
   pickMenuIcon,
   checkUpdate,
@@ -45,6 +50,7 @@ import {
   takeSettingsTarget,
   openReleaseNotes,
   openRepository,
+  openUpstreamRepository,
   diagnostics,
   importSettings,
   pickClockTarget,
@@ -188,7 +194,7 @@ export function App() {
           setUpdateState({ kind: "off" });
           return;
         }
-        checkUpdate()
+        checkUpdate(loaded.updateSource)
           .then((found) => alive && setUpdateState(toUpdateState(found)))
           .catch(() => alive && setUpdateState({ kind: "error" }));
       })
@@ -288,12 +294,12 @@ export function App() {
     });
   }, []);
 
-  const recheck = useCallback(() => {
+  const recheck = useCallback((source?: UpdateSource) => {
     setUpdateState({ kind: "checking" });
-    checkUpdate()
+    checkUpdate(source ?? config?.updateSource)
       .then((found) => setUpdateState(toUpdateState(found)))
       .catch(() => setUpdateState({ kind: "error" }));
-  }, []);
+  }, [config?.updateSource]);
 
   const install = useCallback((info: UpdateInfo) => {
     setUpdateState({ kind: "installing", info, progress: null });
@@ -533,6 +539,7 @@ export function App() {
           </button>
           {projectError ? <p className="project-error" role="alert">{t.githubError}</p> : null}
           <div className="sidebar-version"><span>Muelle</span><span>{version ? `v${version}` : ""}</span></div>
+          <div className="sidebar-signature">{t.forkSignature}</div>
         </footer>
       </aside>
 
@@ -660,6 +667,125 @@ export function App() {
                       />
                     </SubRow>
                   </>
+                ) : null}
+              </Card>
+              <Card title={t.desktopWidgetsTitle}>
+                <Row icon={<SettingIcon name="windows" />} label={t.desktopWidgets} hint={t.desktopWidgetsHint}>
+                  <Toggle
+                    label={t.desktopWidgets}
+                    checked={config.desktopWidgets ?? true}
+                    onChange={(desktopWidgets) => update({ desktopWidgets })}
+                  />
+                </Row>
+                <SubRow open={config.desktopWidgets ?? true} label={t.desktopWidgetsStyle}>
+                  <Select<DesktopWidgetStyle>
+                    label={t.desktopWidgetsStyle}
+                    value={config.desktopWidgetsStyle ?? "auto"}
+                    options={[
+                      { value: "auto", label: t.desktopWidgetsStyleAuto },
+                      { value: "color", label: t.desktopWidgetsStyleColor },
+                    ]}
+                    onChange={(desktopWidgetsStyle) => update({ desktopWidgetsStyle })}
+                  />
+                </SubRow>
+                <SubRow open={config.desktopWidgets ?? true} label={t.desktopWidgetsLocked}>
+                  <Toggle
+                    label={t.desktopWidgetsLocked}
+                    checked={config.desktopWidgetsLocked ?? false}
+                    onChange={(desktopWidgetsLocked) => update({ desktopWidgetsLocked })}
+                  />
+                </SubRow>
+                <SubRow open={config.desktopWidgets ?? true} label={t.desktopWidgetsAdd} stacked>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+                    {(
+                      [
+                        ["clock", t.desktopWidgetClock],
+                        ["calendar", t.desktopWidgetCalendar],
+                        ["weather", t.desktopWidgetWeather],
+                        ["battery", t.desktopWidgetBattery],
+                        ["system", t.desktopWidgetSystem],
+                        ["media", t.desktopWidgetMedia],
+                      ] as const
+                    ).map(([kind, label]) => (
+                      <button
+                        key={kind}
+                        type="button"
+                        className="button"
+                        onClick={() => {
+                          const current = config.desktopWidgetsItems ?? [];
+                          const nextId = `${kind}-${Date.now().toString(36)}-${current.length + 1}`;
+                          const item: DesktopWidgetPlacement = {
+                            id: nextId,
+                            kind,
+                            size: "small",
+                            monitor: 0,
+                            col: -1,
+                            row: 0,
+                          };
+                          update({ desktopWidgetsItems: [...current, item] });
+                        }}
+                      >
+                        + {label}
+                      </button>
+                    ))}
+                  </div>
+                </SubRow>
+                {(config.desktopWidgetsItems ?? []).length > 0 ? (
+                  <SubRow open={config.desktopWidgets ?? true} label={t.desktopWidgetsActive} stacked>
+                    <div style={{ display: "flex", flexDirection: "column", gap: "8px", width: "100%" }}>
+                      {(config.desktopWidgetsItems ?? []).map((item) => {
+                        const kindLabels: Record<DesktopWidgetKind, string> = {
+                          clock: t.desktopWidgetClock,
+                          calendar: t.desktopWidgetCalendar,
+                          weather: t.desktopWidgetWeather,
+                          battery: t.desktopWidgetBattery,
+                          system: t.desktopWidgetSystem,
+                          media: t.desktopWidgetMedia,
+                        };
+                        return (
+                          <div
+                            key={item.id}
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              gap: "8px",
+                            }}
+                          >
+                            <span>{kindLabels[item.kind]}</span>
+                            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                              <Select<DesktopWidgetSize>
+                                label={`${kindLabels[item.kind]} ${item.id}`}
+                                value={item.size}
+                                options={[
+                                  { value: "small", label: t.desktopWidgetSizeSmall },
+                                  { value: "medium", label: t.desktopWidgetSizeMedium },
+                                ]}
+                                onChange={(size) => {
+                                  const next = (config.desktopWidgetsItems ?? []).map((w) =>
+                                    w.id === item.id ? { ...w, size } : w,
+                                  );
+                                  update({ desktopWidgetsItems: next });
+                                }}
+                              />
+                              <button
+                                type="button"
+                                className="button"
+                                onClick={() => {
+                                  const next = (config.desktopWidgetsItems ?? []).filter(
+                                    (w) => w.id !== item.id,
+                                  );
+                                  update({ desktopWidgetsItems: next });
+                                }}
+                              >
+                                {t.desktopWidgetRemove}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </SubRow>
                 ) : null}
               </Card>
               <WallpaperGallery texts={t} onApplied={(image) => {
@@ -1423,6 +1549,20 @@ export function App() {
                 </Row>
               </Card>
               <Card title={t.updates}>
+                <Row icon={<SettingIcon name="updates" />} label={t.updateSource} hint={t.updateSourceHint}>
+                  <Select<UpdateSource>
+                    label={t.updateSource}
+                    value={config.updateSource ?? "fork"}
+                    options={[
+                      { value: "fork", label: t.updateSourceFork },
+                      { value: "upstream", label: t.updateSourceUpstream },
+                    ]}
+                    onChange={(updateSource) => {
+                      update({ updateSource });
+                      if (config.checkUpdates) recheck(updateSource);
+                    }}
+                  />
+                </Row>
                 <Row icon={<SettingIcon name="updates" />} label={t.checkUpdates} hint={t.checkUpdatesHint}>
                   <Toggle
                     label={t.checkUpdates}
@@ -1447,7 +1587,7 @@ export function App() {
                       type="button"
                       className="push"
                       disabled={updateState.kind === "checking" || updateState.kind === "installing"}
-                      onClick={recheck}
+                      onClick={() => recheck()}
                     >
                       {t.updatesCheck}
                     </button>
@@ -1493,6 +1633,18 @@ export function App() {
                     </button>
                   </div>
                 </SubRow>
+              </Card>
+              <Card title={t.forkAboutTitle}>
+                <Row label={t.forkSignature} hint={t.forkAboutHint}>
+                  <div className="fork-links">
+                    <button type="button" className="push" onClick={() => void openRepository().catch(logError("repository"))}>
+                      {t.forkAboutRepo}
+                    </button>
+                    <button type="button" className="push" onClick={() => void openUpstreamRepository().catch(logError("upstream repository"))}>
+                      {t.forkAboutUpstream}
+                    </button>
+                  </div>
+                </Row>
               </Card>
               <Card>
                 <Row icon={<SettingIcon name="reset" />} label={t.reset} hint={confirmingReset ? t.resetConfirmHint : t.resetHint}>

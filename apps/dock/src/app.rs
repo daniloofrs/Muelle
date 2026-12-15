@@ -184,6 +184,12 @@ const VOLUME_KEY_EVENT: u32 = WM_APP + 56;
 const NOTIFICATIONS_CHANGED: u32 = WM_APP + 58;
 /// Posted by `NotificationBanners` when a floating banner card is clicked.
 const NOTIF_BANNER_CLICK: u32 = WM_APP + 59;
+/// Posted by `DesktopWidgets` when a widget is right-clicked.
+const WIDGET_CONTEXT_MENU: u32 = WM_APP + 60;
+/// Posted by `DesktopWidgets` after dragging a widget to a new screen position.
+const WIDGET_MOVED: u32 = WM_APP + 61;
+/// Posted by `DesktopWidgets` when a Media widget transport button is clicked.
+const WIDGET_MEDIA_ACTION: u32 = WM_APP + 62;
 /// Shows the dock's window anyway if that word never comes.
 const DOCK_MOVED_LIMIT: std::time::Duration = std::time::Duration::from_millis(400);
 const TASKBAR_PREFS_CHANGED: u32 = WM_APP + 10;
@@ -274,6 +280,7 @@ const WEATHER_TIMER: usize = 21;
 const CLOCK_TIMER: usize = 23;
 const BACKDROP_STARTUP_TIMER: usize = 22;
 const TINT_TIMER: usize = 24;
+const WIDGET_SYS_TIMER: usize = 26;
 const EDGE_TIMER: usize = 15;
 /// The charger act at most this often, however many times it is plugged.
 const CHARGING_AGAIN: std::time::Duration = std::time::Duration::from_secs(10 * 60);
@@ -921,6 +928,8 @@ pub(crate) struct App {
     notification_watch: Option<muelle_shell::notifications::NotificationWatch>,
     toast_suppressor: Option<muelle_shell::notifications::ToastSuppressor>,
     notification_banners: Option<crate::notification_banners::NotificationBanners>,
+    desktop_widgets: crate::desktop_widgets::DesktopWidgets,
+    widget_sys_sampler: muelle_shell::monitor::Sampler,
     dock_mirrors: Vec<mirrors::DockMirror>,
     /// Bottom-right corner hit target that toggles Show Desktop (issue #211).
     desktop_corner: Option<crate::desktop_corner::DesktopCorner>,

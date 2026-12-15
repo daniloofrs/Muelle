@@ -8,6 +8,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod diagnostics;
+mod fork_update;
 mod navigation;
 mod search;
 mod wallpapers;
@@ -17,7 +18,7 @@ mod weather_locality;
 
 use std::{env, io, path::PathBuf, process::Command, sync::Mutex, time::Duration};
 
-use muelle_config::Config;
+use muelle_config::{Config, UpdateSource};
 use muelle_shell::{autostart, dock_link, launcher};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindowBuilder};
@@ -198,9 +199,15 @@ async fn set_autostart(enabled: bool) -> Result<(), String> {
     .map_err(|error| error.to_string())?
 }
 
+#[derive(Clone)]
+enum PendingKind {
+    Upstream(Box<Update>),
+    Fork(fork_update::ForkUpdate),
+}
+
 /// The update found by the last check, kept until the user installs it.
 #[derive(Default)]
-struct PendingUpdate(Mutex<Option<Update>>);
+struct PendingUpdate(Mutex<Option<PendingKind>>);
 
 /// Asks GitHub Releases for a newer version; returns it, if any. Only runs
 /// while Settings is open: the dock itself never touches the network.
@@ -208,18 +215,35 @@ struct PendingUpdate(Mutex<Option<Update>>);
 async fn check_update(
     app: tauri::AppHandle,
     pending: State<'_, PendingUpdate>,
+    source: Option<UpdateSource>,
 ) -> Result<Option<UpdateInfo>, String> {
-    let update = app
-        .updater()
-        .map_err(|error| error.to_string())?
-        .check()
-        .await
-        .map_err(|error| error.to_string())?;
-    let info = update.as_ref().map(|update| UpdateInfo {
-        version: update.version.clone(),
-        notes: update.body.clone().filter(|notes| is_release_page(notes)),
-    });
-    *pending.0.lock().map_err(|error| error.to_string())? = update;
+    let source = source.unwrap_or_else(|| get_config().update_source);
+    let (info, next_pending) = match source {
+        UpdateSource::Fork => {
+            let found = tauri::async_runtime::spawn_blocking(fork_update::check_latest_blocking)
+                .await
+                .map_err(|error| error.to_string())??;
+            let info = found.as_ref().map(|fork| UpdateInfo {
+                version: fork.version.clone(),
+                notes: fork.notes.clone(),
+            });
+            (info, found.map(PendingKind::Fork))
+        }
+        UpdateSource::Upstream => {
+            let update = app
+                .updater()
+                .map_err(|error| error.to_string())?
+                .check()
+                .await
+                .map_err(|error| error.to_string())?;
+            let info = update.as_ref().map(|update| UpdateInfo {
+                version: update.version.clone(),
+                notes: update.body.clone().filter(|notes| is_release_page(notes)),
+            });
+            (info, update.map(|u| PendingKind::Upstream(Box::new(u))))
+        }
+    };
+    *pending.0.lock().map_err(|error| error.to_string())? = next_pending;
     Ok(info)
 }
 
@@ -238,12 +262,12 @@ struct Progress {
     total: Option<u64>,
 }
 
-const RELEASES: &str = "https://github.com/crafter-station/Muelle/releases/";
-
 /// The update manifest is not signed (only the installer is), so the only
-/// link it may open is a release page of this repository.
+/// link it may open is a release page of this repository or its fork.
 fn is_release_page(url: &str) -> bool {
-    url.starts_with(RELEASES) && !url.contains(char::is_whitespace)
+    (url.starts_with(fork_update::UPSTREAM_RELEASES_PREFIX)
+        || url.starts_with(fork_update::FORK_RELEASES_PREFIX))
+        && !url.contains(char::is_whitespace)
 }
 
 #[tauri::command]
@@ -258,8 +282,17 @@ fn open_release_notes(url: String) -> Result<(), String> {
 #[tauri::command]
 async fn open_repository() -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(|| {
-        launcher::open("https://github.com/crafter-station/Muelle")
-            .map_err(|error| error.to_string())
+        launcher::open(fork_update::FORK_REPO_URL).map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Fixed upstream project URL, opened from the System attribution card.
+#[tauri::command]
+async fn open_upstream_repository() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        launcher::open(fork_update::UPSTREAM_REPO_URL).map_err(|error| error.to_string())
     })
     .await
     .map_err(|error| error.to_string())?
@@ -344,7 +377,7 @@ async fn menu_icon_preview(path: String) -> Option<String> {
     .flatten()
 }
 
-/// Downloads the signed installer and runs it; the installer stops the dock,
+/// Downloads the installer and runs it; the installer stops the dock,
 /// replaces both apps and starts the dock again. This process exits.
 #[tauri::command]
 async fn install_update(
@@ -358,17 +391,37 @@ async fn install_update(
         .map_err(|error| error.to_string())?
         .clone()
         .ok_or("no hay ninguna actualización pendiente")?;
-    let mut downloaded = 0u64;
-    update
-        .download_and_install(
-            |chunk, total| {
-                downloaded += chunk as u64;
-                let _ = app.emit("update-progress", Progress { downloaded, total });
-            },
-            || {},
-        )
-        .await
-        .map_err(|error| error.to_string())
+    match update {
+        PendingKind::Upstream(update) => {
+            let mut downloaded = 0u64;
+            update
+                .download_and_install(
+                    |chunk, total| {
+                        downloaded += chunk as u64;
+                        let _ = app.emit("update-progress", Progress { downloaded, total });
+                    },
+                    || {},
+                )
+                .await
+                .map_err(|error| error.to_string())
+        }
+        PendingKind::Fork(fork) => {
+            let emitter = app.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                fork_update::download_and_install_blocking(
+                    &fork.download_url,
+                    fork.sha256.as_deref(),
+                    |downloaded, total| {
+                        let _ = emitter.emit("update-progress", Progress { downloaded, total });
+                    },
+                )
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            app.exit(0);
+            Ok(())
+        }
+    }
 }
 
 /// The argument the dock starts this app with for a background update.
@@ -380,22 +433,44 @@ const UPDATE_ARG: &str = "--update";
 async fn update_in_background(app: AppHandle) {
     let config = get_config();
     let allowed = config.check_updates && config.auto_update;
-    let found = match app.updater_builder().timeout(Duration::from_secs(60)) {
-        // The installer starts the dock again; this app need not come back.
-        builder if allowed => match builder.restart_after_install(false).build() {
-            Ok(updater) => updater.check().await.ok().flatten(),
-            Err(_) => None,
-        },
-        _ => None,
-    };
     // Opening Settings meanwhile lands in this process (single instance):
     // then it stays as the user's Settings, which shows the update itself,
     // and installing must not close it under them.
     let window_opened = || app.get_webview_window("main").is_some();
-    if let Some(update) = found.filter(|_| !window_opened())
-        && let Err(error) = update.download_and_install(|_, _| {}, || {}).await
-    {
-        eprintln!("muelle-settings: actualización: {error}");
+    if allowed {
+        match config.update_source {
+            UpdateSource::Fork => {
+                if let Ok(Ok(Some(fork))) =
+                    tauri::async_runtime::spawn_blocking(fork_update::check_latest_blocking).await
+                    && !window_opened()
+                {
+                    let result = tauri::async_runtime::spawn_blocking(move || {
+                        fork_update::download_and_install_blocking(
+                            &fork.download_url,
+                            fork.sha256.as_deref(),
+                            |_, _| {},
+                        )
+                    })
+                    .await;
+                    if let Ok(Err(error)) = result {
+                        eprintln!("muelle-settings: actualización fork: {error}");
+                    }
+                }
+            }
+            UpdateSource::Upstream => {
+                let builder = app.updater_builder().timeout(Duration::from_secs(60));
+                // The installer starts the dock again; this app need not come back.
+                let found = match builder.restart_after_install(false).build() {
+                    Ok(updater) => updater.check().await.ok().flatten(),
+                    Err(_) => None,
+                };
+                if let Some(update) = found.filter(|_| !window_opened())
+                    && let Err(error) = update.download_and_install(|_, _| {}, || {}).await
+                {
+                    eprintln!("muelle-settings: actualización: {error}");
+                }
+            }
+        }
     }
     if !window_opened() {
         app.exit(0);
@@ -510,6 +585,7 @@ fn main() {
             install_update,
             open_release_notes,
             open_repository,
+            open_upstream_repository,
             diagnostics::diagnostics,
             diagnostics::import_settings,
             weather::locate_weather,

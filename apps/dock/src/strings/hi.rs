@@ -145,4 +145,12 @@ pub(super) const TEXT: Strings = Strings {
     notifications_clear_all: "सभी साफ़ करें",
     notifications_empty: "कोई सूचना नहीं",
     notifications_now: "अभी",
+    widget_small: "छोटा (1×1)",
+    widget_medium: "मध्यम (2×1)",
+    widget_lock: "विजेट लॉक करें",
+    widget_unlock: "विजेट अनलॉक करें",
+    widget_remove: "विजेट हटाएँ",
+    widget_settings: "विजेट सेटिंग्स…",
+    widget_no_media: "कुछ नहीं चल रहा",
+    widget_loading: "लोड हो रहा है…",
 };

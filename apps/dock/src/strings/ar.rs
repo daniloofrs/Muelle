@@ -145,4 +145,12 @@ pub(super) const TEXT: Strings = Strings {
     notifications_clear_all: "مسح الكل",
     notifications_empty: "لا توجد إشعارات",
     notifications_now: "الآن",
+    widget_small: "صغير (1×1)",
+    widget_medium: "متوسط (2×1)",
+    widget_lock: "قفل الأدوات",
+    widget_unlock: "إلغاء قفل الأدوات",
+    widget_remove: "إزالة الأداة",
+    widget_settings: "إعدادات الأدوات…",
+    widget_no_media: "لا يوجد تشغيل",
+    widget_loading: "جارٍ التحميل…",
 };

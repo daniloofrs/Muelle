@@ -183,7 +183,24 @@ impl App {
         }
     }
 
+    pub(super) fn has_weather_desktop_widget(&self) -> bool {
+        self.config.desktop_widgets
+            && self
+                .config
+                .desktop_widgets_items
+                .iter()
+                .any(|item| item.kind == muelle_config::DesktopWidgetKind::Weather)
+    }
+
+    pub(super) fn weather_forecast(&self) -> Option<&Forecast> {
+        self.weather
+            .service
+            .cached(Instant::now())
+            .map(|cached| cached.forecast)
+    }
+
     pub(super) fn sync_weather(&mut self) {
+        let weather_active = self.config.weather || self.has_weather_desktop_widget();
         // The clock card shows and hides at the same moments.
         self.sync_clock();
         // Compare borrowed labels on the render path; clone only on a setting change.
@@ -192,7 +209,7 @@ impl App {
             .configured
             .as_ref()
             .is_none_or(|(enabled, mode, fix, city)| {
-                *enabled != self.config.weather
+                *enabled != weather_active
                     || *mode != self.config.weather_location_mode
                     || *fix != self.config.weather_location
                     || city.as_ref() != self.config.display_weather_city()
@@ -203,17 +220,14 @@ impl App {
                     .configured
                     .as_ref()
                     .is_none_or(|(enabled, mode, _, _)| {
-                        *enabled != self.config.weather
-                            || *mode != self.config.weather_location_mode
+                        *enabled != weather_active || *mode != self.config.weather_location_mode
                     });
             let coordinates = self.config.weather_coordinates().and_then(|(lat, lon)| {
                 Coordinates::new(f64::from(lat) / 100.0, f64::from(lon) / 100.0).ok()
             });
-            self.weather
-                .service
-                .configure(self.config.weather, coordinates);
+            self.weather.service.configure(weather_active, coordinates);
             self.weather.configured = Some((
-                self.config.weather,
+                weather_active,
                 self.config.weather_location_mode,
                 self.config.weather_location,
                 self.config.display_weather_city().cloned(),
@@ -228,7 +242,7 @@ impl App {
                     self.weather.location_attempted = false;
                 }
             }
-            if self.config.weather
+            if weather_active
                 && self.config.weather_location_mode == WeatherLocationMode::Auto
                 && coordinates.is_none()
                 && !self.weather.location_attempted
@@ -236,7 +250,7 @@ impl App {
             {
                 self.start_weather_location();
             }
-            let needs_network = self.config.weather && coordinates.is_some();
+            let needs_network = weather_active && coordinates.is_some();
             if needs_network && self.weather.network.is_none() {
                 self.subscribe_weather_network();
                 unsafe {
@@ -627,6 +641,7 @@ impl App {
     pub(super) fn weather_ready(&mut self) -> Result<()> {
         self.take_weather_result();
         self.sync_weather();
+        self.refresh_desktop_widgets(Some(&[muelle_config::DesktopWidgetKind::Weather]));
         Ok(())
     }
     fn take_weather_result(&mut self) {
