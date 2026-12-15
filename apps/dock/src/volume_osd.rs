@@ -6,6 +6,7 @@
 use std::sync::Once;
 
 use anyhow::Result;
+use muelle_config::VolumeOsdPosition;
 use muelle_shell::{status::Volume, system};
 use windows::{
     UI::{
@@ -37,7 +38,9 @@ use crate::{
 const OSD_CLASS: PCWSTR = w!("MuelleVolumeOsd");
 const OSD_WIDTH: f32 = 224.0;
 const OSD_HEIGHT: f32 = 48.0;
+const OSD_TOP_OFFSET: f32 = 48.0;
 const OSD_BOTTOM_OFFSET: f32 = 84.0;
+const OSD_SIDE_OFFSET: f32 = 20.0;
 const OSD_HIDE_TIMER: usize = 15;
 const OSD_HIDE_DELAY_MS: u32 = 1_400;
 
@@ -52,23 +55,46 @@ fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color {
     }
 }
 
-/// Computes the physical-pixel rectangle of the Volume OSD pill centered near
-/// the bottom edge of `monitor` (just above the dock).
+/// Computes the physical-pixel rectangle of the Volume OSD pill on `monitor`
+/// according to `position`.
 #[must_use]
-pub fn osd_frame_rect(monitor: RECT, scale: f32) -> RECT {
+pub fn osd_frame_rect(monitor: RECT, scale: f32, position: VolumeOsdPosition) -> RECT {
     let scale = scale.max(0.5);
     let width = (OSD_WIDTH * scale).round() as i32;
     let height = (OSD_HEIGHT * scale).round() as i32;
+    let top_margin = (OSD_TOP_OFFSET * scale).round() as i32;
     let bottom_margin = (OSD_BOTTOM_OFFSET * scale).round() as i32;
+    let side_margin = (OSD_SIDE_OFFSET * scale).round() as i32;
 
     let monitor_width = (monitor.right - monitor.left).max(width);
-    let left = monitor.left + (monitor_width - width) / 2;
-    let bottom = (monitor.bottom - bottom_margin).max(monitor.top + height + 8);
+    let left = match position {
+        VolumeOsdPosition::Top | VolumeOsdPosition::Bottom => {
+            monitor.left + (monitor_width - width) / 2
+        }
+        VolumeOsdPosition::TopLeft | VolumeOsdPosition::BottomLeft => (monitor.left + side_margin)
+            .min(monitor.right - width)
+            .max(monitor.left),
+        VolumeOsdPosition::TopRight | VolumeOsdPosition::BottomRight => {
+            (monitor.right - side_margin - width).max(monitor.left)
+        }
+    };
+    let top = match position {
+        VolumeOsdPosition::Top | VolumeOsdPosition::TopLeft | VolumeOsdPosition::TopRight => {
+            (monitor.top + top_margin)
+                .min(monitor.bottom - height - 8)
+                .max(monitor.top)
+        }
+        VolumeOsdPosition::Bottom
+        | VolumeOsdPosition::BottomLeft
+        | VolumeOsdPosition::BottomRight => {
+            (monitor.bottom - bottom_margin - height).max(monitor.top + 8)
+        }
+    };
     RECT {
         left,
-        top: bottom - height,
+        top,
         right: left + width,
-        bottom,
+        bottom: top + height,
     }
 }
 
@@ -155,9 +181,10 @@ impl VolumeOsd {
         volume: Volume,
         monitor: system::Monitor,
         light: bool,
+        position: VolumeOsdPosition,
     ) -> Result<()> {
         let scale = monitor.scale;
-        let rect = osd_frame_rect(monitor.screen, scale);
+        let rect = osd_frame_rect(monitor.screen, scale, position);
         let width = (rect.right - rect.left) as f32;
         let height = (rect.bottom - rect.top) as f32;
 
@@ -370,18 +397,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn osd_frame_rect_centers_on_primary_and_secondary_monitors() {
+    fn osd_frame_rect_positions_on_primary_and_secondary_monitors() {
         let primary = RECT {
             left: 0,
             top: 0,
             right: 1920,
             bottom: 1080,
         };
-        let rect = osd_frame_rect(primary, 1.0);
+        let rect = osd_frame_rect(primary, 1.0, VolumeOsdPosition::Bottom);
         assert_eq!(rect.right - rect.left, 224);
         assert_eq!(rect.bottom - rect.top, 48);
         assert_eq!(rect.left, (1920 - 224) / 2);
         assert_eq!(rect.bottom, 1080 - 84);
+
+        let top = osd_frame_rect(primary, 1.0, VolumeOsdPosition::Top);
+        assert_eq!(top.left, (1920 - 224) / 2);
+        assert_eq!(top.top, 48);
+
+        let top_left = osd_frame_rect(primary, 1.0, VolumeOsdPosition::TopLeft);
+        assert_eq!(top_left.left, 20);
+        assert_eq!(top_left.top, 48);
+
+        let top_right = osd_frame_rect(primary, 1.0, VolumeOsdPosition::TopRight);
+        assert_eq!(top_right.right, 1920 - 20);
+        assert_eq!(top_right.top, 48);
+
+        let bottom_left = osd_frame_rect(primary, 1.0, VolumeOsdPosition::BottomLeft);
+        assert_eq!(bottom_left.left, 20);
+        assert_eq!(bottom_left.bottom, 1080 - 84);
+
+        let bottom_right = osd_frame_rect(primary, 1.0, VolumeOsdPosition::BottomRight);
+        assert_eq!(bottom_right.right, 1920 - 20);
+        assert_eq!(bottom_right.bottom, 1080 - 84);
 
         let secondary = RECT {
             left: -2560,
@@ -389,7 +436,7 @@ mod tests {
             right: 0,
             bottom: 1600,
         };
-        let rect2 = osd_frame_rect(secondary, 1.5);
+        let rect2 = osd_frame_rect(secondary, 1.5, VolumeOsdPosition::Bottom);
         assert_eq!(rect2.right - rect2.left, 336);
         assert_eq!(rect2.bottom - rect2.top, 72);
         assert_eq!(rect2.left, -2560 + (2560 - 336) / 2);

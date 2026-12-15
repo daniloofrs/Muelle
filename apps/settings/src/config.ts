@@ -132,6 +132,14 @@ export type MenuBarIcon = "ring" | "windows" | "macos" | "custom";
 export type IconProblem = "format" | "size" | "square" | "dimensions" | "save";
 
 /** Mirrors `muelle_config::Config`. */
+export type VolumeOsdPosition =
+  | "bottom"
+  | "top"
+  | "top-left"
+  | "top-right"
+  | "bottom-left"
+  | "bottom-right";
+
 export interface Config {
   version: number;
   pinned: string[];
@@ -215,6 +223,10 @@ export interface Config {
   menuBarWindowTint?: boolean;
   /** Tints the menu bar glass with the playing track's album cover. */
   menuBarMusicTint?: boolean;
+  /** Replace Windows' stock hardware volume flyout with a Liquid Glass OSD. */
+  menuBarVolumeOsd?: boolean;
+  /** Screen placement of the Liquid Glass hardware volume OSD. */
+  menuBarVolumeOsdPosition?: VolumeOsdPosition;
   /** Whether the island shows in the menu bar. */
   menuBarIsland?: boolean;
   /** Where the island sits; "auto" keeps each style's own place. */

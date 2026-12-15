@@ -483,3 +483,12 @@ fn zai_key_extraction_and_file_parsing() -> anyhow::Result<()> {
     fs::remove_dir_all(&root)?;
     result
 }
+
+#[test]
+fn gemini_logo_decodes_cleanly() -> anyhow::Result<()> {
+    let icon = super::logo(super::Provider::Gemini)
+        .ok_or_else(|| anyhow::anyhow!("missing Gemini/Antigravity logo"))?;
+    assert_eq!((icon.width, icon.height), (128, 128));
+    assert!(!icon.bgra.is_empty());
+    Ok(())
+}

@@ -577,18 +577,45 @@ fn menu_bar_volume_osd_and_music_tint_default_to_true_and_roundtrip()
 -> Result<(), serde_json::Error> {
     let from_empty: Config = serde_json::from_str("{}")?;
     assert!(from_empty.menu_bar_volume_osd);
+    assert_eq!(
+        from_empty.menu_bar_volume_osd_position,
+        VolumeOsdPosition::Bottom
+    );
     assert!(from_empty.menu_bar_music_tint);
 
-    let disabled: Config =
-        serde_json::from_str(r#"{"menuBarVolumeOsd":false,"menuBarMusicTint":false}"#)?;
+    let disabled: Config = serde_json::from_str(
+        r#"{"menuBarVolumeOsd":false,"menuBarVolumeOsdPosition":"top-right","menuBarMusicTint":false}"#,
+    )?;
     assert!(!disabled.menu_bar_volume_osd);
+    assert_eq!(
+        disabled.menu_bar_volume_osd_position,
+        VolumeOsdPosition::TopRight
+    );
     assert!(!disabled.menu_bar_music_tint);
     let serialized = serde_json::to_string(&disabled)?;
     assert!(serialized.contains(r#""menuBarVolumeOsd":false"#));
+    assert!(serialized.contains(r#""menuBarVolumeOsdPosition":"top-right""#));
     assert!(serialized.contains(r#""menuBarMusicTint":false"#));
 
     let roundtrip: Config = serde_json::from_str(&serialized)?;
     assert!(!roundtrip.menu_bar_volume_osd);
+    assert_eq!(
+        roundtrip.menu_bar_volume_osd_position,
+        VolumeOsdPosition::TopRight
+    );
     assert!(!roundtrip.menu_bar_music_tint);
+
+    for (raw, expected) in [
+        ("bottom", VolumeOsdPosition::Bottom),
+        ("top", VolumeOsdPosition::Top),
+        ("top-left", VolumeOsdPosition::TopLeft),
+        ("top-right", VolumeOsdPosition::TopRight),
+        ("bottom-left", VolumeOsdPosition::BottomLeft),
+        ("bottom-right", VolumeOsdPosition::BottomRight),
+    ] {
+        let parsed: Config =
+            serde_json::from_str(&format!(r#"{{"menuBarVolumeOsdPosition":"{raw}"}}"#))?;
+        assert_eq!(parsed.menu_bar_volume_osd_position, expected);
+    }
     Ok(())
 }

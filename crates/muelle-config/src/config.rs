@@ -34,6 +34,19 @@ pub enum Language {
     Auto,
 }
 
+/// Screen placement of the Liquid Glass hardware volume OSD.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum VolumeOsdPosition {
+    #[default]
+    Bottom,
+    Top,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
 /// User settings. Missing fields use their default values, so adding fields
 /// does not break existing configuration files.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -147,6 +160,8 @@ pub struct Config {
     pub menu_bar_music_folder: Option<String>,
     /// Replace Windows' stock hardware volume flyout with a Liquid Glass OSD.
     pub menu_bar_volume_osd: bool,
+    /// Where the Liquid Glass hardware volume OSD appears on the active screen.
+    pub menu_bar_volume_osd_position: VolumeOsdPosition,
     /// Visual style and placement of the music and AI usage island in the menu bar.
     pub menu_bar_island_style: IslandStyle,
     /// Expand the music or AI usage island automatically on pointer hover.
@@ -531,6 +546,7 @@ impl Default for Config {
             menu_bar_music_visualizer: true,
             menu_bar_local_music: true,
             menu_bar_volume_osd: true,
+            menu_bar_volume_osd_position: VolumeOsdPosition::Bottom,
             menu_bar_music_folder: None,
             menu_bar_island_style: IslandStyle::Notch,
             menu_bar_island_hover_expand: false,

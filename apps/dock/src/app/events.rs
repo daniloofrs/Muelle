@@ -507,7 +507,13 @@ fn show_volume_osd(app: &mut App, volume: muelle_shell::status::Volume) -> Resul
     }
     if let Some(osd) = &mut app.volume_osd {
         let light = crate::appearance::menu_bar().light;
-        osd.show(&app.gfx, volume, monitor, light)?;
+        osd.show(
+            &app.gfx,
+            volume,
+            monitor,
+            light,
+            app.config.menu_bar_volume_osd_position,
+        )?;
     }
     Ok(())
 }

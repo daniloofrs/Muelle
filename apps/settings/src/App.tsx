@@ -27,6 +27,7 @@ import {
   MAX_MAGNIFIED_SIZE,
   type IconProblem,
   type MenuBarIcon,
+  type VolumeOsdPosition,
   menuIconPreview,
   pickMenuIcon,
   checkUpdate,
@@ -596,6 +597,28 @@ export function App() {
                         onChange={(menuBarMusicTint) => update({ menuBarMusicTint })}
                       />
                     </Row>
+                    <Row icon={<SettingIcon name="menu" />} label={t.menuBarVolumeOsd} hint={t.menuBarVolumeOsdHint}>
+                      <Toggle
+                        label={t.menuBarVolumeOsd}
+                        checked={config.menuBarVolumeOsd ?? true}
+                        onChange={(menuBarVolumeOsd) => update({ menuBarVolumeOsd })}
+                      />
+                    </Row>
+                    <SubRow open={config.menuBarVolumeOsd ?? true} label={t.menuBarVolumeOsdPosition}>
+                      <Select<VolumeOsdPosition>
+                        label={t.menuBarVolumeOsdPosition}
+                        value={config.menuBarVolumeOsdPosition ?? "bottom"}
+                        options={[
+                          { value: "bottom", label: t.menuBarVolumeOsdBottom },
+                          { value: "top", label: t.menuBarVolumeOsdTop },
+                          { value: "top-left", label: t.menuBarVolumeOsdTopLeft },
+                          { value: "top-right", label: t.menuBarVolumeOsdTopRight },
+                          { value: "bottom-left", label: t.menuBarVolumeOsdBottomLeft },
+                          { value: "bottom-right", label: t.menuBarVolumeOsdBottomRight },
+                        ]}
+                        onChange={(menuBarVolumeOsdPosition) => update({ menuBarVolumeOsdPosition })}
+                      />
+                    </SubRow>
                   </>
                 ) : null}
               </Card>
