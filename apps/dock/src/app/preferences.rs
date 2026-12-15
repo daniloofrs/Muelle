@@ -7,7 +7,7 @@ use muelle_config::{Config, DockGroup, MenuBarIcon};
 use muelle_core::roster::{Group, Roster};
 use muelle_shell::{
     pins::{app_exists, taskbar_pins, taskbar_pins_if_readable},
-    system::{monitor_at, monitor_rects, primary_monitor},
+    system::{monitor_rects, primary_monitor},
     tracker::{self, normalize_id},
 };
 
@@ -553,19 +553,7 @@ impl App {
         }
         let name = self.names.get(&id).map_or("", String::as_str);
         // The display of the app in front: its name dims on the others.
-        let display = self
-            .windows
-            .iter()
-            .any(|window| window.hwnd == front)
-            .then(|| tracker::visible_rect(front))
-            .flatten()
-            .and_then(|rect| {
-                monitor_at(windows::Win32::Foundation::POINT {
-                    x: rect.left + (rect.right - rect.left) / 2,
-                    y: rect.top + (rect.bottom - rect.top) / 2,
-                })
-            })
-            .map(|monitor| monitor.screen);
+        let display = self.focused_display().or(self.followed_display);
         match &mut self.menubar {
             Some(bar) => {
                 bar.set_app_name(&self.gfx, name)?;

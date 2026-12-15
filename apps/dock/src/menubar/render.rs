@@ -346,7 +346,8 @@ impl MenuBar {
             fill.SetBrush(brush)?;
             layers.InsertAtTop(&fill)?;
         }
-        self.sync_music_tint(gfx, look.music_tint)?;
+        let active_music_tint = (!look.dim_app).then_some(look.music_tint).flatten();
+        self.sync_music_tint(gfx, active_music_tint)?;
         if look.tint.is_none()
             && let Some(gradient) = &self.music_tint_gradient
         {

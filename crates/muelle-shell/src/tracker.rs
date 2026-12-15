@@ -453,6 +453,60 @@ pub fn foreground_window() -> isize {
     unsafe { GetForegroundWindow().0 as isize }
 }
 
+/// Resolves the monitor screen `RECT` of the active foreground window (or the
+/// cursor monitor when the desktop is focused), ignoring Muelle's own windows,
+/// taskbars, and the Alt+Tab switcher.
+#[must_use]
+pub fn foreground_display() -> Option<RECT> {
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+
+    // SAFETY: Read-only foreground/window/cursor queries.
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_invalid() {
+            return None;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == GetCurrentProcessId()
+            || crate::taskbar::is_taskbar(hwnd)
+            || is_task_switcher(hwnd)
+        {
+            return None;
+        }
+        if is_desktop(hwnd) {
+            let mut pt = windows::Win32::Foundation::POINT::default();
+            if GetCursorPos(&mut pt).is_ok() {
+                return crate::system::monitor_at(pt).map(|m| m.screen);
+            }
+            return None;
+        }
+        if is_cloaked(hwnd) || IsIconic(hwnd).as_bool() {
+            return None;
+        }
+        if let Some(rect) = visible_rect(hwnd.0 as isize) {
+            let center = windows::Win32::Foundation::POINT {
+                x: rect.left + (rect.right - rect.left) / 2,
+                y: rect.top + (rect.bottom - rect.top) / 2,
+            };
+            if let Some(monitor) = crate::system::monitor_at(center) {
+                return Some(monitor.screen);
+            }
+        }
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        GetMonitorInfoW(monitor, &mut info)
+            .as_bool()
+            .then_some(info.rcMonitor)
+    }
+}
+
 /// Recovers from a maximized Edge or Brave window covering the selected app
 /// after focus has already moved away from the browser.
 pub fn recover_browser_z_order(windows: &[TrackedWindow], foreground: isize) {

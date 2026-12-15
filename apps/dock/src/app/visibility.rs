@@ -567,32 +567,16 @@ impl App {
         self.render()
     }
 
-    /// The display of the window in front, when it is one of the user's.
-    fn focused_display(&self) -> Option<RECT> {
-        let front = tracker::foreground_window();
-        self.windows
-            .iter()
-            .any(|window| window.hwnd == front)
-            .then(|| tracker::visible_rect(front))
-            .flatten()
-            .and_then(|rect| {
-                monitor_at(POINT {
-                    x: rect.left + (rect.right - rect.left) / 2,
-                    y: rect.top + (rect.bottom - rect.top) / 2,
-                })
-            })
-            .map(|monitor| monitor.screen)
+    /// The display of the window in front (or the clicked desktop monitor).
+    pub(super) fn focused_display(&self) -> Option<RECT> {
+        tracker::foreground_display()
     }
 
-    /// With "dim the menu bar on other displays": notes the display of the
-    /// window in front; `update_fullscreen` dims the bars of the others. The
-    /// desktop or a tool window in front keeps the last one.
+    /// Notes the display of the window in front; `update_fullscreen` dims the
+    /// bars of the others when `menu_bar_dim_inactive` is enabled and gates
+    /// unfocused music colors on the inactive displays.
     pub(super) fn follow_focus(&mut self) {
-        self.followed_display = if self.config.menu_bar_dim_inactive {
-            self.focused_display().or(self.followed_display)
-        } else {
-            None
-        };
+        self.followed_display = self.focused_display().or(self.followed_display);
     }
 
     /// Keeps the dock's window out of view, or shows it again. Cloaking
@@ -676,6 +660,7 @@ impl App {
             self.refresh()?;
             self.sync_preview()?;
         }
+        self.follow_focus();
         // The window in front is where the user works: note where it is now.
         let front = tracker::foreground_window();
         if self.windows.iter().any(|window| window.hwnd == front) {
@@ -701,7 +686,10 @@ impl App {
         if let Some(bar) = &mut self.menubar {
             // A lone bar has no other display's bar to tell it from.
             let followed = self
-                .followed_display
+                .config
+                .menu_bar_dim_inactive
+                .then_some(self.followed_display)
+                .flatten()
                 .filter(|_| bar.mirrors_mut().next().is_some());
             // An auxiliary bar failure must not strand a hidden dock.
             if let Err(error) = bar
