@@ -509,6 +509,47 @@ pub(super) fn bubble_surface(
     Ok((content, pill_height))
 }
 
+/// Subtle translucent glass pill for separate AI usage capsules so the bar's
+/// backdrop and music gradient shine through without competing with the Music Island.
+pub(super) fn usage_capsule_surface(
+    gfx: &Gfx,
+    look: &Look,
+    layers: &VisualCollection,
+    geometry: IslandGeometry,
+    bar_height: f32,
+) -> Result<(VisualCollection, f32)> {
+    let c = &gfx.compositor;
+    let inset_y = geometry.px(BUBBLE_VERTICAL_INSET);
+    let pill_height = (bar_height - 2.0 * inset_y).max(1.0);
+    let radius = pill_height / 2.0;
+    let size = Vector2::new(geometry.width, pill_height);
+    let bubble = c.CreateContainerVisual()?;
+    bubble.SetSize(size)?;
+    bubble.SetOffset(Vector3::new(geometry.left.round(), inset_y, 0.0))?;
+    let content = bubble.Children()?;
+
+    let (fill, border) = match (look.light, look.glass.is_translucent()) {
+        (false, true) => (rgba(255, 255, 255, 34), rgba(255, 255, 255, 64)),
+        (false, false) => (rgba(255, 255, 255, 24), rgba(255, 255, 255, 52)),
+        (true, true) => (rgba(0, 0, 0, 22), rgba(0, 0, 0, 44)),
+        (true, false) => (rgba(0, 0, 0, 18), rgba(0, 0, 0, 40)),
+    };
+    add_rounded_box(
+        c,
+        &content,
+        0.0,
+        0.0,
+        geometry.width,
+        pill_height,
+        radius,
+        fill,
+        Some(border),
+    )?;
+
+    layers.InsertAtTop(&bubble)?;
+    Ok((content, pill_height))
+}
+
 /// Draws the providers in the closed island and returns where each one's
 /// figure sits (its centre, from the segment's left edge), for the crab.
 /// The moment an AI plan's figure crosses a line worth showing, comparing

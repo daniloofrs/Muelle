@@ -22,8 +22,8 @@ use super::{
     BUBBLE_PROVIDER_WIDTH, BUBBLE_USAGE_PADDING, ISLAND_EXPANDED_WIDTH, Island, IslandAction,
     IslandHit, Look, MenuBar, PANEL_GAP, PANEL_RADIUS, Span,
     island::{
-        IslandGeometry, IslandProvider, bubble_surface, draw_bubble_usage, island_providers,
-        panel_span, popup_surface,
+        IslandGeometry, IslandProvider, draw_bubble_usage, island_providers, panel_span,
+        popup_surface, usage_capsule_surface,
     },
     paint::{add_visual, rgba},
     render::animate_island_enter,
@@ -378,7 +378,7 @@ impl MenuBar {
                 right: left + widths[index],
             };
             let geometry = IslandGeometry::new(span, 0.0, look);
-            let (content, height) = bubble_surface(gfx, look, layers, geometry, bar_height, None)?;
+            let (content, height) = usage_capsule_surface(gfx, look, layers, geometry, bar_height)?;
             let anchors = if let Some(between) = between {
                 let first = index * per_capsule;
                 let shown = &groups[first..first + group.len()];
