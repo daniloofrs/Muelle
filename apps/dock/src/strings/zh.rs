@@ -140,4 +140,9 @@ pub(super) const TEXT: Strings = Strings {
     cc_focus: "专注",
     cc_windows_quick: "快速设置…",
     cc_on: "已开启",
+    notifications_title: "通知",
+    notifications_dnd: "勿扰模式",
+    notifications_clear_all: "全部清除",
+    notifications_empty: "暂无通知",
+    notifications_now: "现在",
 };

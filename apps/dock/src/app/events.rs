@@ -33,12 +33,12 @@ use super::{
     DRAG_CANCELLED, DRAG_TIMER, DROP_RUN, EDGE_TIMER, FULLSCREEN_TIMER, HEALTH_CHECK, HIDE_TIMER,
     HSHELL_FLASH, HSHELL_LANGUAGE, HSHELL_REDRAW, HSHELL_RUDEAPPACTIVATED, HSHELL_WINDOWACTIVATED,
     HSHELL_WINDOWCREATED, HSHELL_WINDOWDESTROYED, LAST_FRONT, LEAVE_TIMER, MASCOT_TIMER,
-    MENU_BAR_START, Outside, PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMEAUTOMATIC,
-    PBT_POWERSETTINGCHANGE, PINS_CHANGED, PINS_DELAY_MS, PINS_TIMER, PREVIEW_TIMER,
-    REFRESH_DELAY_MS, REFRESH_TIMER, RETAKE_TASKBAR, SHELL_HOOK, SPI_SETWORKAREA, SPRING_TIMER,
-    START_FROM_KEY, SWITCHER_TIMER, SYNC_DELAY_MS, SYNC_TIMER, TASKBAR_CREATED, TASKBAR_DELAY_MS,
-    TASKBAR_PREFS_CHANGED, TASKBAR_TAKEN, TASKBAR_TIMER, TRIM_TIMER, UPDATE_TIMER,
-    VOLUME_KEY_EVENT, WELCOME_TIMER, WM_MOUSELEAVE, WM_POWERBROADCAST, app_busy,
+    MENU_BAR_START, NOTIF_BANNER_CLICK, NOTIFICATIONS_CHANGED, Outside, PBT_APMPOWERSTATUSCHANGE,
+    PBT_APMRESUMEAUTOMATIC, PBT_POWERSETTINGCHANGE, PINS_CHANGED, PINS_DELAY_MS, PINS_TIMER,
+    PREVIEW_TIMER, REFRESH_DELAY_MS, REFRESH_TIMER, RETAKE_TASKBAR, SHELL_HOOK, SPI_SETWORKAREA,
+    SPRING_TIMER, START_FROM_KEY, SWITCHER_TIMER, SYNC_DELAY_MS, SYNC_TIMER, TASKBAR_CREATED,
+    TASKBAR_DELAY_MS, TASKBAR_PREFS_CHANGED, TASKBAR_TAKEN, TASKBAR_TIMER, TRIM_TIMER,
+    UPDATE_TIMER, VOLUME_KEY_EVENT, WELCOME_TIMER, WM_MOUSELEAVE, WM_POWERBROADCAST, app_busy,
     feedback::query_bin_in_background,
     lifecycle::{is_tracked, main_window},
     with_app, with_app_then,
@@ -252,6 +252,13 @@ fn press_menu_bar(app: &mut App, window: isize, x: f32, y: f32) -> Result<Option
         bar.click(&gfx, x, y)?;
         Ok(None)
     })?;
+    let open_app = app
+        .menubar
+        .as_mut()
+        .and_then(MenuBar::take_open_notification);
+    if let Some(app_id) = open_app {
+        open_notification_app(app, &app_id);
+    }
     Ok(outside.flatten())
 }
 
@@ -303,7 +310,7 @@ fn context_menu_bar(app: &mut App, window: isize, x: f32, y: f32) -> Result<Opti
                 kind,
             }));
         }
-        bar.tray_context(x, y);
+        bar.tray_context(&gfx, x, y)?;
         Ok(None)
     })?;
     Ok(outside.flatten())
@@ -516,6 +523,71 @@ fn show_volume_osd(app: &mut App, volume: muelle_shell::status::Volume) -> Resul
         )?;
     }
     Ok(())
+}
+
+fn notification_target_monitor(app: &App) -> Option<muelle_shell::system::Monitor> {
+    match app.config.menu_bar_notification_monitor {
+        muelle_config::NotificationMonitor::Focused => crate::volume_osd::active_monitor(),
+        muelle_config::NotificationMonitor::Primary => {
+            muelle_shell::system::monitors().into_iter().next()
+        }
+    }
+}
+
+fn notifications_changed(app: &mut App) -> Result<()> {
+    let Some(watch) = &app.notification_watch else {
+        return Ok(());
+    };
+    let history = watch.snapshot();
+    let arrived = watch.drain_new();
+    let dnd = app.menubar.as_ref().is_some_and(MenuBar::dnd);
+    if let Some(bar) = &mut app.menubar {
+        bar.set_notifications(&app.gfx, history, arrived.len())?;
+    }
+    if dnd || arrived.is_empty() || !app.config.menu_bar_custom_notifications {
+        return Ok(());
+    }
+    let Some(monitor) = notification_target_monitor(app) else {
+        return Ok(());
+    };
+    if muelle_shell::tracker::screen_has_fullscreen(monitor.screen) {
+        return Ok(());
+    }
+    let light = crate::appearance::menu_bar().light;
+    if app.notification_banners.is_none() {
+        app.notification_banners = Some(crate::notification_banners::NotificationBanners::new(
+            &app.gfx,
+            app.input,
+            NOTIF_BANNER_CLICK,
+            monitor,
+            light,
+        )?);
+    }
+    if let Some(banners) = &mut app.notification_banners {
+        for notif in arrived {
+            banners.push(
+                notif,
+                monitor,
+                app.config.menu_bar_notification_position,
+                light,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn open_notification_app(app: &App, app_id: &str) {
+    let target = if app_id.contains('\\') || app_id.starts_with("shell:") {
+        app_id.to_owned()
+    } else {
+        format!("shell:AppsFolder\\{app_id}")
+    };
+    let origin = muelle_shell::launcher::Origin {
+        hwnd: app.input.0 as isize,
+        x: 0,
+        y: 0,
+    };
+    let _ = muelle_shell::launcher::open_from(&target, origin);
 }
 
 pub fn menu_bar_audio_changed() {
@@ -1239,6 +1311,18 @@ pub(super) unsafe extern "system" fn wndproc(
             Ok(())
         }),
         APP_BADGES_CHANGED => with_app("insignias de Windows", App::app_badges_changed),
+        NOTIFICATIONS_CHANGED => with_app("notificações", notifications_changed),
+        NOTIF_BANNER_CLICK => with_app("notificação clicada", |app| {
+            let id = w.0 as i64;
+            if let Some(app_id) = app
+                .notification_banners
+                .as_mut()
+                .and_then(|b| b.take_clicked_app(id))
+            {
+                open_notification_app(app, &app_id);
+            }
+            Ok(())
+        }),
         crate::overlays::OVERLAYS_CHANGED => {
             with_app("insignias de apps", |app| {
                 app.sync_badge_visuals()?;

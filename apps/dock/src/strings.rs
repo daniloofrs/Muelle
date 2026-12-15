@@ -156,6 +156,11 @@ pub struct Strings {
     pub cc_focus: &'static str,
     pub cc_windows_quick: &'static str,
     pub cc_on: &'static str,
+    pub notifications_title: &'static str,
+    pub notifications_dnd: &'static str,
+    pub notifications_clear_all: &'static str,
+    pub notifications_empty: &'static str,
+    pub notifications_now: &'static str,
 }
 
 /// 0 = not chosen yet (follow Windows). Nonzero values identify static catalogs.

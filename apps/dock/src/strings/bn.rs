@@ -140,4 +140,9 @@ pub(super) const TEXT: Strings = Strings {
     cc_focus: "ফোকাস",
     cc_windows_quick: "দ্রুত সেটিংস…",
     cc_on: "চালু",
+    notifications_title: "বিজ্ঞপ্তি",
+    notifications_dnd: "বিরক্ত করবেন না",
+    notifications_clear_all: "সব মুছুন",
+    notifications_empty: "কোনো বিজ্ঞপ্তি নেই",
+    notifications_now: "এখন",
 };

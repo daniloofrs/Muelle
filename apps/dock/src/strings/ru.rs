@@ -144,4 +144,9 @@ pub(super) const TEXT: Strings = Strings {
     cc_focus: "Фокус",
     cc_windows_quick: "Быстрые настройки…",
     cc_on: "Вкл.",
+    notifications_title: "Уведомления",
+    notifications_dnd: "Не беспокоить",
+    notifications_clear_all: "Очистить все",
+    notifications_empty: "Нет уведомлений",
+    notifications_now: "сейчас",
 };

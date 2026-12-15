@@ -221,6 +221,18 @@ impl MenuBar {
                 return self.scroll_library(gfx, -f32::from(delta) / 120.0 * 48.0);
             }
         }
+        if self.panel == Some(Island::Notifications) && self.notifications_max_scroll > 0.0 {
+            let bar = (self.bounds.bottom - self.bounds.top) as f32;
+            if y >= bar && x >= self.panel_span.left && x < self.panel_span.right {
+                let next = (self.notifications_scroll - f32::from(delta) / 120.0 * 48.0)
+                    .clamp(0.0, self.notifications_max_scroll);
+                if (next - self.notifications_scroll).abs() > 0.1 {
+                    self.notifications_scroll = next;
+                    self.refresh(gfx)?;
+                }
+                return Ok(true);
+            }
+        }
         let Some(viewport) = &self.usage_viewport else {
             return Ok(false);
         };

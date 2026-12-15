@@ -140,4 +140,9 @@ pub(super) const TEXT: Strings = Strings {
     cc_focus: "집중",
     cc_windows_quick: "빠른 설정…",
     cc_on: "켬",
+    notifications_title: "알림",
+    notifications_dnd: "방해 금지",
+    notifications_clear_all: "모두 지우기",
+    notifications_empty: "알림 없음",
+    notifications_now: "방금",
 };

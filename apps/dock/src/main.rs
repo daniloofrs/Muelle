@@ -34,6 +34,7 @@ mod menu;
 mod menubar;
 mod moments;
 mod multi_window_view;
+mod notification_banners;
 mod overlays;
 mod recovery;
 mod scene;

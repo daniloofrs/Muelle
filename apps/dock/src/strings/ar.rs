@@ -140,4 +140,9 @@ pub(super) const TEXT: Strings = Strings {
     cc_focus: "التركيز",
     cc_windows_quick: "الإعدادات السريعة…",
     cc_on: "مُفعّل",
+    notifications_title: "الإشعارات",
+    notifications_dnd: "عدم الإزعاج",
+    notifications_clear_all: "مسح الكل",
+    notifications_empty: "لا توجد إشعارات",
+    notifications_now: "الآن",
 };

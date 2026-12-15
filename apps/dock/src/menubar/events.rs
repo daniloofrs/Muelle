@@ -332,18 +332,28 @@ impl MenuBar {
         Ok(())
     }
 
-    pub fn tray_context(&self, x: f32, y: f32) {
+    pub fn tray_context(&mut self, gfx: &Gfx, x: f32, y: f32) -> Result<()> {
         if y < 0.0 || y >= HEIGHT * self.look.as_ref().map_or(1.0, |look| look.scale) {
-            return;
+            return Ok(());
         }
-        if let Some((_, _, Action::TrayIcon(id))) = self
+        let hit = self
             .zones
             .iter()
             .find(|(left, right, _)| x >= *left && x < *right)
-            && let Some(tray) = &self.tray
-        {
-            tray.invoke(*id, true);
+            .map(|(_, _, action)| *action);
+        match hit {
+            Some(Action::TrayIcon(id)) => {
+                if let Some(tray) = &self.tray {
+                    tray.invoke(id, true);
+                }
+            }
+            Some(Action::Notifications) if self.widgets.custom_notifications => {
+                self.dnd = !self.dnd;
+                self.refresh(gfx)?;
+            }
+            _ => {}
         }
+        Ok(())
     }
 
     pub fn click(&mut self, gfx: &Gfx, x: f32, y: f32) -> Result<()> {
@@ -609,6 +619,38 @@ impl MenuBar {
                     launcher::open_quick_settings_from(origin);
                     return Ok(());
                 }
+                IslandAction::ToggleDnd => {
+                    self.dnd = !self.dnd;
+                    return self.refresh(gfx);
+                }
+                IslandAction::ClearAllNotifications => {
+                    for item in &self.notifications {
+                        self.dismissed_ids.insert(item.id);
+                    }
+                    self.notifications.clear();
+                    self.unread_notifications = 0;
+                    self.notifications_scroll = 0.0;
+                    return self.refresh(gfx);
+                }
+                IslandAction::DismissNotification(id) => {
+                    self.dismissed_ids.insert(id);
+                    self.notifications.retain(|n| n.id != id);
+                    return self.refresh(gfx);
+                }
+                IslandAction::OpenNotification(id) => {
+                    if let Some(app_id) = self
+                        .notifications
+                        .iter()
+                        .find(|n| n.id == id)
+                        .map(|n| n.app_id.clone())
+                    {
+                        self.pending_open_notification = Some(app_id);
+                    }
+                    self.dismissed_ids.insert(id);
+                    self.notifications.retain(|n| n.id != id);
+                    self.dismiss_island(gfx)?;
+                    return Ok(());
+                }
             }
             self.refresh(gfx)?;
             if matches!(
@@ -674,7 +716,15 @@ impl MenuBar {
                     self.open_control_center_panel(gfx)?;
                 }
             }
-            Some(Action::Notifications) => launcher::open_notifications_from(origin),
+            Some(Action::Notifications) => {
+                if self.widgets.custom_notifications {
+                    if icon_panel_was_open != Some(Island::Notifications) {
+                        self.open_notifications_panel(gfx)?;
+                    }
+                } else {
+                    launcher::open_notifications_from(origin);
+                }
+            }
             Some(Action::Clock) => match &self.clock_target {
                 // A target that no longer opens (an uninstalled app) falls
                 // back to what the clock always opened.
@@ -1017,6 +1067,13 @@ impl MenuBar {
                 .then_some(self.brightness)
                 .flatten(),
             system_light: muelle_shell::system::uses_light_theme(),
+            notifications: if self.panel == Some(Island::Notifications) {
+                self.notifications.clone()
+            } else {
+                Vec::new()
+            },
+            dnd: self.dnd,
+            unread_notifications: self.unread_notifications,
         };
         self.apply_look(gfx, look)
     }

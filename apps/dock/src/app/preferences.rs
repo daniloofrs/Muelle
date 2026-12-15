@@ -400,6 +400,7 @@ impl App {
             island_hover_expand: self.config.menu_bar_island_hover_expand,
             music_visualizer: self.config.menu_bar_music_visualizer,
             notifications: self.config.menu_bar_notifications,
+            custom_notifications: self.config.menu_bar_custom_notifications,
             system_monitor: self.config.menu_bar_system_monitor,
             circle: self.config.menu_bar_circle,
             circle_menu: self.config.menu_bar_circle_menu,
@@ -486,6 +487,7 @@ impl App {
         self.sync_menu_bar_displays();
         self.apply_edge_settings();
         self.sync_volume_osd_hook();
+        self.sync_notifications_setting();
     }
 
     /// Installs or tears down the low-level hardware volume key hook according to
@@ -508,6 +510,42 @@ impl App {
                 osd.hide();
             }
             self.volume_osd = None;
+        }
+    }
+
+    /// Starts or tears down custom notification watching, native toast
+    /// suppression, and the floating banner stack according to config.
+    pub(super) fn sync_notifications_setting(&mut self) {
+        let enabled =
+            !cfg!(test) && self.config.menu_bar && self.config.menu_bar_custom_notifications;
+        if enabled {
+            if self.notification_watch.is_none() {
+                self.notification_watch = muelle_shell::notifications::NotificationWatch::start(
+                    self.input,
+                    super::NOTIFICATIONS_CHANGED,
+                );
+                if let (Some(watch), Some(bar)) = (&self.notification_watch, &mut self.menubar) {
+                    let _ = bar.set_notifications(&self.gfx, watch.snapshot(), 0);
+                }
+            }
+            if self.config.menu_bar_suppress_windows_toasts {
+                if self.toast_suppressor.is_none() {
+                    self.toast_suppressor = muelle_shell::notifications::ToastSuppressor::start();
+                }
+            } else {
+                self.toast_suppressor = None;
+            }
+            if let Some(banners) = &mut self.notification_banners {
+                let light = crate::appearance::menu_bar().light;
+                banners.update_style(self.config.menu_bar_notification_position, light);
+            }
+        } else {
+            self.toast_suppressor = None;
+            self.notification_watch = None;
+            if let Some(banners) = &mut self.notification_banners {
+                banners.clear();
+            }
+            self.notification_banners = None;
         }
     }
 

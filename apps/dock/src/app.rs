@@ -180,6 +180,10 @@ const START_FROM_KEY: u32 = WM_APP + 16;
 pub(crate) const RETAKE_TASKBAR: u32 = WM_APP + 17;
 /// Posted by `VolumeKeyHook` when `VK_VOLUME_UP/DOWN/MUTE` is pressed.
 const VOLUME_KEY_EVENT: u32 = WM_APP + 56;
+/// Posted by `NotificationWatch` when Windows' toast database changes.
+const NOTIFICATIONS_CHANGED: u32 = WM_APP + 58;
+/// Posted by `NotificationBanners` when a floating banner card is clicked.
+const NOTIF_BANNER_CLICK: u32 = WM_APP + 59;
 /// Shows the dock's window anyway if that word never comes.
 const DOCK_MOVED_LIMIT: std::time::Duration = std::time::Duration::from_millis(400);
 const TASKBAR_PREFS_CHANGED: u32 = WM_APP + 10;
@@ -914,6 +918,9 @@ pub(crate) struct App {
     menubar: Option<MenuBar>,
     volume_osd: Option<crate::volume_osd::VolumeOsd>,
     volume_keys: Option<muelle_shell::volume_keys::VolumeKeyHook>,
+    notification_watch: Option<muelle_shell::notifications::NotificationWatch>,
+    toast_suppressor: Option<muelle_shell::notifications::ToastSuppressor>,
+    notification_banners: Option<crate::notification_banners::NotificationBanners>,
     dock_mirrors: Vec<mirrors::DockMirror>,
     /// Bottom-right corner hit target that toggles Show Desktop (issue #211).
     desktop_corner: Option<crate::desktop_corner::DesktopCorner>,

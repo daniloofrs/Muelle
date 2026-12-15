@@ -619,3 +619,48 @@ fn menu_bar_volume_osd_and_music_tint_default_to_true_and_roundtrip()
     }
     Ok(())
 }
+
+#[test]
+fn menu_bar_custom_notifications_default_and_roundtrip() -> Result<(), serde_json::Error> {
+    let from_empty: Config = serde_json::from_str("{}")?;
+    assert!(from_empty.menu_bar_custom_notifications);
+    assert!(from_empty.menu_bar_suppress_windows_toasts);
+    assert_eq!(
+        from_empty.menu_bar_notification_position,
+        NotificationPosition::TopRight
+    );
+    assert_eq!(
+        from_empty.menu_bar_notification_monitor,
+        NotificationMonitor::Focused
+    );
+
+    let custom: Config = serde_json::from_str(
+        r#"{"menuBarCustomNotifications":false,"menuBarSuppressWindowsToasts":false,"menuBarNotificationPosition":"bottom-left","menuBarNotificationMonitor":"primary"}"#,
+    )?;
+    assert!(!custom.menu_bar_custom_notifications);
+    assert!(!custom.menu_bar_suppress_windows_toasts);
+    assert_eq!(
+        custom.menu_bar_notification_position,
+        NotificationPosition::BottomLeft
+    );
+    assert_eq!(
+        custom.menu_bar_notification_monitor,
+        NotificationMonitor::Primary
+    );
+
+    let serialized = serde_json::to_string(&custom)?;
+    let roundtrip: Config = serde_json::from_str(&serialized)?;
+    assert_eq!(roundtrip, custom);
+
+    for (raw, expected) in [
+        ("top-right", NotificationPosition::TopRight),
+        ("top-left", NotificationPosition::TopLeft),
+        ("bottom-right", NotificationPosition::BottomRight),
+        ("bottom-left", NotificationPosition::BottomLeft),
+    ] {
+        let parsed: Config =
+            serde_json::from_str(&format!(r#"{{"menuBarNotificationPosition":"{raw}"}}"#))?;
+        assert_eq!(parsed.menu_bar_notification_position, expected);
+    }
+    Ok(())
+}

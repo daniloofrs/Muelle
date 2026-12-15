@@ -70,6 +70,8 @@ export type SearchMonitor = "mouse" | "active" | "primary";
 export type SearchEngine = "google" | "bing" | "duckduckgo" | "brave" | "ecosia" | "startpage" | "custom";
 export type SearchStyle = "spotlight" | "launchpad" | "both";
 export type SearchTheme = "dock" | "windows" | "light" | "dark";
+export type NotificationPosition = "top-right" | "top-left" | "bottom-right" | "bottom-left";
+export type NotificationMonitor = "focused" | "primary";
 export interface SearchKeyword {
   word: string;
   url: string;
@@ -227,6 +229,14 @@ export interface Config {
   menuBarVolumeOsd?: boolean;
   /** Screen placement of the Liquid Glass hardware volume OSD. */
   menuBarVolumeOsdPosition?: VolumeOsdPosition;
+  /** Replace Windows' toast banners and notification center with macOS-style Liquid Glass banners and popover. */
+  menuBarCustomNotifications?: boolean;
+  /** Hide Windows' native toast banners while custom notifications are enabled. */
+  menuBarSuppressWindowsToasts?: boolean;
+  /** Screen corner where custom notification banners stack. */
+  menuBarNotificationPosition?: NotificationPosition;
+  /** Which display shows floating custom notification banners. */
+  menuBarNotificationMonitor?: NotificationMonitor;
   /** Whether the island shows in the menu bar. */
   menuBarIsland?: boolean;
   /** Where the island sits; "auto" keeps each style's own place. */

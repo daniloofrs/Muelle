@@ -4,6 +4,7 @@
 use anyhow::Result;
 use muelle_shell::{
     appbar::AppBar,
+    notifications::ToastNotification,
     status::{self, AudioWatch, Network, NetworkWatch, Privacy, TaskbarButtons},
     system,
     watch::RegistryWatch,
@@ -253,6 +254,13 @@ impl MenuBar {
             picture: None,
             icon_center: None,
             network_name: None,
+            notifications: Vec::new(),
+            dismissed_ids: std::collections::HashSet::new(),
+            unread_notifications: 0,
+            dnd: false,
+            notifications_scroll: 0.0,
+            notifications_max_scroll: 0.0,
+            pending_open_notification: None,
             status_tip: None,
             _network: primary
                 .then(|| NetworkWatch::new(hwnd.0 as isize, STATUS_CHANGED))
@@ -608,6 +616,13 @@ impl MenuBar {
         } else {
             Vec::new()
         };
+        look.notifications = if self.panel == Some(Island::Notifications) {
+            self.notifications.clone()
+        } else {
+            Vec::new()
+        };
+        look.dnd = self.dnd;
+        look.unread_notifications = self.unread_notifications;
         look.brightness = (self.panel == Some(Island::ControlCenter))
             .then_some(self.brightness)
             .flatten();
@@ -933,6 +948,42 @@ impl MenuBar {
         self.brightness = muelle_shell::brightness::get_brightness(center);
         self.network_name = muelle_shell::status::network_name();
         self.open_icon_panel(gfx, Island::ControlCenter)
+    }
+
+    pub(super) fn open_notifications_panel(&mut self, gfx: &Gfx) -> Result<()> {
+        self.unread_notifications = 0;
+        self.notifications_scroll = 0.0;
+        self.open_icon_panel(gfx, Island::Notifications)
+    }
+
+    pub fn set_notifications(
+        &mut self,
+        gfx: &Gfx,
+        items: Vec<ToastNotification>,
+        newly_arrived: usize,
+    ) -> Result<()> {
+        let filtered: Vec<ToastNotification> = items
+            .into_iter()
+            .filter(|n| !self.dismissed_ids.contains(&n.id))
+            .collect();
+        self.notifications = filtered;
+        if newly_arrived > 0 && self.panel != Some(Island::Notifications) {
+            self.unread_notifications = self.unread_notifications.saturating_add(newly_arrived);
+        }
+        if self.panel == Some(Island::Notifications) || newly_arrived > 0 {
+            self.refresh(gfx)?;
+        }
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn dnd(&self) -> bool {
+        self.dnd
+    }
+
+    #[must_use]
+    pub fn take_open_notification(&mut self) -> Option<String> {
+        self.pending_open_notification.take()
     }
 
     pub(super) fn open_icon_panel(&mut self, gfx: &Gfx, island: Island) -> Result<()> {

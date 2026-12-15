@@ -27,6 +27,8 @@ import {
   MAX_MAGNIFIED_SIZE,
   type IconProblem,
   type MenuBarIcon,
+  type NotificationMonitor,
+  type NotificationPosition,
   type VolumeOsdPosition,
   menuIconPreview,
   pickMenuIcon,
@@ -617,6 +619,44 @@ export function App() {
                           { value: "bottom-right", label: t.menuBarVolumeOsdBottomRight },
                         ]}
                         onChange={(menuBarVolumeOsdPosition) => update({ menuBarVolumeOsdPosition })}
+                      />
+                    </SubRow>
+                    <Row icon={<SettingIcon name="menu" />} label={t.menuBarCustomNotifications} hint={t.menuBarCustomNotificationsHint}>
+                      <Toggle
+                        label={t.menuBarCustomNotifications}
+                        checked={config.menuBarCustomNotifications ?? true}
+                        onChange={(menuBarCustomNotifications) => update({ menuBarCustomNotifications })}
+                      />
+                    </Row>
+                    <SubRow open={config.menuBarCustomNotifications ?? true} label={t.menuBarSuppressWindowsToasts}>
+                      <Toggle
+                        label={t.menuBarSuppressWindowsToasts}
+                        checked={config.menuBarSuppressWindowsToasts ?? true}
+                        onChange={(menuBarSuppressWindowsToasts) => update({ menuBarSuppressWindowsToasts })}
+                      />
+                    </SubRow>
+                    <SubRow open={config.menuBarCustomNotifications ?? true} label={t.menuBarNotificationPosition}>
+                      <Select<NotificationPosition>
+                        label={t.menuBarNotificationPosition}
+                        value={config.menuBarNotificationPosition ?? "top-right"}
+                        options={[
+                          { value: "top-right", label: t.menuBarNotificationTopRight },
+                          { value: "top-left", label: t.menuBarNotificationTopLeft },
+                          { value: "bottom-right", label: t.menuBarNotificationBottomRight },
+                          { value: "bottom-left", label: t.menuBarNotificationBottomLeft },
+                        ]}
+                        onChange={(menuBarNotificationPosition) => update({ menuBarNotificationPosition })}
+                      />
+                    </SubRow>
+                    <SubRow open={config.menuBarCustomNotifications ?? true} label={t.menuBarNotificationMonitor}>
+                      <Select<NotificationMonitor>
+                        label={t.menuBarNotificationMonitor}
+                        value={config.menuBarNotificationMonitor ?? "focused"}
+                        options={[
+                          { value: "focused", label: t.menuBarNotificationMonitorFocused },
+                          { value: "primary", label: t.menuBarNotificationMonitorPrimary },
+                        ]}
+                        onChange={(menuBarNotificationMonitor) => update({ menuBarNotificationMonitor })}
                       />
                     </SubRow>
                   </>

@@ -28,6 +28,7 @@ mod lifecycle;
 mod merged;
 mod music_visualizer;
 mod notice;
+mod notifications_panel;
 mod paint;
 mod panels;
 mod render;
@@ -55,11 +56,13 @@ use muelle_shell::{
     accessories::{Kind as AccessoryKind, Snapshot as AccessorySnapshot},
     appbar::AppBar,
     energy::{AppEnergy, EnergySampler},
+    notifications::ToastNotification,
     power::PowerMode,
     status::{AudioWatch, Network, NetworkWatch, Privacy, TaskbarButtons, Volume},
     system::Battery,
     watch::RegistryWatch,
 };
+use notifications_panel::notifications_panel_height;
 use std::{
     sync::{Arc, Mutex, atomic::AtomicBool},
     time::{Duration, Instant},
@@ -292,6 +295,8 @@ pub struct MenuBarWidgets {
     pub music_visualizer: bool,
     /// The notification bell at the right end (`Config::menu_bar_notifications`).
     pub notifications: bool,
+    /// Custom macOS-style notification banners & popover (`Config::menu_bar_custom_notifications`).
+    pub custom_notifications: bool,
     /// CPU, memory and network speed (`Config::menu_bar_system_monitor`).
     pub system_monitor: bool,
     /// A circle before the app's name (`Config::menu_bar_circle`).
@@ -336,6 +341,7 @@ impl Default for MenuBarWidgets {
             island_hover_expand: false,
             music_visualizer: false,
             notifications: false,
+            custom_notifications: true,
             system_monitor: false,
             circle: true,
             circle_menu: true,
@@ -430,6 +436,9 @@ struct Look {
     bluetooth_devices: Vec<bluetooth::PairedDevice>,
     brightness: Option<u8>,
     system_light: bool,
+    notifications: Vec<ToastNotification>,
+    dnd: bool,
+    unread_notifications: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -524,6 +533,7 @@ impl Look {
             Some(Island::ControlCenter) => {
                 control_center_panel_height(self.brightness.is_some(), self.status.volume.is_some())
             }
+            Some(Island::Notifications) => notifications_panel_height(&self.notifications),
             Some(Island::Notice) => NOTICE_HEIGHT,
             Some(Island::Usage) => self.usage_content_height(),
             None => 0.0,
@@ -559,6 +569,8 @@ enum Island {
     Bluetooth,
     /// Unified Control Center popover under the QuickSettings icon.
     ControlCenter,
+    /// Notification Center popover under the bell icon.
+    Notifications,
 }
 
 impl Island {
@@ -566,7 +578,11 @@ impl Island {
     fn hangs_from_icon(self) -> bool {
         matches!(
             self,
-            Island::Volume | Island::Battery | Island::Bluetooth | Island::ControlCenter
+            Island::Volume
+                | Island::Battery
+                | Island::Bluetooth
+                | Island::ControlCenter
+                | Island::Notifications
         )
     }
 }
@@ -657,6 +673,10 @@ enum IslandAction {
     CcSetBrightness { left: f32, width: f32 },
     CcOpenFocus,
     CcOpenQuickSettings,
+    ToggleDnd,
+    ClearAllNotifications,
+    DismissNotification(i64),
+    OpenNotification(i64),
 }
 
 /// Identifies a cached cover brush (either real embedded/SMTC artwork or one
@@ -1088,6 +1108,13 @@ pub struct MenuBar {
     bluetooth_devices: Vec<bluetooth::PairedDevice>,
     bluetooth_devices_shared: Arc<Mutex<Vec<bluetooth::PairedDevice>>>,
     brightness: Option<u8>,
+    notifications: Vec<ToastNotification>,
+    dismissed_ids: std::collections::HashSet<i64>,
+    unread_notifications: usize,
+    dnd: bool,
+    notifications_scroll: f32,
+    notifications_max_scroll: f32,
+    pending_open_notification: Option<String>,
 }
 
 /// What a copy of the bar on another display needs of its own.

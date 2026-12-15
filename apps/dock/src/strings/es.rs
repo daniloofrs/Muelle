@@ -136,4 +136,9 @@ pub(super) const TEXT: Strings = Strings {
     cc_focus: "Concentración",
     cc_windows_quick: "Config. rápida…",
     cc_on: "Activado",
+    notifications_title: "Notificaciones",
+    notifications_dnd: "No molestar",
+    notifications_clear_all: "Borrar todo",
+    notifications_empty: "Sin notificaciones",
+    notifications_now: "ahora",
 };
