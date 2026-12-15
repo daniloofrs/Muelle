@@ -724,6 +724,11 @@ pub fn screen_has_fullscreen(screen: RECT) -> bool {
             if ex_style & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0 | WS_EX_TRANSPARENT.0) != 0 {
                 return BOOL(1);
             }
+            // Picture-in-picture and other floating overlays stay above the
+            // app the display shows; look past them.
+            if ex_style & WS_EX_TOPMOST.0 != 0 && !fills_screen(hwnd, walk.screen) {
+                return BOOL(1);
+            }
             let mut pid = 0u32;
             GetWindowThreadProcessId(hwnd, Some(&mut pid));
             if pid == walk.current_pid {

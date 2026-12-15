@@ -688,8 +688,7 @@ impl App {
         // The bar follows what its display shows, not only the window in
         // front: a game or video stays full screen while the user works on
         // another display.
-        let bar_display_fullscreen =
-            bar_fullscreen || tracker::display_is_fullscreen(monitor.screen);
+        let bar_display_fullscreen = bar_fullscreen;
         self.sync_desktop_corner_state(monitor, !bar_display_fullscreen);
         let mut mirror_fullscreen = self.update_dock_mirrors_fullscreen()?;
         let fullscreen = self.dock_monitor().map_or(bar_fullscreen, |dock| {
@@ -732,8 +731,7 @@ impl App {
             .then(|| tracker::visible_rect(front))
             .flatten();
             for (display, mirror) in bar.mirrors_mut() {
-                let full = tracker::screen_has_fullscreen(display)
-                    || tracker::display_is_fullscreen(display);
+                let full = tracker::screen_has_fullscreen(display);
                 mirror_fullscreen |= full;
                 let result = mirror
                     .set_dimmed(menu_bar_dimmed_on(followed, display))

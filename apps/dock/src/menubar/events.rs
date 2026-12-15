@@ -938,28 +938,7 @@ impl MenuBar {
         }
         let appearance = appearance::menu_bar();
         let input = system::input_language();
-        let music_tint = self
-            .widgets
-            .music_tint
-            .then(|| {
-                track
-                    .as_ref()
-                    .filter(|t| t.playing)
-                    .and_then(|t| t.artwork.as_deref())
-                    .and_then(|art| {
-                        super::merged::music_bar_tint(
-                            art,
-                            appearance.light,
-                            appearance.glass.is_translucent(),
-                        )
-                    })
-            })
-            .flatten();
-        let tint = if music_tint.is_some() {
-            None
-        } else {
-            self.window_color.filter(|_| self.widgets.window_tint)
-        };
+        let (music_tint, tint, light) = self.resolve_tints(appearance, track.as_ref());
         let shown = self.visible && (!self.auto_hide || self.revealed);
         self.sync_input_timer(
             shown,
@@ -978,7 +957,7 @@ impl MenuBar {
             screen: monitor.screen,
             scale: monitor.scale,
             material: appearance.material,
-            light: tint.map_or(appearance.light, muelle_shell::sample::is_light),
+            light,
             glass: appearance.glass,
             tint,
             music_tint,
@@ -1170,6 +1149,36 @@ impl MenuBar {
         ])
     }
 
+    fn resolve_tints(
+        &self,
+        appearance: appearance::Look,
+        track: Option<&Track>,
+    ) -> (Option<windows::UI::Color>, Option<[u8; 3]>, bool) {
+        let music_tint = self
+            .widgets
+            .music_tint
+            .then(|| {
+                track
+                    .filter(|t| t.playing)
+                    .and_then(|t| t.artwork.as_deref())
+                    .and_then(|art| {
+                        super::merged::music_bar_tint(
+                            art,
+                            appearance.light,
+                            appearance.glass.is_translucent(),
+                        )
+                    })
+            })
+            .flatten();
+        let tint = if music_tint.is_some() {
+            None
+        } else {
+            self.window_color.filter(|_| self.widgets.window_tint)
+        };
+        let light = tint.map_or(appearance.light, muelle_shell::sample::is_light);
+        (music_tint, tint, light)
+    }
+
     /// Track changes only need to update the contents of the island.
     pub fn media_changed(&mut self, gfx: &Gfx) -> Result<()> {
         let Some(mut look) = self.look.clone() else {
@@ -1194,6 +1203,11 @@ impl MenuBar {
             self.look = Some(look);
             return self.progress_tick(gfx);
         }
+        let appearance = appearance::menu_bar();
+        let (music_tint, tint, light) = self.resolve_tints(appearance, look.track.as_ref());
+        look.music_tint = music_tint;
+        look.tint = tint;
+        look.light = light;
         self.panel = available_panel(
             self.panel,
             look.track.is_some(),
