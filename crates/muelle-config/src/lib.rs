@@ -185,6 +185,8 @@ pub struct Config {
     /// An always visible bar takes the colour of the maximized window under
     /// it, keeping the blur. Off by default.
     pub menu_bar_window_tint: bool,
+    /// Tints the menu bar glass with the playing track's album cover. On by default.
+    pub menu_bar_music_tint: bool,
     /// The island with music and AI usage in the menu bar. On by default.
     pub menu_bar_island: bool,
     /// Where the island sits along the bar.
@@ -1000,6 +1002,7 @@ impl Default for Config {
             menu_bar_all_displays: true,
             menu_bar_dim_inactive: false,
             menu_bar_window_tint: false,
+            menu_bar_music_tint: true,
             menu_bar_island: true,
             menu_bar_island_position: IslandPosition::Auto,
             menu_bar_usage_separate: false,
@@ -2431,6 +2434,21 @@ mod dock_apps_tests {
             DockPosition::Bottom
         );
         let _ = fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn menu_bar_music_tint_defaults_to_true_and_roundtrips() -> Result<(), ConfigError> {
+        let from_empty: Config = serde_json::from_str("{}")?;
+        assert!(from_empty.menu_bar_music_tint);
+
+        let disabled: Config = serde_json::from_str(r#"{"menuBarMusicTint":false}"#)?;
+        assert!(!disabled.menu_bar_music_tint);
+        let serialized = serde_json::to_string(&disabled)?;
+        assert!(serialized.contains(r#""menuBarMusicTint":false"#));
+
+        let roundtrip: Config = serde_json::from_str(&serialized)?;
+        assert!(!roundtrip.menu_bar_music_tint);
         Ok(())
     }
 }

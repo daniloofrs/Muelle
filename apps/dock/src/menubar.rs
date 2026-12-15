@@ -69,9 +69,9 @@ use windows::{
     Foundation::TimeSpan,
     UI::Color,
     UI::Composition::{
-        CompositionBrush, CompositionRoundedRectangleGeometry, CompositionScopedBatch,
-        CompositionSurfaceBrush, Compositor, ContainerVisual, Desktop::DesktopWindowTarget,
-        ShapeVisual, SpriteVisual, Visual,
+        CompositionBrush, CompositionColorBrush, CompositionRoundedRectangleGeometry,
+        CompositionScopedBatch, CompositionSurfaceBrush, Compositor, ContainerVisual,
+        Desktop::DesktopWindowTarget, ShapeVisual, SpriteVisual, Visual,
     },
     Win32::{
         Foundation::{HWND, POINT, RECT},
@@ -305,6 +305,8 @@ pub struct MenuBarWidgets {
     pub icon: MenuBarIcon,
     /// Takes the colour of the maximized window (`Config::menu_bar_window_tint`).
     pub window_tint: bool,
+    /// Tints the menu bar glass with the playing track's album cover (`Config::menu_bar_music_tint`).
+    pub music_tint: bool,
     /// Whether the island shows (`Config::menu_bar_island`).
     pub island: bool,
     pub island_position: IslandPosition,
@@ -342,6 +344,7 @@ impl Default for MenuBarWidgets {
             circle_menu: true,
             icon: MenuBarIcon::Ring,
             window_tint: false,
+            music_tint: true,
             island: true,
             island_position: IslandPosition::Auto,
             usage_separate: false,
@@ -394,6 +397,8 @@ struct Look {
     app_name: String,
     /// The colour of the maximized window under the bar, while tinting.
     tint: Option<[u8; 3]>,
+    /// Translucent overlay tint derived from the playing track's album cover.
+    music_tint: Option<Color>,
     /// The app in front is on another display: its name shows dimmed here,
     /// as macOS does on the menu bars of the other displays.
     dim_app: bool,
@@ -1068,6 +1073,9 @@ pub struct MenuBar {
     /// The maximized window the bar takes its colour from, and that colour.
     window_source: isize,
     window_color: Option<[u8; 3]>,
+    music_tint_brush: Option<CompositionColorBrush>,
+    music_tint_target: Option<Color>,
+    music_tint_changed_at: Option<Instant>,
     visual_height: i32,
     triggers_span: Span,
     /// The AI capsules apart from the island; empty without them.

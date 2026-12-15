@@ -985,7 +985,28 @@ impl MenuBar {
         }
         let appearance = appearance::menu_bar();
         let input = system::input_language();
-        let tint = self.window_color.filter(|_| self.widgets.window_tint);
+        let music_tint = self
+            .widgets
+            .music_tint
+            .then(|| {
+                track
+                    .as_ref()
+                    .filter(|t| t.playing)
+                    .and_then(|t| t.artwork.as_deref())
+                    .and_then(|art| {
+                        super::merged::music_bar_tint(
+                            art,
+                            appearance.light,
+                            appearance.glass.is_translucent(),
+                        )
+                    })
+            })
+            .flatten();
+        let tint = if music_tint.is_some() {
+            None
+        } else {
+            self.window_color.filter(|_| self.widgets.window_tint)
+        };
         let shown = self.visible && (!self.auto_hide || self.revealed);
         self.sync_input_timer(
             shown,
@@ -1007,6 +1028,7 @@ impl MenuBar {
             light: tint.map_or(appearance.light, muelle_shell::sample::is_light),
             glass: appearance.glass,
             tint,
+            music_tint,
             app_name: self.app_name.clone(),
             dim_app: !self.mirrors.is_empty()
                 && self

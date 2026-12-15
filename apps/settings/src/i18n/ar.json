@@ -100,6 +100,8 @@
   "menuBarDimInactiveHint": "كما في macOS، يُعتَّم شريط الشاشة التي لا تعمل عليها.",
   "menuBarWindowTint": "مطابقة لون النافذة",
   "menuBarWindowTintHint": "عندما يكون الشريط ظاهرًا دائمًا والنافذة مكبّرة، يأخذ الشريط لونها تمامًا دون تمويه.",
+  "menuBarMusicTint": "مطابقة لون الموسيقى",
+  "menuBarMusicTintHint": "يلوّن زجاج شريط القوائم بلون غلاف الأغنية قيد التشغيل.",
   "menuBarContent": "في الشريط",
   "menuBarMusic": "مشغل الوسائط",
   "menuBarMusicHint": "يعرض المحتوى وعناصر التحكم في الجزيرة.",

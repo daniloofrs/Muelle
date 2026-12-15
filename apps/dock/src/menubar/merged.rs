@@ -88,6 +88,36 @@ pub(super) fn tint_of(artwork: Option<&IconImage>, light: bool) -> [u8; 3] {
     mixed.map(|channel| channel.clamp(0.0, 255.0) as u8)
 }
 
+/// Balanced translucent tint for the menu bar derived from the playing track's
+/// album cover, preserving icon and text legibility in both light and dark themes.
+pub(super) fn music_bar_tint(artwork: &IconImage, light: bool, translucent: bool) -> Option<Color> {
+    let [r, g, b] = predominant(artwork)?;
+    let lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    let [mut r, mut g, mut b] = [r, g, b].map(|c| (lum + (c - lum) * 1.25).clamp(0.0, 255.0));
+
+    let alpha = if light {
+        [r, g, b] = [r, g, b].map(|c| 255.0 - (255.0 - c) * 0.34);
+        if translucent { 96 } else { 210 }
+    } else {
+        let brightest = r.max(g).max(b);
+        if brightest > 128.0 {
+            let scale = 128.0 / brightest;
+            [r, g, b] = [r * scale, g * scale, b * scale];
+        } else if brightest > 1.0 && brightest < 68.0 {
+            let scale = 68.0 / brightest;
+            [r, g, b] = [r * scale, g * scale, b * scale];
+        }
+        if translucent { 108 } else { 210 }
+    };
+
+    Some(rgba(
+        r.clamp(0.0, 255.0) as u8,
+        g.clamp(0.0, 255.0) as u8,
+        b.clamp(0.0, 255.0) as u8,
+        alpha,
+    ))
+}
+
 fn opaque([red, green, blue]: [u8; 3]) -> Color {
     rgba(red, green, blue, 250)
 }
@@ -360,5 +390,93 @@ mod tests {
         let [red, green, blue] = tint_of(Some(&image), false);
         assert!(red > 60 && red > green + 30 && red > blue + 30 && red <= 78);
         assert_eq!(tint_of(None, false), [13, 27, 52]);
+    }
+}
+
+#[cfg(test)]
+mod music_bar_tint_tests {
+    use anyhow::{Context, Result};
+
+    use super::*;
+
+    fn solid_icon(b: u8, g: u8, r: u8, a: u8) -> IconImage {
+        IconImage {
+            width: 2,
+            height: 2,
+            bgra: [b, g, r, a].repeat(4),
+        }
+    }
+
+    #[test]
+    fn returns_none_for_transparent_or_empty_artwork() {
+        assert_eq!(
+            music_bar_tint(&solid_icon(200, 100, 50, 0), false, true),
+            None
+        );
+        assert_eq!(
+            music_bar_tint(
+                &IconImage {
+                    width: 0,
+                    height: 0,
+                    bgra: Vec::new(),
+                },
+                true,
+                true,
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn dark_translucent_preserves_dominant_hue_and_caps_brightness() -> Result<()> {
+        let red = music_bar_tint(&solid_icon(20, 20, 240, 255), false, true)
+            .context("expected red tint")?;
+        assert_eq!(red.A, 108);
+        assert!(red.R > red.G && red.R > red.B);
+        assert!(red.R.max(red.G).max(red.B) <= 128);
+
+        let blue = music_bar_tint(&solid_icon(230, 30, 10, 255), false, true)
+            .context("expected blue tint")?;
+        assert_eq!(blue.A, 108);
+        assert!(blue.B > blue.R && blue.B > blue.G);
+        assert!(blue.R.max(blue.G).max(blue.B) <= 128);
+        Ok(())
+    }
+
+    #[test]
+    fn very_dark_colored_artwork_is_lifted_without_blowing_out() -> Result<()> {
+        let dark_purple = music_bar_tint(&solid_icon(30, 5, 25, 255), false, true)
+            .context("expected dark purple tint")?;
+        let max_ch = dark_purple.R.max(dark_purple.G).max(dark_purple.B);
+        assert!((65..=128).contains(&max_ch));
+        assert_eq!(dark_purple.A, 108);
+        Ok(())
+    }
+
+    #[test]
+    fn light_translucent_keeps_pale_readable_tint() -> Result<()> {
+        let color = music_bar_tint(&solid_icon(20, 180, 30, 255), true, true)
+            .context("expected light tint")?;
+        assert_eq!(color.A, 96);
+        assert!(color.R >= 165 && color.G >= 165 && color.B >= 165);
+        assert!(color.G > color.R && color.G > color.B);
+        Ok(())
+    }
+
+    #[test]
+    fn solid_mode_uses_opaque_alpha() -> Result<()> {
+        assert_eq!(
+            music_bar_tint(&solid_icon(20, 20, 240, 255), false, false)
+                .context("expected dark solid tint")?
+                .A,
+            210
+        );
+        assert_eq!(
+            music_bar_tint(&solid_icon(20, 20, 240, 255), true, false)
+                .context("expected light solid tint")?
+                .A,
+            210
+        );
+        Ok(())
     }
 }

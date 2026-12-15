@@ -151,6 +151,9 @@ impl MenuBar {
             app_name: String::new(),
             window_source: 0,
             window_color: None,
+            music_tint_brush: None,
+            music_tint_target: None,
+            music_tint_changed_at: None,
             look: None,
             zones: Vec::new(),
             visible: true,
@@ -574,7 +577,8 @@ impl MenuBar {
         let mut look = primary.clone();
         look.screen = monitor.screen;
         look.scale = monitor.scale;
-        // The window under the primary bar says nothing about this display.
+        // The window under the primary bar says nothing about this display,
+        // while music tinting applies across all displays.
         look.tint = None;
         look.light = crate::appearance::menu_bar().light;
         // Its own popup, if open there, and its own pressed button.

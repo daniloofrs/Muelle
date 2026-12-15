@@ -401,6 +401,7 @@ impl App {
             circle_menu: self.config.menu_bar_circle_menu,
             icon: self.config.menu_bar_icon,
             window_tint: self.config.menu_bar_window_tint,
+            music_tint: self.config.menu_bar_music_tint,
             island: self.config.menu_bar_island,
             island_position: self.config.menu_bar_island_position,
             usage_separate: self.config.menu_bar_usage_separate,

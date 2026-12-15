@@ -8,9 +8,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use windows::{
     Foundation::TimeSpan,
-    UI::Composition::{
-        CompositionSpriteShape, CompositionSurfaceBrush, ContainerVisual, SpriteVisual,
-        VisualCollection,
+    UI::{
+        Color,
+        Composition::{
+            CompositionColorSpace, CompositionSpriteShape, CompositionSurfaceBrush,
+            ContainerVisual, SpriteVisual, VisualCollection,
+        },
     },
     Win32::Foundation::RECT,
     core::{Interface, h},
@@ -53,6 +56,8 @@ use super::{
 const NAME_LIFT: f32 = 1.2;
 /// How long the grown notch takes to open.
 const OPENING: Duration = Duration::from_millis(280);
+/// Duration of the smooth menu-bar album tint transition.
+const MUSIC_TINT_MS: i64 = 400;
 
 impl MenuBar {
     /// The icon before the app's name, `side` pixels square, as it is while
@@ -156,6 +161,63 @@ impl MenuBar {
         Ok(icon)
     }
 
+    /// Updates the persistent `CompositionColorBrush` used for the music tint
+    /// overlay, smoothly animating color/opacity changes over 400ms without
+    /// restarting on unrelated bar redraws.
+    fn sync_music_tint(&mut self, gfx: &Gfx, target: Option<Color>) -> Result<()> {
+        if target == self.music_tint_target {
+            return Ok(());
+        }
+        let prev = self.music_tint_target;
+        let was_idle = prev.is_none()
+            && self
+                .music_tint_changed_at
+                .is_none_or(|at| at.elapsed() >= Duration::from_millis(MUSIC_TINT_MS as u64));
+        self.music_tint_target = target;
+        self.music_tint_changed_at = Some(Instant::now());
+
+        let end_color = match target {
+            Some(color) => color,
+            None => prev.map_or(rgba(0, 0, 0, 0), |c| Color { A: 0, ..c }),
+        };
+
+        let c = &gfx.compositor;
+        let brush = match &self.music_tint_brush {
+            Some(brush) => brush.clone(),
+            None => {
+                let initial = if target.is_some() {
+                    Color { A: 0, ..end_color }
+                } else {
+                    end_color
+                };
+                let created = c.CreateColorBrushWithColor(initial)?;
+                self.music_tint_brush = Some(created.clone());
+                created
+            }
+        };
+
+        if system::animations_enabled() {
+            if target.is_some() && was_idle {
+                brush.StopAnimation(h!("Color"))?;
+                brush.SetColor(Color { A: 0, ..end_color })?;
+            }
+            let anim = c.CreateColorKeyFrameAnimation()?;
+            anim.SetDuration(TimeSpan {
+                Duration: MUSIC_TINT_MS * 10_000,
+            })?;
+            anim.SetInterpolationColorSpace(CompositionColorSpace::Rgb)?;
+            let ease =
+                c.CreateCubicBezierEasingFunction(Vector2::new(0.2, 0.8), Vector2::new(0.2, 1.0))?;
+            anim.InsertExpressionKeyFrame(0.0, h!("this.StartingValue"))?;
+            anim.InsertKeyFrameWithEasingFunction(1.0, end_color, &ease)?;
+            brush.StartAnimation(h!("Color"), &anim)?;
+        } else {
+            brush.StopAnimation(h!("Color"))?;
+            brush.SetColor(end_color)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn build(&mut self, gfx: &Gfx, look: &Look) -> Result<()> {
         self.music_bars.clear();
         let c = &gfx.compositor;
@@ -196,6 +258,18 @@ impl MenuBar {
             })?;
             fill.SetBrush(brush)?;
             layers.InsertAtTop(&fill)?;
+        }
+        self.sync_music_tint(gfx, look.music_tint)?;
+        if look.tint.is_none()
+            && let Some(brush) = &self.music_tint_brush
+        {
+            let overlay = c.CreateSpriteVisual()?;
+            overlay.SetSize(Vector2 {
+                X: width,
+                Y: height,
+            })?;
+            overlay.SetBrush(brush)?;
+            layers.InsertAtTop(&overlay)?;
         }
 
         // `lift` raises an item above the middle of the bar.

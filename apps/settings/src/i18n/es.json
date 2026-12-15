@@ -100,6 +100,8 @@
   "menuBarDimInactiveHint": "Como en macOS, la barra de una pantalla en la que no trabajas se atenúa.",
   "menuBarWindowTint": "Teñir con el color de la ventana",
   "menuBarWindowTintHint": "Con la barra siempre visible y una ventana maximizada, la barra toma exactamente su color, sin desenfoque.",
+  "menuBarMusicTint": "Usar el color de la música",
+  "menuBarMusicTintHint": "Tiñe el cristal de la barra de menús con el color de la carátula en reproducción.",
   "menuBarContent": "En la barra",
   "menuBarMusic": "Reproductor multimedia",
   "menuBarMusicHint": "Muestra el contenido y sus controles en la isla.",

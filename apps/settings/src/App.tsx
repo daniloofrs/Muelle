@@ -581,13 +581,22 @@ export function App() {
                   />
                 </SubRow>
                 {config.menuBar ? (
-                  <Row icon={<SettingIcon name="menu" />} label={t.menuBarWindowTint} hint={t.menuBarWindowTintHint}>
-                    <Toggle
-                      label={t.menuBarWindowTint}
-                      checked={config.menuBarWindowTint ?? false}
-                      onChange={(menuBarWindowTint) => update({ menuBarWindowTint })}
-                    />
-                  </Row>
+                  <>
+                    <Row icon={<SettingIcon name="menu" />} label={t.menuBarWindowTint} hint={t.menuBarWindowTintHint}>
+                      <Toggle
+                        label={t.menuBarWindowTint}
+                        checked={config.menuBarWindowTint ?? false}
+                        onChange={(menuBarWindowTint) => update({ menuBarWindowTint })}
+                      />
+                    </Row>
+                    <Row icon={<SettingIcon name="music" />} label={t.menuBarMusicTint} hint={t.menuBarMusicTintHint}>
+                      <Toggle
+                        label={t.menuBarMusicTint}
+                        checked={config.menuBarMusicTint ?? true}
+                        onChange={(menuBarMusicTint) => update({ menuBarMusicTint })}
+                      />
+                    </Row>
+                  </>
                 ) : null}
               </Card>
               <WallpaperGallery texts={t} onApplied={(image) => {

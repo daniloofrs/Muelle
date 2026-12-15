@@ -209,6 +209,8 @@ export interface Config {
   menuBarDimInactive?: boolean;
   /** An always visible bar takes the maximized window's colour. */
   menuBarWindowTint?: boolean;
+  /** Tints the menu bar glass with the playing track's album cover. */
+  menuBarMusicTint?: boolean;
   /** Whether the island shows in the menu bar. */
   menuBarIsland?: boolean;
   /** Where the island sits; "auto" keeps each style's own place. */

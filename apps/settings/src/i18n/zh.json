@@ -100,6 +100,8 @@
   "menuBarDimInactiveHint": "与 macOS 一样，你未在使用的显示器上的菜单栏会变暗。",
   "menuBarWindowTint": "跟随窗口颜色",
   "menuBarWindowTintHint": "当菜单栏始终显示且窗口最大化时，菜单栏会完全采用该窗口的颜色，不带模糊效果。",
+  "menuBarMusicTint": "跟随音乐颜色",
+  "menuBarMusicTintHint": "使用当前播放曲目的专辑封面颜色为菜单栏玻璃着色。",
   "menuBarContent": "栏中显示",
   "menuBarMusic": "媒体播放器",
   "menuBarMusicHint": "在岛中显示媒体内容和控制按钮。",
