@@ -261,6 +261,7 @@ impl MenuBar {
             notifications_scroll: 0.0,
             notifications_max_scroll: 0.0,
             pending_open_notification: None,
+            pending_dnd_change: None,
             status_tip: None,
             _network: primary
                 .then(|| NetworkWatch::new(hwnd.0 as isize, STATUS_CHANGED))
@@ -502,6 +503,7 @@ impl MenuBar {
             bar.set_smart_hide(self.smart)?;
             bar.set_clock_target(self.clock_target.as_deref());
             bar.visible = self.visible;
+            bar.dnd = self.dnd;
             bar.picture.clone_from(&self.picture);
             self.mirrors.push(bar);
         }
@@ -979,14 +981,32 @@ impl MenuBar {
         Ok(())
     }
 
+    pub fn set_dnd(&mut self, gfx: &Gfx, dnd: bool) -> Result<()> {
+        let changed = self.dnd != dnd;
+        self.dnd = dnd;
+        for mirror in &mut self.mirrors {
+            mirror.set_dnd(gfx, dnd)?;
+        }
+        if changed {
+            self.refresh(gfx)?;
+        }
+        Ok(())
+    }
+
     #[must_use]
-    pub fn dnd(&self) -> bool {
-        self.dnd
+    pub fn take_dnd_change(&mut self) -> Option<bool> {
+        self.pending_dnd_change
+            .take()
+            .or_else(|| self.mirrors.iter_mut().find_map(Self::take_dnd_change))
     }
 
     #[must_use]
     pub fn take_open_notification(&mut self) -> Option<String> {
-        self.pending_open_notification.take()
+        self.pending_open_notification.take().or_else(|| {
+            self.mirrors
+                .iter_mut()
+                .find_map(Self::take_open_notification)
+        })
     }
 
     pub(super) fn open_icon_panel(&mut self, gfx: &Gfx, island: Island) -> Result<()> {

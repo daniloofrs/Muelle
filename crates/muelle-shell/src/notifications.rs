@@ -7,6 +7,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
         mpsc::{self, RecvTimeoutError},
     },
     thread::{self, JoinHandle},
@@ -15,12 +16,18 @@ use std::{
 
 use windows::{
     Win32::{
-        Foundation::{HWND, LPARAM, MAX_PATH, RECT, WPARAM},
-        Graphics::Gdi::{
-            GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+        Foundation::{HWND, LPARAM, MAX_PATH, RECT, RPC_E_CHANGED_MODE, S_FALSE, S_OK, WPARAM},
+        Graphics::{
+            Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
+            Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
         },
         System::{
+            Com::{
+                CLSCTX_LOCAL_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
+                CoTaskMemFree, CoUninitialize,
+            },
             LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW},
+            SystemInformation::GetTickCount64,
             Threading::{
                 OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
                 QueryFullProcessImageNameW,
@@ -29,15 +36,24 @@ use windows::{
         UI::{
             Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent},
             HiDpi::GetDpiForWindow,
+            Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LWIN, VK_RWIN},
             WindowsAndMessaging::{
-                EVENT_OBJECT_SHOW, GWL_EXSTYLE, GetClassNameW, GetWindowLongW, GetWindowRect,
-                GetWindowThreadProcessId, OBJID_WINDOW, PostMessageW, SW_HIDE, ShowWindow,
-                WINEVENT_OUTOFCONTEXT, WS_EX_NOACTIVATE,
+                EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW, GWL_EXSTYLE, GetClassNameW,
+                GetForegroundWindow, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId,
+                IsWindowVisible, OBJID_WINDOW, PostMessageW, SW_HIDE, ShowWindow,
+                WINEVENT_OUTOFCONTEXT, WS_EX_NOACTIVATE, WS_EX_TOPMOST,
             },
         },
     },
-    core::{PCSTR, PWSTR, w},
+    core::{GUID, HRESULT, IUnknown, Interface, PCSTR, PCWSTR, PWSTR, w},
 };
+
+const EVENT_OBJECT_UNCLOAKED: u32 = 0x8018;
+const WNF_SHEL_QUIETHOURS_ACTIVE_PROFILE_CHANGED: u64 = 0x0D83_063E_A3BF_1C75;
+const CLSID_QUIET_HOURS_SETTINGS: GUID = GUID::from_u128(0xF533_21FA_34F8_4B7F_B9A3_3618_77CB_94CF);
+const IID_QUIET_HOURS_SETTINGS: GUID = GUID::from_u128(0x6BFF_4732_81EC_4FFB_AE67_B6C1_BC29_631F);
+
+static SUPPRESS_PAUSE_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
 
 const CHECK_EVERY: Duration = Duration::from_millis(300);
 const MAX_HISTORY: usize = 60;
@@ -230,13 +246,20 @@ fn unescape_xml(input: &str) -> String {
 struct SharedState {
     history: Vec<ToastNotification>,
     pending_new: VecDeque<ToastNotification>,
+    dnd: bool,
 }
 
-/// Watches `wpndatabase.db` in read-only mode and notifies `window` with
-/// `message` whenever toast notifications are added or removed.
+enum WatchCmd {
+    Stop,
+    SetDnd(bool),
+}
+
+/// Watches `wpndatabase.db` in read-only mode, tracks Windows Do Not Disturb
+/// state, and notifies `window` with `message` whenever toast notifications or
+/// DND state change.
 pub struct NotificationWatch {
     shared: Arc<Mutex<SharedState>>,
-    stop: Option<mpsc::Sender<()>>,
+    cmd: Option<mpsc::Sender<WatchCmd>>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -248,7 +271,7 @@ impl NotificationWatch {
         let path = database_path()?;
         let shared = Arc::new(Mutex::new(SharedState::default()));
         let worker_shared = Arc::clone(&shared);
-        let (stop, stopped) = mpsc::channel();
+        let (cmd_tx, cmd_rx) = mpsc::channel();
         let (ready, opened) = mpsc::channel();
         let window_raw = window.0 as isize;
         let thread = thread::Builder::new()
@@ -264,12 +287,14 @@ impl NotificationWatch {
                     return;
                 };
                 let mut last_seen_id = initial.iter().map(|n| n.id).max().unwrap_or(0);
+                let mut last_dnd = query_windows_dnd().unwrap_or(false);
                 {
                     let mut guard = worker_shared.lock().unwrap_or_else(PoisonError::into_inner);
                     guard.history = initial;
+                    guard.dnd = last_dnd;
                 }
                 let _ = ready.send(true);
-                // Post initial snapshot so the bell has history immediately.
+                // Post initial snapshot so the bell has history and DND state immediately.
                 unsafe {
                     let _ = PostMessageW(
                         Some(HWND(window_raw as *mut _)),
@@ -281,10 +306,42 @@ impl NotificationWatch {
 
                 let mut version = database.data_version();
                 loop {
-                    match stopped.recv_timeout(CHECK_EVERY) {
+                    match cmd_rx.recv_timeout(CHECK_EVERY) {
+                        Ok(WatchCmd::Stop) | Err(RecvTimeoutError::Disconnected) => return,
+                        Ok(WatchCmd::SetDnd(enabled)) => {
+                            let _ = set_windows_dnd(enabled);
+                            let confirmed = query_windows_dnd().unwrap_or(enabled);
+                            last_dnd = confirmed;
+                            {
+                                let mut guard =
+                                    worker_shared.lock().unwrap_or_else(PoisonError::into_inner);
+                                guard.dnd = confirmed;
+                            }
+                            // SAFETY: Payload-free notification to the dock's UI window.
+                            unsafe {
+                                let _ = PostMessageW(
+                                    Some(HWND(window_raw as *mut _)),
+                                    message,
+                                    WPARAM(0),
+                                    LPARAM(0),
+                                );
+                            }
+                            continue;
+                        }
                         Err(RecvTimeoutError::Timeout) => {}
-                        _ => return,
                     }
+
+                    let mut should_notify = false;
+                    if let Some(win_dnd) = query_windows_dnd()
+                        && win_dnd != last_dnd
+                    {
+                        last_dnd = win_dnd;
+                        let mut guard =
+                            worker_shared.lock().unwrap_or_else(PoisonError::into_inner);
+                        guard.dnd = win_dnd;
+                        should_notify = true;
+                    }
+
                     let now = database.data_version();
                     if now.is_some() && now != version {
                         version = now;
@@ -307,17 +364,20 @@ impl NotificationWatch {
                                 for item in arrived.into_iter().rev() {
                                     guard.pending_new.push_back(item);
                                 }
-                                drop(guard);
-                                // SAFETY: Payload-free notification to the dock's UI window.
-                                unsafe {
-                                    let _ = PostMessageW(
-                                        Some(HWND(window_raw as *mut _)),
-                                        message,
-                                        WPARAM(0),
-                                        LPARAM(0),
-                                    );
-                                }
+                                should_notify = true;
                             }
+                        }
+                    }
+
+                    if should_notify {
+                        // SAFETY: Payload-free notification to the dock's UI window.
+                        unsafe {
+                            let _ = PostMessageW(
+                                Some(HWND(window_raw as *mut _)),
+                                message,
+                                WPARAM(0),
+                                LPARAM(0),
+                            );
                         }
                     }
                 }
@@ -327,7 +387,7 @@ impl NotificationWatch {
         if opened.recv().unwrap_or(false) {
             Some(Self {
                 shared,
-                stop: Some(stop),
+                cmd: Some(cmd_tx),
                 thread: Some(thread),
             })
         } else {
@@ -346,6 +406,26 @@ impl NotificationWatch {
             .clone()
     }
 
+    /// Current Windows Do Not Disturb state.
+    #[must_use]
+    pub fn dnd(&self) -> bool {
+        self.shared
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .dnd
+    }
+
+    /// Updates Windows Do Not Disturb state asynchronously via the watcher thread.
+    pub fn set_dnd(&self, enabled: bool) {
+        {
+            let mut guard = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+            guard.dnd = enabled;
+        }
+        if let Some(cmd) = &self.cmd {
+            let _ = cmd.send(WatchCmd::SetDnd(enabled));
+        }
+    }
+
     /// Drains newly arrived toasts since the last call, oldest first.
     #[must_use]
     pub fn drain_new(&self) -> Vec<ToastNotification> {
@@ -356,72 +436,112 @@ impl NotificationWatch {
 
 impl Drop for NotificationWatch {
     fn drop(&mut self) {
-        drop(self.stop.take());
+        if let Some(cmd) = self.cmd.take() {
+            let _ = cmd.send(WatchCmd::Stop);
+        }
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
     }
 }
 
+/// Temporarily pauses native toast suppression (e.g. when Muelle intentionally
+/// opens Windows Notification Center or Quick Settings).
+pub fn pause_toast_suppression(duration: Duration) {
+    // SAFETY: `GetTickCount64` has no preconditions.
+    let now = unsafe { GetTickCount64() };
+    let until = now.saturating_add(duration.as_millis() as u64);
+    SUPPRESS_PAUSE_UNTIL_MS.store(until, Ordering::Relaxed);
+}
+
+fn toast_suppression_paused() -> bool {
+    let until = SUPPRESS_PAUSE_UNTIL_MS.load(Ordering::Relaxed);
+    if until == 0 {
+        return false;
+    }
+    // SAFETY: `GetTickCount64` has no preconditions.
+    unsafe { GetTickCount64() < until }
+}
+
 /// Pure geometry/style filter distinguishing a Windows native toast banner from
 /// interactive `ShellExperienceHost` flyouts (Notification Center / Quick Settings).
 #[must_use]
-pub fn is_toast_banner_rect(rect: RECT, monitor: RECT, ex_style: u32, dpi: u32) -> bool {
-    if (ex_style & WS_EX_NOACTIVATE.0) == 0 {
+pub fn is_toast_banner_window(
+    rect: RECT,
+    monitor: RECT,
+    ex_style: u32,
+    dpi: u32,
+    is_foreground: bool,
+) -> bool {
+    if is_foreground {
+        return false;
+    }
+    if (ex_style & (WS_EX_NOACTIVATE.0 | WS_EX_TOPMOST.0)) == 0 {
         return false;
     }
     let scale = (dpi as f32 / 96.0).max(0.5);
     let width_dip = (rect.right - rect.left) as f32 / scale;
     let height_dip = (rect.bottom - rect.top) as f32 / scale;
-    let mon_height_dip = ((monitor.bottom - monitor.top).max(1)) as f32 / scale;
-    (260.0..=520.0).contains(&width_dip)
-        && (50.0..=480.0).contains(&height_dip)
-        && height_dip < mon_height_dip * 0.55
+    let edge_margin = (48.0 * scale).round() as i32;
+    let edge_anchored = (monitor.right - rect.right).abs() <= edge_margin
+        || (rect.left - monitor.left).abs() <= edge_margin;
+    (260.0..=520.0).contains(&width_dip) && height_dip >= 50.0 && edge_anchored
 }
 
 /// Suppresses native Windows toast banner popups (`ShellExperienceHost.exe`
-/// non-activating `Windows.UI.Core.CoreWindow` banners) while keeping `Win+N`
+/// non-foreground `Windows.UI.Core.CoreWindow` banners) while keeping `Win+N`
 /// Notification Center and `Win+A` Quick Settings untouched.
 pub struct ToastSuppressor {
-    hook: HWINEVENTHOOK,
+    hooks: [HWINEVENTHOOK; 3],
 }
 
 impl ToastSuppressor {
-    /// Installs an out-of-context `EVENT_OBJECT_SHOW` hook on the caller's UI thread.
+    /// Installs out-of-context WinEvent hooks (`SHOW`, `LOCATIONCHANGE`,
+    /// `UNCLOAKED`) on the caller's UI thread.
     #[must_use]
     pub fn start() -> Option<Self> {
-        // SAFETY: Callback matches WINEVENTPROC; hook is unhooked in Drop on the same thread.
-        let hook = unsafe {
-            SetWinEventHook(
-                EVENT_OBJECT_SHOW,
-                EVENT_OBJECT_SHOW,
-                None,
-                Some(on_object_show),
-                0,
-                0,
-                WINEVENT_OUTOFCONTEXT,
-            )
-        };
-        if hook.is_invalid() {
+        let events = [
+            EVENT_OBJECT_SHOW,
+            EVENT_OBJECT_LOCATIONCHANGE,
+            EVENT_OBJECT_UNCLOAKED,
+        ];
+        let mut hooks = [HWINEVENTHOOK::default(); 3];
+        for (slot, &ev) in hooks.iter_mut().zip(&events) {
+            // SAFETY: Callback matches WINEVENTPROC; hooks are unhooked in Drop on this thread.
+            *slot = unsafe {
+                SetWinEventHook(
+                    ev,
+                    ev,
+                    None,
+                    Some(on_toast_event),
+                    0,
+                    0,
+                    WINEVENT_OUTOFCONTEXT,
+                )
+            };
+        }
+        if hooks.iter().all(|h| h.is_invalid()) {
             None
         } else {
-            Some(Self { hook })
+            Some(Self { hooks })
         }
     }
 }
 
 impl Drop for ToastSuppressor {
     fn drop(&mut self) {
-        if !self.hook.is_invalid() {
-            // SAFETY: Hook was created by SetWinEventHook on this thread.
-            unsafe {
-                let _ = UnhookWinEvent(self.hook);
+        for hook in self.hooks {
+            if !hook.is_invalid() {
+                // SAFETY: Hook was created by SetWinEventHook on this thread.
+                unsafe {
+                    let _ = UnhookWinEvent(hook);
+                }
             }
         }
     }
 }
 
-unsafe extern "system" fn on_object_show(
+unsafe extern "system" fn on_toast_event(
     _hook: HWINEVENTHOOK,
     _event: u32,
     hwnd: HWND,
@@ -430,11 +550,16 @@ unsafe extern "system" fn on_object_show(
     _thread: u32,
     _time: u32,
 ) {
-    if id_object != OBJID_WINDOW.0 || hwnd.0.is_null() {
+    if id_object != OBJID_WINDOW.0 || hwnd.0.is_null() || toast_suppression_paused() {
         return;
     }
-    // SAFETY: Standard Win32 window inspection calls.
+    // SAFETY: Standard Win32 window and key state inspection calls.
     unsafe {
+        let win_held = (GetAsyncKeyState(i32::from(VK_LWIN.0)) as u16 & 0x8000) != 0
+            || (GetAsyncKeyState(i32::from(VK_RWIN.0)) as u16 & 0x8000) != 0;
+        if win_held || !IsWindowVisible(hwnd).as_bool() {
+            return;
+        }
         let mut class_buf = [0u16; 64];
         let len = GetClassNameW(hwnd, &mut class_buf) as usize;
         if len == 0 {
@@ -447,6 +572,16 @@ unsafe extern "system" fn on_object_show(
         let mut pid = 0u32;
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
         if pid == 0 || !is_shell_experience_host(pid) {
+            return;
+        }
+        let mut cloaked: u32 = 0;
+        let _ = DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAKED,
+            (&raw mut cloaked).cast(),
+            size_of::<u32>() as u32,
+        );
+        if cloaked != 0 {
             return;
         }
         let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
@@ -463,10 +598,147 @@ unsafe extern "system" fn on_object_show(
             return;
         }
         let dpi = GetDpiForWindow(hwnd).max(96);
-        if is_toast_banner_rect(rect, mi.rcMonitor, ex_style, dpi) {
+        let is_foreground = GetForegroundWindow() == hwnd;
+        if is_toast_banner_window(rect, mi.rcMonitor, ex_style, dpi, is_foreground) {
             let _ = ShowWindow(hwnd, SW_HIDE);
         }
     }
+}
+
+/// Parses a Windows `IQuietHoursSettings` profile string into a DND boolean.
+#[must_use]
+pub fn parse_quiet_hours_profile(profile: &str) -> bool {
+    let trimmed = profile.trim();
+    !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("Microsoft.QuietHoursProfile.Unrestricted")
+}
+
+#[repr(C)]
+struct IQuietHoursSettingsVtbl {
+    query_interface:
+        unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT,
+    add_ref: unsafe extern "system" fn(*mut c_void) -> u32,
+    release: unsafe extern "system" fn(*mut c_void) -> u32,
+    get_user_selected_profile: unsafe extern "system" fn(*mut c_void, *mut PWSTR) -> HRESULT,
+    put_user_selected_profile: unsafe extern "system" fn(*mut c_void, PCWSTR) -> HRESULT,
+}
+
+#[repr(C)]
+struct IQuietHoursSettingsRaw {
+    vtbl: *const IQuietHoursSettingsVtbl,
+}
+
+type NtQueryWnfStateDataFn = unsafe extern "system" fn(
+    *const u64,
+    *const c_void,
+    *const c_void,
+    *mut u32,
+    *mut c_void,
+    *mut u32,
+) -> i32;
+
+fn query_windows_dnd_wnf() -> Option<bool> {
+    // SAFETY: Loads ntdll.dll from System32 and invokes NtQueryWnfStateData on stack buffers.
+    unsafe {
+        let library = LoadLibraryExW(w!("ntdll.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
+        let sym = GetProcAddress(library, PCSTR(c"NtQueryWnfStateData".as_ptr().cast()))?;
+        let query: NtQueryWnfStateDataFn =
+            std::mem::transmute::<Symbol, NtQueryWnfStateDataFn>(sym);
+        let state_name = WNF_SHEL_QUIETHOURS_ACTIVE_PROFILE_CHANGED;
+        let mut change_stamp = 0u32;
+        let mut buf = [0u8; 4];
+        let mut size = buf.len() as u32;
+        let status = query(
+            &raw const state_name,
+            std::ptr::null(),
+            std::ptr::null(),
+            &raw mut change_stamp,
+            buf.as_mut_ptr().cast(),
+            &raw mut size,
+        );
+        if status == 0 && size >= 4 {
+            Some(u32::from_ne_bytes(buf) != 0)
+        } else {
+            None
+        }
+    }
+}
+
+fn with_quiet_hours_settings<T>(
+    f: impl FnOnce(*mut IQuietHoursSettingsRaw) -> Option<T>,
+) -> Option<T> {
+    // SAFETY: Initializes COM on this thread (tolerating already-initialized apartments),
+    // creates CLSID_QuietHoursSettings out-of-proc, queries IQuietHoursSettings, and cleans up.
+    unsafe {
+        let init_hr = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let should_uninit = init_hr == S_OK || init_hr == S_FALSE;
+        if init_hr.is_err() && init_hr != RPC_E_CHANGED_MODE {
+            return None;
+        }
+        let result = (|| {
+            let unknown: IUnknown =
+                CoCreateInstance(&CLSID_QUIET_HOURS_SETTINGS, None, CLSCTX_LOCAL_SERVER).ok()?;
+            let mut raw_ptr: *mut c_void = std::ptr::null_mut();
+            let qi_hr = unknown.query(&IID_QUIET_HOURS_SETTINGS, &raw mut raw_ptr);
+            if qi_hr.is_err() || raw_ptr.is_null() {
+                return None;
+            }
+            let raw = raw_ptr.cast::<IQuietHoursSettingsRaw>();
+            let out = f(raw);
+            ((*(*raw).vtbl).release)(raw.cast());
+            out
+        })();
+        if should_uninit {
+            CoUninitialize();
+        }
+        result
+    }
+}
+
+/// Queries whether Windows native Do Not Disturb (Quiet Hours) is active.
+#[must_use]
+pub fn query_windows_dnd() -> Option<bool> {
+    if let Some(active) = query_windows_dnd_wnf() {
+        return Some(active);
+    }
+    with_quiet_hours_settings(|raw| {
+        // SAFETY: `raw` is a live IQuietHoursSettings COM interface pointer.
+        unsafe {
+            let mut profile = PWSTR::null();
+            let hr = ((*(*raw).vtbl).get_user_selected_profile)(raw.cast(), &raw mut profile);
+            if hr.is_err() || profile.is_null() {
+                return None;
+            }
+            let text = profile.to_string().unwrap_or_default();
+            CoTaskMemFree(Some(profile.0.cast()));
+            Some(parse_quiet_hours_profile(&text))
+        }
+    })
+}
+
+/// Enables or disables Windows native Do Not Disturb (`IQuietHoursSettings`).
+pub fn set_windows_dnd(enabled: bool) -> bool {
+    let profile = if enabled {
+        w!("Microsoft.QuietHoursProfile.PriorityOnly")
+    } else {
+        w!("Microsoft.QuietHoursProfile.Unrestricted")
+    };
+    with_quiet_hours_settings(|raw| {
+        // SAFETY: `raw` is a live IQuietHoursSettings COM interface pointer.
+        unsafe {
+            let hr = ((*(*raw).vtbl).put_user_selected_profile)(raw.cast(), profile);
+            Some(hr.is_ok())
+        }
+    })
+    .unwrap_or(false)
+}
+
+/// Spawns a background thread to update Windows native Do Not Disturb.
+pub fn set_windows_dnd_async(enabled: bool) {
+    let _ = thread::Builder::new()
+        .name("muelle-dnd-set".into())
+        .spawn(move || {
+            let _ = set_windows_dnd(enabled);
+        });
 }
 
 fn is_shell_experience_host(pid: u32) -> bool {
@@ -728,28 +1000,78 @@ mod tests {
     }
 
     #[test]
-    fn toast_banner_rect_filters_size_and_noactivate() {
+    fn toast_banner_window_matches_win10_and_win11_non_foreground() {
         let mon = RECT {
             left: 0,
             top: 0,
             right: 1920,
             bottom: 1080,
         };
-        let banner = RECT {
+        // Win10 compact non-activating banner anchored near bottom-right.
+        let win10_banner = RECT {
             left: 1540,
             top: 900,
             right: 1904,
             bottom: 1010,
         };
-        assert!(is_toast_banner_rect(banner, mon, WS_EX_NOACTIVATE.0, 96));
-        assert!(!is_toast_banner_rect(banner, mon, 0, 96));
-        // Full-height notification center flyout must never be suppressed.
-        let panel = RECT {
-            left: 1520,
-            top: 60,
-            right: 1910,
-            bottom: 1040,
+        assert!(is_toast_banner_window(
+            win10_banner,
+            mon,
+            WS_EX_NOACTIVATE.0,
+            96,
+            false
+        ));
+        // Win11 CoreWindow toast host anchored on the right edge (360x984 DIP, WS_EX_TOPMOST).
+        let win11_banner = RECT {
+            left: 1560,
+            top: 28,
+            right: 1920,
+            bottom: 1012,
         };
-        assert!(!is_toast_banner_rect(panel, mon, WS_EX_NOACTIVATE.0, 96));
+        assert!(is_toast_banner_window(
+            win11_banner,
+            mon,
+            WS_EX_TOPMOST.0,
+            96,
+            false
+        ));
+        // Interactive Win+N / Win+A flyouts take foreground focus and must stay untouched.
+        assert!(!is_toast_banner_window(
+            win11_banner,
+            mon,
+            WS_EX_TOPMOST.0,
+            96,
+            true
+        ));
+        // Non-edge-anchored window must not be suppressed.
+        let centered = RECT {
+            left: 780,
+            top: 200,
+            right: 1140,
+            bottom: 400,
+        };
+        assert!(!is_toast_banner_window(
+            centered,
+            mon,
+            WS_EX_TOPMOST.0,
+            96,
+            false
+        ));
+        // Window without WS_EX_NOACTIVATE or WS_EX_TOPMOST must not be suppressed.
+        assert!(!is_toast_banner_window(win10_banner, mon, 0, 96, false));
+    }
+
+    #[test]
+    fn quiet_hours_profile_parses_dnd_state() {
+        assert!(!parse_quiet_hours_profile(
+            "Microsoft.QuietHoursProfile.Unrestricted"
+        ));
+        assert!(parse_quiet_hours_profile(
+            "Microsoft.QuietHoursProfile.PriorityOnly"
+        ));
+        assert!(parse_quiet_hours_profile(
+            "Microsoft.QuietHoursProfile.AlarmsOnly"
+        ));
+        assert!(!parse_quiet_hours_profile("  "));
     }
 }

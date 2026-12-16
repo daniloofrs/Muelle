@@ -527,6 +527,7 @@ impl App {
                     super::NOTIFICATIONS_CHANGED,
                 );
                 if let (Some(watch), Some(bar)) = (&self.notification_watch, &mut self.menubar) {
+                    let _ = bar.set_dnd(&self.gfx, watch.dnd());
                     let _ = bar.set_notifications(&self.gfx, watch.snapshot(), 0);
                 }
             }

@@ -1115,6 +1115,7 @@ pub struct MenuBar {
     notifications_scroll: f32,
     notifications_max_scroll: f32,
     pending_open_notification: Option<String>,
+    pending_dnd_change: Option<bool>,
 }
 
 /// What a copy of the bar on another display needs of its own.

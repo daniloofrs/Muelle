@@ -349,6 +349,7 @@ impl MenuBar {
             }
             Some(Action::Notifications) if self.widgets.custom_notifications => {
                 self.dnd = !self.dnd;
+                self.pending_dnd_change = Some(self.dnd);
                 self.refresh(gfx)?;
             }
             _ => {}
@@ -616,11 +617,15 @@ impl MenuBar {
                         x: self.bounds.left + x as i32,
                         y: self.bounds.bottom,
                     };
+                    muelle_shell::notifications::pause_toast_suppression(
+                        std::time::Duration::from_millis(1500),
+                    );
                     launcher::open_quick_settings_from(origin);
                     return Ok(());
                 }
                 IslandAction::ToggleDnd => {
                     self.dnd = !self.dnd;
+                    self.pending_dnd_change = Some(self.dnd);
                     return self.refresh(gfx);
                 }
                 IslandAction::ClearAllNotifications => {
@@ -722,6 +727,9 @@ impl MenuBar {
                         self.open_notifications_panel(gfx)?;
                     }
                 } else {
+                    muelle_shell::notifications::pause_toast_suppression(
+                        std::time::Duration::from_millis(1500),
+                    );
                     launcher::open_notifications_from(origin);
                 }
             }

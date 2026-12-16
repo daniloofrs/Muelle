@@ -660,7 +660,12 @@ impl NotificationBanners {
         inner.position = position;
         inner.light = light;
         inner.clicked_apps.insert(notif.id, notif.app_id.clone());
-        inner.active.retain(|b| b.notif.id != notif.id);
+        inner.active.retain(|b| {
+            b.notif.id != notif.id
+                && !(b.notif.app_id == notif.app_id
+                    && b.notif.title == notif.title
+                    && b.notif.body == notif.body)
+        });
         inner.active.push_front(ActiveBanner {
             notif,
             elapsed: Duration::ZERO,

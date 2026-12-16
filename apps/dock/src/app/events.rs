@@ -259,6 +259,7 @@ fn press_menu_bar(app: &mut App, window: isize, x: f32, y: f32) -> Result<Option
     if let Some(app_id) = open_app {
         open_notification_app(app, &app_id);
     }
+    sync_pending_dnd_change(app)?;
     Ok(outside.flatten())
 }
 
@@ -313,6 +314,7 @@ fn context_menu_bar(app: &mut App, window: isize, x: f32, y: f32) -> Result<Opti
         bar.tray_context(&gfx, x, y)?;
         Ok(None)
     })?;
+    sync_pending_dnd_change(app)?;
     Ok(outside.flatten())
 }
 
@@ -543,17 +545,42 @@ fn notification_target_monitor(app: &App) -> Option<muelle_shell::system::Monito
     }
 }
 
+fn sync_pending_dnd_change(app: &mut App) -> Result<()> {
+    let Some(next_dnd) = app.menubar.as_mut().and_then(MenuBar::take_dnd_change) else {
+        return Ok(());
+    };
+    if let Some(bar) = &mut app.menubar {
+        bar.set_dnd(&app.gfx, next_dnd)?;
+    }
+    if next_dnd && let Some(banners) = &mut app.notification_banners {
+        banners.clear();
+    }
+    if let Some(watch) = &app.notification_watch {
+        watch.set_dnd(next_dnd);
+    } else {
+        muelle_shell::notifications::set_windows_dnd_async(next_dnd);
+    }
+    Ok(())
+}
+
 fn notifications_changed(app: &mut App) -> Result<()> {
     let Some(watch) = &app.notification_watch else {
         return Ok(());
     };
     let history = watch.snapshot();
     let arrived = watch.drain_new();
-    let dnd = app.menubar.as_ref().is_some_and(MenuBar::dnd);
+    let dnd = watch.dnd();
     if let Some(bar) = &mut app.menubar {
+        bar.set_dnd(&app.gfx, dnd)?;
         bar.set_notifications(&app.gfx, history, arrived.len())?;
     }
-    if dnd || arrived.is_empty() || !app.config.menu_bar_custom_notifications {
+    if dnd {
+        if let Some(banners) = &mut app.notification_banners {
+            banners.clear();
+        }
+        return Ok(());
+    }
+    if arrived.is_empty() || !app.config.menu_bar_custom_notifications {
         return Ok(());
     }
     let Some(monitor) = notification_target_monitor(app) else {
