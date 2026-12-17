@@ -6,7 +6,37 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
-## [Unreleased]
+## [0.1.42]
+
+### English
+
+- Minimizing a window with the genie effect flashes the desktop far less
+  often before the animation starts, most of all on 120 and 144 Hz displays:
+  the window that stands in for it is now ready before the minimize, so it
+  shows in about a third of the time it took.
+
+### Español
+
+- Al minimizar una ventana con el efecto genio, el escritorio parpadea mucho
+  menos antes de que empiece la animación, sobre todo en pantallas de 120 y
+  144 Hz: la ventana que la sustituye ya está lista antes de minimizar, así
+  que aparece en un tercio del tiempo que tardaba.
+
+### English
+
+- Input languages and IME modes use a single compact badge (showing the IME
+  glyph directly, such as `中` or `A`, or the language code such as `EN`) with
+  optically centered text, keeping neighboring menu bar icons in place without
+  excess horizontal padding.
+
+### Español
+
+- El idioma y el modo de entrada usan un único indicador compacto (mostrando
+  directamente el símbolo del IME como `中` o `A`, o el código de idioma como
+  `EN`) centrado visualmente, manteniendo fijos los iconos vecinos sin márgenes
+  excesivos.
+
+## [0.1.41]
 
 ### English
 
@@ -14,6 +44,21 @@ copia la sección de la versión que se publica a la release de GitHub.
   Telex: the word being composed shows in the search box as it is typed, and
   the results follow it, instead of nothing showing until the word was
   finished.
+- Drag an app or shortcut onto the Dock to pin it where you drop it. Microsoft
+  Store apps are supported, and custom shortcut icons are preserved.
+- Adjust tiled icon size from 75% to 125% in Settings when icon tiles are
+  enabled and Dock spacing is Normal or Spacious.
+- Media and AI usage popups can use a dark style that matches the Dynamic
+  Island.
+- The system menu no longer includes Microsoft Store, Recent Items, Lock, or
+  Sign out.
+- The System icon in Settings now uses the corrected gear graphic.
+- Liquid Glass has more refined reflections and depth in light and dark
+  appearances.
+- The Start menu is positioned relative to the menu bar without overlapping it
+  on Windows 10.
+- Weather and clock cards remain visible while Muelle recovers the desktop
+  backdrop (#242).
 
 ### Español
 
@@ -21,6 +66,22 @@ copia la sección de la versión que se publica a la release de GitHub.
   vietnamita de Microsoft: la palabra que se compone aparece en el cuadro de
   búsqueda mientras se escribe, y los resultados la siguen, en vez de no verse
   nada hasta terminar la palabra.
+- Arrastra una aplicación o un acceso directo al Dock para anclarlo donde lo
+  sueltes. Se admiten aplicaciones de Microsoft Store y se conservan los iconos
+  personalizados de los accesos directos.
+- Ajusta el tamaño de los iconos con mosaico entre 75 % y 125 % en Ajustes si
+  están activados y el espaciado del Dock es Normal o Amplio.
+- Los recuadros de contenido multimedia y uso de IA pueden usar un estilo
+  oscuro a juego con la Isla Dinámica.
+- El menú del sistema ya no incluye Microsoft Store, Elementos recientes,
+  Bloquear ni Cerrar sesión.
+- Se corrigió el icono de engranaje de Sistema en Ajustes.
+- Liquid Glass tiene reflejos y profundidad más refinados, con apariencias
+  claras y oscuras ajustadas por separado.
+- El menú Inicio se posiciona respecto a la barra superior sin superponerse
+  con ella en Windows 10.
+- Las tarjetas del clima y del reloj siguen visibles mientras Muelle recupera
+  el fondo de escritorio (#242).
 
 ## [0.1.40]
 

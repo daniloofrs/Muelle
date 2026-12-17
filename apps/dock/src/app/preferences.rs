@@ -422,6 +422,7 @@ impl App {
             claude_notices: self.config.menu_bar_island_ai_notices,
             island_merged: self.config.menu_bar_island_merged,
             island_cover_tint: self.config.menu_bar_island_cover_tint,
+            island_dark_popups: self.config.menu_bar_island_dark_popups,
             // With the weekly limit or without percentages the usage changes
             // width: size it by what it shows, with the usual spaces unless
             // they were set by hand.
@@ -480,6 +481,16 @@ impl App {
                 })
                 .and_then(|()| {
                     bar.set_accessories_enabled(&self.gfx, self.config.accessory_battery)
+                })
+                .and_then(|()| {
+                    if self.config.menu_bar_custom_notifications {
+                        return Ok(());
+                    }
+                    let toasts = self
+                        .app_badges
+                        .as_ref()
+                        .map_or_else(Default::default, muelle_shell::app_badges::Watch::toasts);
+                    bar.set_notifications(&self.gfx, Vec::new(), usize::from(toasts.count > 0))
                 });
             if let Err(error) = applied {
                 eprintln!("muelle: barra superior: {error:#}");
@@ -764,9 +775,10 @@ fn dock_geometry_only(previous: &Config, next: &Config) -> bool {
             dock_density: next.dock_density,
             dock_edge_gap: next.dock_edge_gap,
             dock_window_gap: next.dock_window_gap,
-            // The icons' tiles change the Dock's pictures alone (#195).
+            // The icons' tiles change the Dock's pictures alone (#195, #236).
             icon_tiles: next.icon_tiles,
             icon_tile_colors: next.icon_tile_colors.clone(),
+            icon_tile_scale: next.icon_tile_scale,
             icon_tile_style: next.icon_tile_style,
             icon_tint: next.icon_tint.clone(),
             ..previous.clone()
@@ -795,6 +807,7 @@ mod dock_preferences_tests {
             dock_density: DockDensity::Spacious,
             magnification: false,
             icon_tiles: true,
+            icon_tile_scale: 115,
             icon_tile_colors: [("a.exe".to_owned(), "#ff0000".to_owned())].into(),
             ..previous.clone()
         };

@@ -328,6 +328,7 @@ pub fn run() -> Result<()> {
             assets: HashMap::new(),
             assets_for: None,
             tiles_for: None,
+            glyphs: HashMap::new(),
             placeholder: None,
             remove_label: None,
             config,
@@ -664,6 +665,10 @@ impl App {
             }
             let going = flight.step(gfx, now);
             if flight.take_restore(!going) {
+                // Re-assert disabled DWM transitions immediately before handing
+                // back to the real window so apps that reset the attribute
+                // (e.g. Firefox) do not play Windows' restore zoom over genie.
+                muelle_shell::system::set_window_transitions(flight.hwnd, false);
                 restore = Some(flight.hwnd);
             }
             if !going && let Some(snapshot) = flight.take_snapshot_for_restore() {

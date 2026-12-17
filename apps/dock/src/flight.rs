@@ -18,7 +18,12 @@
 //!
 //! The stand-in goes up before the dock even knows where the window will land
 //! (`Flight::start`, then `Flight::aim`): the window has already vanished, and
-//! every millisecond until the stand-in shows is a flash of the desktop.
+//! every millisecond until the stand-in shows is a flash of the desktop. Its
+//! window is therefore made ahead of time and reused ([`prepare_stand_in`]):
+//! creating it on the minimize took about 5 of the 8-9 ms before it showed,
+//! long enough for a refresh to fall in between on most minimizes at 60 Hz
+//! and nearly all of them at 120-144 Hz (issue #249). The event itself
+//! arrives within a millisecond, EcoQoS or not.
 //!
 //! Until the strips move, the window just sits there, and that pause reads as
 //! lag. It is the screen copy, 30-80 ms that GDI takes whatever the size, so
@@ -54,6 +59,7 @@
 mod sharp;
 
 use std::{
+    cell::Cell,
     sync::{
         Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
@@ -68,30 +74,32 @@ use muelle_core::{
     frame::DockEdge,
     genie::{Edges, Genie},
 };
-use muelle_shell::{icons::IconImage, screen, tracker};
+use muelle_shell::{icons::IconImage, screen, system, tracker};
 use windows::{
     Foundation::TimeSpan,
     UI::Composition::{
-        CompositionPropertySet, CompositionStretch, ContainerVisual, Desktop::DesktopWindowTarget,
-        SpriteVisual,
+        CompositionPropertySet, CompositionStretch, Compositor, ContainerVisual,
+        Desktop::DesktopWindowTarget, SpriteVisual,
     },
     Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
+        Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM},
         Graphics::Dwm::{
             DWM_THUMBNAIL_PROPERTIES, DWM_TNP_OPACITY, DWM_TNP_RECTDESTINATION,
-            DWM_TNP_SOURCECLIENTAREAONLY, DWM_TNP_VISIBLE, DwmQueryThumbnailSourceSize,
+            DWM_TNP_SOURCECLIENTAREAONLY, DWM_TNP_VISIBLE, DwmFlush, DwmQueryThumbnailSourceSize,
             DwmRegisterThumbnail, DwmUnregisterThumbnail, DwmUpdateThumbnailProperties,
         },
         System::{LibraryLoader::GetModuleHandleW, WinRT::Composition::ICompositorDesktopInterop},
         UI::WindowsAndMessaging::{
-            CreateWindowExW, DefWindowProcW, DestroyWindow, HWND_TOPMOST, RegisterClassW, SW_HIDE,
-            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos, ShowWindow,
-            WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
-            WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+            CreateWindowExW, DefWindowProcW, DestroyWindow, HWND_TOPMOST, LWA_ALPHA,
+            RegisterClassW, SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
+            SetLayeredWindowAttributes, SetWindowPos, ShowWindow, WNDCLASSW, WS_EX_LAYERED,
+            WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+            WS_EX_TRANSPARENT, WS_POPUP,
         },
     },
     core::{HSTRING, Interface, h, w},
 };
+use windows_future::AsyncActionCompletedHandler;
 use windows_numerics::{Matrix3x2, Matrix4x4, Vector2, Vector3};
 
 use crate::gfx::Gfx;
@@ -113,6 +121,12 @@ const FRAMES_TO_AIM: u32 = 2;
 /// commits land even on high-refresh-rate displays).
 const HANDOVER_FRAMES: u32 = 3;
 const HANDOVER_MIN: Duration = Duration::from_millis(45);
+/// Extra VSync ticks after `Compositor::RequestCommitAsync` completes so DWM
+/// scans out the committed stationary strips before the stand-in hides.
+const HANDOVER_POST_COMMIT_FRAMES: u32 = 2;
+/// Upper bound on waiting for `RequestCommitAsync` so a missed commit callback
+/// can never stall a flight on its stand-in.
+const HANDOVER_COMMIT_TIMEOUT: Duration = Duration::from_millis(250);
 /// The dock's own thumbnail fades in over the last part of the animation.
 const LANDING_START: f32 = 0.8;
 /// How long the last frame of a restore stays up, so the real window has
@@ -335,6 +349,9 @@ enum Phase {
         drive: CompositionPropertySet,
         frames: u32,
         ready_at: Instant,
+        committed: Option<Arc<AtomicBool>>,
+        post_commit_frames: u32,
+        commit_deadline: Instant,
     },
     Flying {
         start: Instant,
@@ -465,7 +482,7 @@ fn create_window(screen: RECT) -> Option<HWND> {
                 ..Default::default()
             }) != 0
         });
-        CreateWindowExW(
+        let hwnd = CreateWindowExW(
             WS_EX_LAYERED
                 | WS_EX_TRANSPARENT
                 | WS_EX_NOREDIRECTIONBITMAP
@@ -484,7 +501,86 @@ fn create_window(screen: RECT) -> Option<HWND> {
             Some(instance.into()),
             None,
         )
-        .ok()
+        .ok()?;
+        system::set_window_transitions(hwnd.0 as isize, false);
+        Some(hwnd)
+    }
+}
+
+thread_local! {
+    /// The stand-in window waiting for the next minimize, and the screen it covers.
+    static SPARE_STAND_IN: Cell<Option<(isize, RECT)>> = const { Cell::new(None) };
+}
+
+/// The window a minimize's stand-in thumbnail is drawn in, covering `screen`.
+fn create_stand_in(screen: RECT) -> Option<HWND> {
+    let stand = create_window(screen)?;
+    // SAFETY: `stand` is the live window created above. Layered opacity set on
+    // this host (which has no DesktopWindowTarget) makes Windows 10's DWM
+    // present its thumbnail at once.
+    unsafe {
+        let _ = SetLayeredWindowAttributes(stand, COLORREF(0), 255, LWA_ALPHA);
+    }
+    Some(stand)
+}
+
+/// Makes the stand-in window for the next minimize on `screen` now, so a
+/// minimize only has to show it. Cheap to repeat: nothing happens while one
+/// for `screen` is waiting. Hidden and without a redirection bitmap, it costs
+/// no video memory.
+pub fn prepare_stand_in(screen: RECT) {
+    SPARE_STAND_IN.with(|spare| {
+        match spare.take() {
+            Some((stand, covers)) if covers == screen => {
+                spare.set(Some((stand, covers)));
+                return;
+            }
+            // Made for another display, or the display changed size.
+            // SAFETY: Our own hidden window, destroyed once.
+            Some((stand, _)) => unsafe {
+                let _ = DestroyWindow(HWND(stand as *mut _));
+            },
+            None => {}
+        }
+        spare.set(create_stand_in(screen).map(|stand| (stand.0 as isize, screen)));
+    });
+}
+
+/// Destroys the waiting stand-in window (the genie was turned off).
+pub fn release_stand_in() {
+    if let Some((stand, _)) = SPARE_STAND_IN.with(Cell::take) {
+        // SAFETY: Our own hidden window, destroyed once.
+        unsafe {
+            let _ = DestroyWindow(HWND(stand as *mut _));
+        }
+    }
+}
+
+/// The waiting stand-in window if it covers `screen`, else a new one.
+fn take_stand_in(screen: RECT) -> Option<HWND> {
+    let waiting = SPARE_STAND_IN.with(|spare| match spare.take() {
+        Some((stand, covers)) if covers == screen => Some(HWND(stand as *mut _)),
+        other => {
+            spare.set(other);
+            None
+        }
+    });
+    waiting.or_else(|| create_stand_in(screen))
+}
+
+/// Hides a stand-in window whose thumbnail is gone and keeps it for the next
+/// minimize on `screen`; one is kept at most.
+fn put_back_stand_in(stand: HWND, screen: RECT) {
+    // SAFETY: Our own window, hidden before it waits or destroyed once.
+    unsafe {
+        let _ = ShowWindow(stand, SW_HIDE);
+        SPARE_STAND_IN.with(|spare| match spare.take() {
+            None => spare.set(Some((stand.0 as isize, screen))),
+            waiting => {
+                spare.set(waiting);
+                let _ = DestroyWindow(stand);
+            }
+        });
     }
 }
 
@@ -714,29 +810,15 @@ impl Flight {
         }
         // The stand-in has a window of its own, under the strips: DWM draws a
         // thumbnail over everything else in its window, and there it would
-        // hide the first frames of the flight.
-        let stand = create_window(screen)?;
-        let Some((overlay, target, root)) = create_overlay(gfx, screen) else {
-            // SAFETY: Our own window, destroyed once.
-            unsafe {
-                let _ = DestroyWindow(stand);
-            }
-            return None;
-        };
-        if turn.apply(&root).is_err() {
-            // SAFETY: Our own windows, destroyed once.
-            unsafe {
-                let _ = DestroyWindow(stand);
-                let _ = DestroyWindow(overlay);
-            }
-            return None;
-        }
-        // SAFETY: Both are the live windows created above; they are destroyed
-        // here on failure, or by `Drop`.
-        let thumbnail = unsafe {
+        // hide the first frames of the flight. Show the stand-in *before*
+        // building the Composition overlay so the minimized window stays
+        // covered as early as possible; its window is usually waiting already.
+        let stand = take_stand_in(screen)?;
+        // SAFETY: `stand` is our own live window; it is put back here on
+        // failure, or after the handover or by `Drop`.
+        let (thumbnail, shown) = unsafe {
             let Ok(thumbnail) = DwmRegisterThumbnail(stand, HWND(hwnd as *mut _)) else {
-                let _ = DestroyWindow(stand);
-                let _ = DestroyWindow(overlay);
+                put_back_stand_in(stand, screen);
                 return None;
             };
             // The stand-in: the window exactly where it showed.
@@ -759,6 +841,30 @@ impl Flight {
                 ..Default::default()
             };
             let _ = DwmUpdateThumbnailProperties(thumbnail, &properties);
+            let _ = show_overlay(stand, behind);
+            (thumbnail, shown)
+        };
+        let Some((overlay, target, root)) = create_overlay(gfx, screen) else {
+            // SAFETY: Our own thumbnail, released once on failure.
+            unsafe {
+                let _ = DwmUnregisterThumbnail(thumbnail);
+            }
+            put_back_stand_in(stand, screen);
+            return None;
+        };
+        if turn.apply(&root).is_err() {
+            // SAFETY: Our own thumbnail and overlay, released once on failure.
+            unsafe {
+                let _ = DwmUnregisterThumbnail(thumbnail);
+                let _ = DestroyWindow(overlay);
+            }
+            put_back_stand_in(stand, screen);
+            return None;
+        }
+        // Place the Composition overlay right above the stand-in (and still
+        // below `behind`) so stationary strips cover the stand-in on handover.
+        // SAFETY: Both are the live windows created above.
+        unsafe {
             let _ = show_overlay(overlay, behind);
             let _ = SetWindowPos(
                 stand,
@@ -767,21 +873,24 @@ impl Flight {
                 0,
                 0,
                 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
             );
-            (thumbnail, shown)
-        };
-        let (thumbnail, shown) = thumbnail;
+        }
         // The genie copies the window, not the desktop around its borders.
         let visible = intersect(visible, shown);
         // Copying the screen takes 30-80 ms however small the rectangle, so it
         // runs on a worker from the first moment instead of holding the dock.
-        // GDI reads what DWM composes next, and that includes the stand-in.
+        // Wait for one DWM composition cycle on the worker first so the capture
+        // never races ahead of the stand-in's first presented frame.
         let (sender, shot) = channel();
         let (packed, packing) = channel();
         let capture = thread::Builder::new()
             .name("muelle-capture".into())
             .spawn(move || {
+                // SAFETY: `DwmFlush` is thread-safe and returns immediately on error.
+                unsafe {
+                    let _ = DwmFlush();
+                }
                 let image = screen::capture(visible).map(|image| Arc::new(turn.image(image)));
                 drop(capture_permit);
                 let _ = sender.send(image.as_ref().map(|image| Captured {
@@ -795,9 +904,9 @@ impl Flight {
             // SAFETY: These resources were created for this failed flight.
             unsafe {
                 let _ = DwmUnregisterThumbnail(thumbnail);
-                let _ = DestroyWindow(stand);
                 let _ = DestroyWindow(overlay);
             }
+            put_back_stand_in(stand, screen);
             return None;
         }
         let window = turn.edges(local(visible, screen));
@@ -941,11 +1050,15 @@ impl Flight {
                 let Ok(drive) = self.prepare_take_off(gfx, image) else {
                     return false;
                 };
+                let handed_over = Instant::now();
                 self.phase = Phase::Handover {
                     thumbnail,
                     drive,
                     frames: 0,
-                    ready_at: Instant::now() + HANDOVER_MIN,
+                    ready_at: handed_over + HANDOVER_MIN,
+                    committed: request_commit(&gfx.compositor),
+                    post_commit_frames: 0,
+                    commit_deadline: handed_over + HANDOVER_COMMIT_TIMEOUT,
                 };
                 true
             }
@@ -954,21 +1067,34 @@ impl Flight {
                 drive,
                 frames,
                 ready_at,
+                committed,
+                post_commit_frames,
+                commit_deadline,
             } => {
                 *frames += 1;
-                if !handover_complete(*frames, now, *ready_at) {
+                let commit_state = committed.as_ref().map(|flag| flag.load(Ordering::Acquire));
+                if commit_state == Some(true) {
+                    *post_commit_frames += 1;
+                }
+                if !handover_complete(
+                    *frames,
+                    now,
+                    *ready_at,
+                    commit_state,
+                    *post_commit_frames,
+                    *commit_deadline,
+                ) {
                     return true;
                 }
                 let thumbnail = *thumbnail;
                 // The stationary strips are committed on screen by now: drop
                 // the stand-in and start the genie curves.
-                // SAFETY: `thumbnail` came from DwmRegisterThumbnail and is released once;
-                // `stand` is our own live window.
+                // SAFETY: `thumbnail` came from DwmRegisterThumbnail and is released once.
                 unsafe {
                     let _ = DwmUnregisterThumbnail(thumbnail);
-                    if let Some(stand) = self.stand {
-                        let _ = ShowWindow(stand, SW_HIDE);
-                    }
+                }
+                if let Some(stand) = self.stand.take() {
+                    put_back_stand_in(stand, self.screen);
                 }
                 let Ok(()) = launch(gfx, &self.genie, drive, false, self.seconds) else {
                     return false;
@@ -1154,8 +1280,35 @@ impl Flight {
     }
 }
 
-fn handover_complete(frames: u32, now: Instant, ready_at: Instant) -> bool {
-    frames >= HANDOVER_FRAMES && now >= ready_at
+/// Asks Windows Composition to signal when the current visual tree and
+/// surfaces have been committed to DWM.
+fn request_commit(compositor: &Compositor) -> Option<Arc<AtomicBool>> {
+    let committed = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&committed);
+    let action = compositor.RequestCommitAsync().ok()?;
+    action
+        .SetCompleted(&AsyncActionCompletedHandler::new(move |_, _| {
+            flag.store(true, Ordering::Release);
+            Ok(())
+        }))
+        .ok()?;
+    Some(committed)
+}
+
+fn handover_complete(
+    frames: u32,
+    now: Instant,
+    ready_at: Instant,
+    commit_state: Option<bool>,
+    post_commit_frames: u32,
+    commit_deadline: Instant,
+) -> bool {
+    let min_elapsed = frames >= HANDOVER_FRAMES && now >= ready_at;
+    match commit_state {
+        None => min_elapsed,
+        Some(true) => min_elapsed && post_commit_frames >= HANDOVER_POST_COMMIT_FRAMES,
+        Some(false) => now >= commit_deadline,
+    }
 }
 
 fn activation_is_current(
@@ -1180,8 +1333,8 @@ impl Drop for Flight {
                 let thumbnail = *thumbnail;
                 let _ = DwmUnregisterThumbnail(thumbnail);
             }
-            if let Some(stand) = self.stand {
-                let _ = DestroyWindow(stand);
+            if let Some(stand) = self.stand.take() {
+                put_back_stand_in(stand, self.screen);
             }
             let _ = DestroyWindow(self.overlay);
         }
@@ -1348,9 +1501,68 @@ mod tests {
     fn handover_waits_for_both_frame_count_and_minimum_duration() {
         let now = Instant::now();
         let ready_at = now + HANDOVER_MIN;
-        assert!(!handover_complete(HANDOVER_FRAMES - 1, ready_at, ready_at));
-        assert!(!handover_complete(HANDOVER_FRAMES, now, ready_at));
-        assert!(handover_complete(HANDOVER_FRAMES, ready_at, ready_at));
+        let deadline = now + HANDOVER_COMMIT_TIMEOUT;
+        // Fallback when RequestCommitAsync is unavailable: preserve frame + min wait.
+        assert!(!handover_complete(
+            HANDOVER_FRAMES - 1,
+            ready_at,
+            ready_at,
+            None,
+            0,
+            deadline,
+        ));
+        assert!(!handover_complete(
+            HANDOVER_FRAMES,
+            now,
+            ready_at,
+            None,
+            0,
+            deadline,
+        ));
+        assert!(handover_complete(
+            HANDOVER_FRAMES,
+            ready_at,
+            ready_at,
+            None,
+            0,
+            deadline,
+        ));
+        // With RequestCommitAsync pending, stand-in stays up past HANDOVER_MIN
+        // until the commit completes or the safety deadline expires.
+        assert!(!handover_complete(
+            HANDOVER_FRAMES + 5,
+            ready_at + Duration::from_millis(40),
+            ready_at,
+            Some(false),
+            0,
+            deadline,
+        ));
+        assert!(handover_complete(
+            HANDOVER_FRAMES + 5,
+            deadline,
+            ready_at,
+            Some(false),
+            0,
+            deadline,
+        ));
+        // Once committed, wait for post-commit VSync frames so DWM scans out
+        // the stationary strips before hiding the stand-in.
+        assert!(!handover_complete(
+            HANDOVER_FRAMES + 5,
+            ready_at + Duration::from_millis(40),
+            ready_at,
+            Some(true),
+            HANDOVER_POST_COMMIT_FRAMES - 1,
+            deadline,
+        ));
+        assert!(handover_complete(
+            HANDOVER_FRAMES + 5,
+            ready_at + Duration::from_millis(40),
+            ready_at,
+            Some(true),
+            HANDOVER_POST_COMMIT_FRAMES,
+            deadline,
+        ));
     }
 }
 
@@ -1489,8 +1701,8 @@ mod native_tests {
         let stand = flight.stand;
         let unrelated = if flight.foreground != 123 { 123 } else { 124 };
         assert!(
-            !flight.is_current(unrelated),
-            "switching apps invalidates the animation"
+            flight.is_current(unrelated),
+            "a minimize keeps flying when the focus moves on"
         );
         // Replace the graphics worker with one that never delivers a result.
         let (_sender, stalled) = channel();
@@ -1516,8 +1728,58 @@ mod native_tests {
         drop(flight);
         assert!(!unsafe { IsWindow(Some(overlay)) }.as_bool());
         if let Some(stand) = stand {
+            // Kept, hidden, for the next minimize.
+            assert!(!unsafe { IsWindowVisible(stand) }.as_bool());
+            release_stand_in();
             assert!(!unsafe { IsWindow(Some(stand)) }.as_bool());
         }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "creates hidden test-owned windows on the desktop"]
+    fn native_the_stand_in_window_is_made_ahead_and_reused() -> Result<()> {
+        let screen = RECT {
+            left: 0,
+            top: 0,
+            right: 640,
+            bottom: 480,
+        };
+        let other = RECT {
+            left: 640,
+            right: 1280,
+            ..screen
+        };
+        let waiting = || SPARE_STAND_IN.with(Cell::get);
+        prepare_stand_in(screen);
+        let (first, covers) =
+            waiting().ok_or_else(|| anyhow::anyhow!("not made ahead of the minimize"))?;
+        assert_eq!(covers, screen);
+        prepare_stand_in(screen);
+        assert_eq!(waiting().map(|(stand, _)| stand), Some(first), "made once");
+
+        let taken = take_stand_in(screen).ok_or_else(|| anyhow::anyhow!("no stand-in window"))?;
+        assert_eq!(taken.0 as isize, first);
+        assert_eq!(waiting(), None);
+        put_back_stand_in(taken, screen);
+        assert_eq!(waiting().map(|(stand, _)| stand), Some(first), "reused");
+        assert!(!unsafe { IsWindowVisible(taken) }.as_bool());
+
+        // Another display gets a window of its own; the waiting one stays.
+        let elsewhere =
+            take_stand_in(other).ok_or_else(|| anyhow::anyhow!("no window for the display"))?;
+        assert_ne!(elsewhere.0 as isize, first);
+        put_back_stand_in(elsewhere, other);
+        assert!(
+            !unsafe { IsWindow(Some(elsewhere)) }.as_bool(),
+            "one kept at most"
+        );
+
+        prepare_stand_in(other);
+        assert!(!unsafe { IsWindow(Some(taken)) }.as_bool());
+        assert_eq!(waiting().map(|(_, covers)| covers), Some(other));
+        release_stand_in();
+        assert_eq!(waiting(), None);
         Ok(())
     }
 }

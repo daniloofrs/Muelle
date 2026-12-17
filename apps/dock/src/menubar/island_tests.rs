@@ -2516,8 +2516,8 @@ fn volume_panel_height_grows_and_caps_cleanly() {
     assert!(some > empty);
     assert!(capped > some);
     assert!(
-        capped < WINDOW_HEIGHT - 80.0,
-        "volume panel height {capped} must fit comfortably within WINDOW_HEIGHT={WINDOW_HEIGHT}"
+        capped < 620.0 - 80.0,
+        "volume panel height {capped} must fit comfortably within 620.0"
     );
 }
 
@@ -2531,8 +2531,8 @@ fn bluetooth_panel_height_grows_and_caps_cleanly() {
     assert!(some > empty);
     assert!(capped > some);
     assert!(
-        capped < WINDOW_HEIGHT - 120.0,
-        "bluetooth panel height {capped} must fit comfortably within WINDOW_HEIGHT={WINDOW_HEIGHT}"
+        capped < 620.0 - 120.0,
+        "bluetooth panel height {capped} must fit comfortably within 620.0"
     );
 }
 
@@ -2544,7 +2544,98 @@ fn control_center_panel_height_adapts_to_sliders() {
     assert!(one > base);
     assert!(both > one);
     assert!(
-        both < WINDOW_HEIGHT - 200.0,
-        "control center height {both} must fit comfortably within WINDOW_HEIGHT={WINDOW_HEIGHT}"
+        both < 620.0 - 200.0,
+        "control center height {both} must fit comfortably within 620.0"
     );
+}
+
+#[test]
+#[ignore = "Creates real offscreen menu bar HWND; verifies GetWindowRect height (issue #250)"]
+fn native_menu_bar_hwnd_height_matches_visible_strip_when_idle() -> Result<()> {
+    use anyhow::Context;
+    use windows::Win32::{
+        System::WinRT::{
+            CreateDispatcherQueueController, DQTAT_COM_STA, DQTYPE_THREAD_CURRENT,
+            DispatcherQueueOptions,
+        },
+        UI::WindowsAndMessaging::GetWindowRect,
+    };
+    // SAFETY: All composition objects stay on this test's STA thread.
+    let _queue = unsafe {
+        CreateDispatcherQueueController(DispatcherQueueOptions {
+            dwSize: size_of::<DispatcherQueueOptions>() as u32,
+            threadType: DQTYPE_THREAD_CURRENT,
+            apartmentType: DQTAT_COM_STA,
+        })?
+    };
+    let gfx = Gfx::new()?;
+    let mut bar = MenuBar::create(&gfx, false, false, true, MenuBarWidgets::default())?;
+    bar.audio = None;
+    bar.appbar = None;
+    bar.auto_hide = false;
+    bar.hide_setting = false;
+    bar.visible = true;
+    bar.placed_window = None;
+    let mut look = bar.look.clone().context("initial look")?;
+    look.screen = RECT {
+        left: -32_000,
+        top: -32_000,
+        right: -30_080,
+        bottom: -30_920,
+    };
+    look.scale = 1.5;
+    look.track = Some(Track::test_fixture());
+    look.panel = None;
+    let expected_bar_height = (HEIGHT * look.scale).round() as i32;
+
+    // 1. Idle (no popup): HWND height must equal the ~28 logical px strip, not 620 px.
+    bar.build(&gfx, &look)?;
+    let mut rect = RECT::default();
+    unsafe { GetWindowRect(bar.hwnd, &mut rect)? };
+    assert_eq!(
+        rect.bottom - rect.top,
+        expected_bar_height,
+        "idle menu bar HWND must match its visible strip height"
+    );
+
+    // 2. Open popup: HWND expands synchronously to fit the popup.
+    look.panel = Some(Island::Music);
+    bar.build(&gfx, &look)?;
+    unsafe { GetWindowRect(bar.hwnd, &mut rect)? };
+    let open_height = rect.bottom - rect.top;
+    assert_eq!(open_height, bar.visual_height);
+    assert!(open_height > expected_bar_height);
+
+    // 3. Close popup: shrink is deferred until after Compositor commit, then restores strip height.
+    look.panel = None;
+    bar.build(&gfx, &look)?;
+    assert!(
+        bar.pending_shrink,
+        "closing a popup should queue deferred shrink"
+    );
+    bar.finish_window_shrink()?;
+    assert!(!bar.pending_shrink);
+    unsafe { GetWindowRect(bar.hwnd, &mut rect)? };
+    assert_eq!(
+        rect.bottom - rect.top,
+        expected_bar_height,
+        "closed popup must shrink HWND back to the visible bar strip"
+    );
+
+    bar.set_visible(false)?;
+    Ok(())
+}
+
+#[test]
+fn dark_island_popup_theme_matches_island_obsidian_surface_in_glass_and_solid() {
+    let glass = Theme::for_island_dark(appearance::Glass::Blurred);
+    assert!(!glass.light);
+    assert_eq!(glass.popup_fill(), rgba(7, 9, 13, 242));
+    assert_eq!(glass.popup_border(), rgba(255, 255, 255, 36));
+    assert!(glass.has_backdrop());
+
+    let solid = Theme::for_island_dark(appearance::Glass::Solid);
+    assert!(!solid.light);
+    assert_eq!(solid.popup_fill(), rgba(10, 12, 17, 255));
+    assert!(!solid.has_backdrop());
 }

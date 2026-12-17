@@ -1174,11 +1174,18 @@ impl MenuBar {
 
     /// Redraws when the foreground keyboard layout or IME mode changed.
     pub fn input_tick(&mut self, gfx: &Gfx) -> Result<()> {
-        let shown = self.look.as_ref().and_then(|look| look.input.as_deref());
-        if system::input_language().as_deref() == shown {
+        let Some(look) = &self.look else {
+            return self.refresh(gfx);
+        };
+        let input = system::input_language();
+        if input == look.input {
             return Ok(());
         }
-        self.refresh(gfx)
+        let mut look = look.clone();
+        let shown = self.visible && (!self.auto_hide || self.revealed);
+        self.sync_input_timer(shown, input.is_some());
+        look.input = input;
+        self.apply_look(gfx, look)
     }
 
     /// A new sample of the system monitor; redraws if what it shows changed.

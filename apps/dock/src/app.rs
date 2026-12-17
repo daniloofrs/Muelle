@@ -111,14 +111,14 @@ pub use events::{
     menu_bar_audio_changed, menu_bar_battery_tick, menu_bar_bluetooth_changed,
     menu_bar_bluetooth_devices_changed, menu_bar_check_pointer, menu_bar_claude_changed,
     menu_bar_clicked, menu_bar_dismiss_island, menu_bar_finish_hide, menu_bar_finish_panel_close,
-    menu_bar_input_tick, menu_bar_island_hover_tick, menu_bar_media_changed, menu_bar_mirror_event,
-    menu_bar_monitor_tick, menu_bar_music_char, menu_bar_music_focus_lost, menu_bar_music_key,
-    menu_bar_music_levels_changed, menu_bar_pointer_moved, menu_bar_progress_tick,
-    menu_bar_registry_changed, menu_bar_scrolled, menu_bar_seconds_tick, menu_bar_slider_press,
-    menu_bar_slider_release, menu_bar_tick, menu_bar_tray_changed, menu_bar_tray_context,
-    menu_bar_volume_flush, multi_window_view_dismiss, multi_window_view_middle_click,
-    multi_window_view_press, multi_window_view_release, multi_window_view_scroll,
-    multi_window_view_tick,
+    menu_bar_finish_window_shrink, menu_bar_input_tick, menu_bar_island_hover_tick,
+    menu_bar_media_changed, menu_bar_mirror_event, menu_bar_monitor_tick, menu_bar_music_char,
+    menu_bar_music_focus_lost, menu_bar_music_key, menu_bar_music_levels_changed,
+    menu_bar_pointer_moved, menu_bar_progress_tick, menu_bar_registry_changed, menu_bar_scrolled,
+    menu_bar_seconds_tick, menu_bar_slider_press, menu_bar_slider_release, menu_bar_tick,
+    menu_bar_tray_changed, menu_bar_tray_context, menu_bar_volume_flush, multi_window_view_dismiss,
+    multi_window_view_middle_click, multi_window_view_press, multi_window_view_release,
+    multi_window_view_scroll, multi_window_view_tick,
 };
 pub(crate) use input::primary_button_down;
 pub use lifecycle::{request_quit, run};
@@ -879,6 +879,9 @@ pub(crate) struct App {
     assets_for: Option<(f32, crate::appearance::Look, u32, DockEdge)>,
     /// The tiles the assets were drawn with (`StageKey::tiles`).
     tiles_for: Option<IconTiles>,
+    /// Measured icon artwork bounds/palette per `(id, variant)` so resizing or
+    /// re-styling enclosed tiles never re-scans source pixels on the UI thread.
+    glyphs: HashMap<(String, &'static str), Option<crate::tiles::Glyph>>,
     placeholder: Option<CompositionSurfaceBrush>,
     remove_label: Option<LabelBrush>,
     config: Config,

@@ -21,6 +21,7 @@ import {
   type WindowsPreferences,
   type WindowPreviews,
   ICON_SIZE,
+  ICON_TILE_SCALE,
   DOCK_EDGE_GAP,
   DOCK_WINDOW_GAP,
   USAGE_SPACING,
@@ -909,6 +910,31 @@ export function App() {
                     onChange={(iconTint) => update({ iconTint })}
                   />
                 </SubRow>
+                <SubRow
+                  stacked
+                  label={t.iconTileScale}
+                  hint={t.iconTileScaleHint}
+                  open={Boolean(config.iconTiles) && (config.dockDensity ?? "normal") !== "compact"}
+                >
+                  <div className="slider-with-reset">
+                    <Slider
+                      label={t.iconTileScale}
+                      value={config.iconTileScale ?? ICON_TILE_SCALE.default}
+                      min={ICON_TILE_SCALE.min}
+                      max={ICON_TILE_SCALE.max}
+                      unit="%"
+                      onChange={(iconTileScale) => update({ iconTileScale })}
+                    />
+                    <button
+                      type="button"
+                      className="push"
+                      disabled={(config.iconTileScale ?? ICON_TILE_SCALE.default) === ICON_TILE_SCALE.default}
+                      onClick={() => update({ iconTileScale: ICON_TILE_SCALE.default })}
+                    >
+                      {t.iconTileScaleReset}
+                    </button>
+                  </div>
+                </SubRow>
                 <SubRow label={t.iconTileColors} hint={t.iconTileColorsHint} open={Boolean(config.iconTiles)}>
                   {tileColorCount > 0 ? (
                     <button type="button" className="push" onClick={() => update({ iconTileColors: {} })}>
@@ -1439,6 +1465,17 @@ export function App() {
                       label={t.menuBarIslandCoverTint}
                       checked={config.menuBarIslandCoverTint ?? false}
                       onChange={(menuBarIslandCoverTint) => update({ menuBarIslandCoverTint })}
+                    />
+                  </SubRow>
+                  <SubRow
+                    label={t.menuBarIslandDarkPopups}
+                    hint={t.menuBarIslandDarkPopupsHint}
+                    open={islandShown || usageSeparate}
+                  >
+                    <Toggle
+                      label={t.menuBarIslandDarkPopups}
+                      checked={config.menuBarIslandDarkPopups ?? false}
+                      onChange={(menuBarIslandDarkPopups) => update({ menuBarIslandDarkPopups })}
                     />
                   </SubRow>
                   <SubRow label={t.menuBarPlayerStyle} stacked open={playerShown}>

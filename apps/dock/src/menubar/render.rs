@@ -526,7 +526,15 @@ impl MenuBar {
         let mut items: Vec<(LabelBrush, Action)> = Vec::new();
         // The notification bell, when chosen, takes the very end of the bar.
         if look.widgets.notifications {
-            items.push((tall(glyph::NOTIFICATIONS)?, Action::Notifications));
+            items.push((
+                gfx.notification_bell_brush(
+                    glyph::NOTIFICATIONS,
+                    size * 0.87,
+                    ink,
+                    look.unread_notifications > 0,
+                )?,
+                Action::Notifications,
+            ));
         }
         items.push((
             gfx.text_brush(
@@ -1288,10 +1296,11 @@ impl MenuBar {
                     .track
                     .as_ref()
                     .and_then(|track| track.artwork.as_deref());
+                let popup_light = look.island_popup_light();
                 let (content, group, clip) = merged_surface(
                     gfx,
                     look,
-                    look.popup_theme(),
+                    look.island_popup_theme(),
                     &panel_group.Children()?,
                     self.panel_span,
                     bar_height,
@@ -1299,10 +1308,10 @@ impl MenuBar {
                     // Only the player takes the cover's colour; the AI usage keeps
                     // the chosen theme.
                     (look.widgets.island_cover_tint && kind == Island::Music)
-                        .then(|| tint_of(cover, look.light)),
+                        .then(|| tint_of(cover, popup_light)),
                 )?;
                 let inner = content_span(self.panel_span, look.scale);
-                let geometry = IslandGeometry::new(inner, bar_height, look);
+                let geometry = IslandGeometry::for_island_popup(inner, bar_height, look);
                 match kind {
                     Island::Music => {
                         if let Some(track) = &look.track {
@@ -1366,9 +1375,10 @@ impl MenuBar {
             } else {
                 None
             };
-            let geometry = IslandGeometry::new(self.panel_span, bar_height + px(PANEL_GAP), look);
+            let geometry =
+                IslandGeometry::for_island_popup(self.panel_span, bar_height + px(PANEL_GAP), look);
             let height = px(look.panel_height());
-            let theme = look.popup_theme();
+            let theme = look.island_popup_theme();
             let panel_group = c.CreateContainerVisual()?;
             let panel_layers = panel_group.Children()?;
             let content = popup_surface(
@@ -1387,10 +1397,11 @@ impl MenuBar {
                 tint_panel(
                     gfx,
                     look,
+                    geometry.light,
                     &content,
                     Vector2::new(geometry.width, height),
                     px(if card { 22.0 } else { PANEL_RADIUS }),
-                    tint_of(cover, look.light),
+                    tint_of(cover, geometry.light),
                 )?;
             }
             match kind {
@@ -1419,7 +1430,8 @@ impl MenuBar {
                         }
                     }
                     if let Some(span) = volume_span {
-                        let volume_geometry = IslandGeometry::new(span, geometry.top, look);
+                        let volume_geometry =
+                            IslandGeometry::for_island_popup(span, geometry.top, look);
                         let volume_height = px(180.0).min(height);
                         let volume_content = popup_surface(
                             gfx,

@@ -183,6 +183,9 @@ const BATTERY_EVERY_MS: u32 = 2_000;
 const PANEL_CLOSE_MS: u32 = 140;
 const PANEL_CLOSE_FALLBACK_MS: u32 = PANEL_CLOSE_MS + 140;
 const PANEL_CLOSE_DONE: u32 = WM_APP + 36;
+/// Deferred shrink of the bar HWND after a popup closes, so WinRT's
+/// `Compositor` commits the bar-only tree before `SetWindowPos` reduces height.
+const SHRINK_WINDOW: u32 = WM_APP + 55;
 const ACCESSORIES_CHANGED: u32 = WM_APP + 30;
 
 const CLOCK_TIMER: usize = 1;
@@ -202,8 +205,6 @@ const BUBBLE_MUSIC_WIDTH: f32 = 164.0;
 const BUBBLE_PROVIDER_WIDTH: f32 = 62.0;
 const BUBBLE_USAGE_PADDING: f32 = 16.0;
 const PANEL_GAP: f32 = 5.0;
-/// The window's height at 100 % scale, whether a popup is open or not.
-const WINDOW_HEIGHT: f32 = 620.0;
 /// The card's first row: artwork, track, progress and transport.
 const PLAYER_CARD_ROW: f32 = 84.0;
 /// The whole card: that row, then the library, volume, shuffle and repeat.
@@ -332,6 +333,8 @@ pub struct MenuBarWidgets {
     pub island_merged: bool,
     /// The grown notch in the cover's colour.
     pub island_cover_tint: bool,
+    /// Media and AI usage popups use the same deep dark surface as the island.
+    pub island_dark_popups: bool,
 }
 
 impl Default for MenuBarWidgets {
@@ -365,6 +368,7 @@ impl Default for MenuBarWidgets {
             claude_notices: false,
             island_merged: false,
             island_cover_tint: false,
+            island_dark_popups: false,
         }
     }
 }
@@ -500,6 +504,19 @@ impl Look {
             light: self.light,
             glass: self.glass,
         })
+    }
+    /// Whether the media and AI usage popups use light-mode ink and controls.
+    pub(super) fn island_popup_light(&self) -> bool {
+        !self.widgets.island_dark_popups && self.light
+    }
+    /// Surface theme for the media and AI usage popups only (volume and notice
+    /// popups continue using [`Self::popup_theme`]).
+    pub(super) fn island_popup_theme(&self) -> Theme {
+        if self.widgets.island_dark_popups {
+            Theme::for_island_dark(self.glass)
+        } else {
+            self.popup_theme()
+        }
     }
     fn player_height(&self) -> f32 {
         match self.widgets.player_style {
@@ -1067,8 +1084,10 @@ pub struct MenuBar {
     notice_closing: bool,
     /// The island's own extent, where the grown notch closes to.
     closed_island: Span,
-    /// The window size its region was last cut to.
-    region: (i32, i32),
+    /// Last window rectangle and visibility applied via `SetWindowPos`.
+    placed_window: Option<(RECT, bool)>,
+    /// Whether `SHRINK_WINDOW` is queued to trim the HWND back to `visual_height`.
+    pending_shrink: bool,
     panel_span: Span,
     /// The widest free stretch of the bar, where the mascot can walk (see
     /// `walkway`), in window pixels; empty when there is too little.
@@ -1150,6 +1169,7 @@ pub enum MirrorEvent {
     IslandHover,
     FinishHide(Option<usize>),
     FinishPanelClose(Option<usize>),
+    FinishWindowShrink,
     Scroll(POINT, i16),
     VolumeFlush,
     ProgressTick,

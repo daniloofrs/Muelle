@@ -373,6 +373,7 @@ pub fn menu_bar_mirror_event(hwnd: HWND, event: crate::menubar::MirrorEvent) -> 
                 MirrorEvent::IslandHover => {}
                 MirrorEvent::FinishHide(epoch) => bar.finish_hide(&gfx, epoch)?,
                 MirrorEvent::FinishPanelClose(epoch) => bar.finish_panel_close(&gfx, epoch)?,
+                MirrorEvent::FinishWindowShrink => bar.finish_window_shrink()?,
                 MirrorEvent::Scroll(point, delta) => {
                     used = bar.scroll_usage_at(&gfx, point, delta)?
                 }
@@ -883,6 +884,15 @@ pub fn menu_bar_finish_panel_close(completed_epoch: Option<usize>) {
     with_app("cerrar panel", |app| match &mut app.menubar {
         Some(bar) => bar.finish_panel_close(&app.gfx, completed_epoch),
         None => Ok(()),
+    });
+}
+
+pub fn menu_bar_finish_window_shrink() {
+    with_app("ajustar altura de barra superior", |app| {
+        match &mut app.menubar {
+            Some(bar) => bar.finish_window_shrink(),
+            None => Ok(()),
+        }
     });
 }
 

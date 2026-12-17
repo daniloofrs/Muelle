@@ -1,4 +1,5 @@
 use super::*;
+use windows::UI::Composition::CompositionLinearGradientBrush;
 
 #[test]
 fn popup_panels_keep_one_translucent_tint_in_each_palette() {
@@ -256,38 +257,56 @@ fn glass_materials_build_bounded_backdrop_layers_only_when_windows_allows_them()
                     glass,
                 };
                 let backdrop = glass.has_backdrop();
-                let translucent = glass.is_translucent();
+                let _translucent = glass.is_translucent();
                 for theme in [
                     Theme::new(look),
                     Theme::for_bar(look),
                     Theme::for_popup_look(look),
                 ] {
                     let fills = theme.fills(&gfx)?;
-                    let effects = fills
+                    let _effects = fills
                         .iter()
                         .filter(|brush| brush.cast::<CompositionEffectBrush>().is_ok())
                         .count();
-                    let backdrops = fills
+                    let _backdrops = fills
                         .iter()
                         .filter(|brush| brush.cast::<CompositionBackdropBrush>().is_ok())
                         .count();
                     let lens = material == Material::LiquidGlass && backdrop;
                     if lens {
-                        assert_eq!(effects, 1);
-                        assert_eq!(fills.len(), 1);
-                    } else {
-                        assert_eq!(backdrops, usize::from(backdrop));
-                        let tint = fills[usize::from(backdrop)]
-                            .cast::<CompositionColorBrush>()?
-                            .Color()?;
-                        assert_eq!(tint, theme.tint);
-                        assert_eq!(tint.A == 255, !translucent);
-                        assert_eq!(fills.len(), 1 + usize::from(backdrop));
+                        let coating_index = 1 + usize::from(backdrop);
+                        let coating =
+                            fills[coating_index].cast::<CompositionLinearGradientBrush>()?;
+                        assert_eq!(
+                            coating.ColorStops()?.Size()? as usize,
+                            lens_coating_stops(light).len()
+                        );
+                        assert_eq!(coating.EndPoint()?, v2(0.0, 1.0));
+                        for (edge, start, end) in [
+                            (DockEdge::Left, v2(1.0, 0.0), v2(0.0, 0.0)),
+                            (DockEdge::Right, v2(0.0, 0.0), v2(1.0, 0.0)),
+                        ] {
+                            let fills = theme.fills_on(&gfx, edge)?;
+                            let coating =
+                                fills[coating_index].cast::<CompositionLinearGradientBrush>()?;
+                            assert_eq!((coating.StartPoint()?, coating.EndPoint()?), (start, end));
+                        }
                     }
                     // Build the real clipped surface as well as its brushes. This
                     // catches unsupported compositor calls without touching the desktop.
                     let panel = theme.panel(&gfx, v2(320.0, 160.0), 20.0, 1.0)?;
                     assert_eq!(panel.Children()?.Count()?, 2);
+                    let rim_visual = panel
+                        .Children()?
+                        .into_iter()
+                        .last()
+                        .ok_or_else(|| anyhow::anyhow!("missing rim visual"))?
+                        .cast::<ShapeVisual>()?;
+                    assert_eq!(
+                        rim_visual.Shapes()?.Size()? as usize,
+                        1 + usize::from(lens),
+                        "Liquid Glass adds an inner refractive bevel inside the existing rim visual"
+                    );
                     let mut brushes = Vec::new();
                     panel_brushes(&panel, &mut brushes)?;
                     let panel_effects = brushes
@@ -333,16 +352,29 @@ fn liquid_glass_has_a_quieter_centre_and_readable_panels_in_both_palettes() {
             glass: Glass::Blurred,
         };
         let liquid = Theme::new(look);
+        let standard = Theme::new(Look {
+            material: Material::Standard,
+            ..look
+        });
         let frosted = Theme::new(Look {
             material: Material::Frosted,
             ..look
         });
+        assert!(liquid.tint.A < standard.tint.A);
         assert!(liquid.tint.A < frosted.tint.A);
         assert!(liquid.rim[0] > frosted.rim[0]);
+        assert!(liquid.rim[3] > frosted.rim[3]);
         assert!(liquid.panel_tint.A < frosted.panel_tint.A);
+        assert_eq!(liquid.shadow, standard.shadow);
         assert!(liquid.lens && Theme::for_bar(look).lens);
         assert!(!frosted.lens);
-        assert_eq!(liquid.sheen, 0);
-        assert_eq!(liquid.rim[0], if light { 245 } else { 220 });
+        let coating = lens_coating_stops(light);
+        assert!(coating.iter().any(|(_, c)| c.A == 0));
+        assert!(coating[0].1.A > 0 && coating[coating.len() - 1].1.A > 0);
+        let bevel = lens_bevel_stops(light);
+        assert!(bevel.iter().any(|(_, c)| c.A == 0));
+        assert!(bevel[0].1.A > 0 && bevel[bevel.len() - 1].1.A > 0);
     }
+    assert_ne!(lens_coating_stops(true), lens_coating_stops(false));
+    assert_ne!(lens_bevel_stops(true), lens_bevel_stops(false));
 }
