@@ -18,12 +18,9 @@
 //!
 //! The stand-in goes up before the dock even knows where the window will land
 //! (`Flight::start`, then `Flight::aim`): the window has already vanished, and
-//! every millisecond until the stand-in shows is a flash of the desktop. Its
-//! window is therefore made ahead of time and reused ([`prepare_stand_in`]):
-//! creating it on the minimize took about 5 of the 8-9 ms before it showed,
-//! long enough for a refresh to fall in between on most minimizes at 60 Hz
-//! and nearly all of them at 120-144 Hz (issue #249). The event itself
-//! arrives within a millisecond, EcoQoS or not.
+//! every millisecond until the stand-in shows is a flash of the desktop. So
+//! everything it needs is ready before the minimize, down to the front
+//! window's thumbnail ([`stand_in`], issue #249).
 //!
 //! Until the strips move, the window just sits there, and that pause reads as
 //! lag. It is the screen copy, 30-80 ms that GDI takes whatever the size, so
@@ -57,9 +54,9 @@
 //! hears about the minimize and cannot be cancelled afterwards.
 
 mod sharp;
+pub mod stand_in;
 
 use std::{
-    cell::Cell,
     sync::{
         Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
@@ -82,19 +79,18 @@ use windows::{
         Desktop::DesktopWindowTarget, SpriteVisual,
     },
     Win32::{
-        Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM},
+        Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
         Graphics::Dwm::{
             DWM_THUMBNAIL_PROPERTIES, DWM_TNP_OPACITY, DWM_TNP_RECTDESTINATION,
             DWM_TNP_SOURCECLIENTAREAONLY, DWM_TNP_VISIBLE, DwmFlush, DwmQueryThumbnailSourceSize,
-            DwmRegisterThumbnail, DwmUnregisterThumbnail, DwmUpdateThumbnailProperties,
+            DwmUnregisterThumbnail, DwmUpdateThumbnailProperties,
         },
         System::{LibraryLoader::GetModuleHandleW, WinRT::Composition::ICompositorDesktopInterop},
         UI::WindowsAndMessaging::{
-            CreateWindowExW, DefWindowProcW, DestroyWindow, HWND_TOPMOST, LWA_ALPHA,
-            RegisterClassW, SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
-            SetLayeredWindowAttributes, SetWindowPos, ShowWindow, WNDCLASSW, WS_EX_LAYERED,
-            WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-            WS_EX_TRANSPARENT, WS_POPUP,
+            CreateWindowExW, DefWindowProcW, DestroyWindow, HWND_TOPMOST, RegisterClassW,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos, WNDCLASSW,
+            WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
+            WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
         },
     },
     core::{HSTRING, Interface, h, w},
@@ -371,7 +367,7 @@ pub struct Flight {
     foreground: isize,
     overlay: HWND,
     /// The window under the overlay that holds a minimize's stand-in.
-    stand: Option<HWND>,
+    stand: Option<stand_in::Lease>,
     /// Kept alive: it owns the overlay's visual tree.
     _target: DesktopWindowTarget,
     root: ContainerVisual,
@@ -504,83 +500,6 @@ fn create_window(screen: RECT) -> Option<HWND> {
         .ok()?;
         system::set_window_transitions(hwnd.0 as isize, false);
         Some(hwnd)
-    }
-}
-
-thread_local! {
-    /// The stand-in window waiting for the next minimize, and the screen it covers.
-    static SPARE_STAND_IN: Cell<Option<(isize, RECT)>> = const { Cell::new(None) };
-}
-
-/// The window a minimize's stand-in thumbnail is drawn in, covering `screen`.
-fn create_stand_in(screen: RECT) -> Option<HWND> {
-    let stand = create_window(screen)?;
-    // SAFETY: `stand` is the live window created above. Layered opacity set on
-    // this host (which has no DesktopWindowTarget) makes Windows 10's DWM
-    // present its thumbnail at once.
-    unsafe {
-        let _ = SetLayeredWindowAttributes(stand, COLORREF(0), 255, LWA_ALPHA);
-    }
-    Some(stand)
-}
-
-/// Makes the stand-in window for the next minimize on `screen` now, so a
-/// minimize only has to show it. Cheap to repeat: nothing happens while one
-/// for `screen` is waiting. Hidden and without a redirection bitmap, it costs
-/// no video memory.
-pub fn prepare_stand_in(screen: RECT) {
-    SPARE_STAND_IN.with(|spare| {
-        match spare.take() {
-            Some((stand, covers)) if covers == screen => {
-                spare.set(Some((stand, covers)));
-                return;
-            }
-            // Made for another display, or the display changed size.
-            // SAFETY: Our own hidden window, destroyed once.
-            Some((stand, _)) => unsafe {
-                let _ = DestroyWindow(HWND(stand as *mut _));
-            },
-            None => {}
-        }
-        spare.set(create_stand_in(screen).map(|stand| (stand.0 as isize, screen)));
-    });
-}
-
-/// Destroys the waiting stand-in window (the genie was turned off).
-pub fn release_stand_in() {
-    if let Some((stand, _)) = SPARE_STAND_IN.with(Cell::take) {
-        // SAFETY: Our own hidden window, destroyed once.
-        unsafe {
-            let _ = DestroyWindow(HWND(stand as *mut _));
-        }
-    }
-}
-
-/// The waiting stand-in window if it covers `screen`, else a new one.
-fn take_stand_in(screen: RECT) -> Option<HWND> {
-    let waiting = SPARE_STAND_IN.with(|spare| match spare.take() {
-        Some((stand, covers)) if covers == screen => Some(HWND(stand as *mut _)),
-        other => {
-            spare.set(other);
-            None
-        }
-    });
-    waiting.or_else(|| create_stand_in(screen))
-}
-
-/// Hides a stand-in window whose thumbnail is gone and keeps it for the next
-/// minimize on `screen`; one is kept at most.
-fn put_back_stand_in(stand: HWND, screen: RECT) {
-    // SAFETY: Our own window, hidden before it waits or destroyed once.
-    unsafe {
-        let _ = ShowWindow(stand, SW_HIDE);
-        SPARE_STAND_IN.with(|spare| match spare.take() {
-            None => spare.set(Some((stand.0 as isize, screen))),
-            waiting => {
-                spare.set(waiting);
-                let _ = DestroyWindow(stand);
-            }
-        });
     }
 }
 
@@ -812,28 +731,36 @@ impl Flight {
         // thumbnail over everything else in its window, and there it would
         // hide the first frames of the flight. Show the stand-in *before*
         // building the Composition overlay so the minimized window stays
-        // covered as early as possible; its window is usually waiting already.
-        let stand = take_stand_in(screen)?;
-        // SAFETY: `stand` is our own live window; it is put back here on
+        // covered as early as possible; usually only making its waiting
+        // thumbnail visible is left to do.
+        let stand_in::StandIn {
+            lease,
+            thumbnail,
+            source_size,
+            shown: on_screen,
+        } = stand_in::begin(screen, hwnd, from)?;
+        let (stand, (left, top)) = (lease.window, lease.origin);
+        // SAFETY: `thumbnail` and `stand` are ours; they are released here on
         // failure, or after the handover or by `Drop`.
-        let (thumbnail, shown) = unsafe {
-            let Ok(thumbnail) = DwmRegisterThumbnail(stand, HWND(hwnd as *mut _)) else {
-                put_back_stand_in(stand, screen);
-                return None;
-            };
+        let shown = unsafe {
             // The stand-in: the window exactly where it showed.
-            let shown = DwmQueryThumbnailSourceSize(thumbnail)
-                .map_or(from, |size| thumbnail_rect(from, (size.cx, size.cy)));
+            let shown = source_size
+                .or_else(|| {
+                    DwmQueryThumbnailSourceSize(thumbnail)
+                        .ok()
+                        .map(|size| (size.cx, size.cy))
+                })
+                .map_or(from, |size| thumbnail_rect(from, size));
             let properties = DWM_THUMBNAIL_PROPERTIES {
                 dwFlags: DWM_TNP_RECTDESTINATION
                     | DWM_TNP_VISIBLE
                     | DWM_TNP_OPACITY
                     | DWM_TNP_SOURCECLIENTAREAONLY,
                 rcDestination: RECT {
-                    left: shown.left - screen.left,
-                    top: shown.top - screen.top,
-                    right: shown.right - screen.left,
-                    bottom: shown.bottom - screen.top,
+                    left: shown.left - left,
+                    top: shown.top - top,
+                    right: shown.right - left,
+                    bottom: shown.bottom - top,
                 },
                 opacity: 255,
                 fVisible: true.into(),
@@ -841,15 +768,18 @@ impl Flight {
                 ..Default::default()
             };
             let _ = DwmUpdateThumbnailProperties(thumbnail, &properties);
-            let _ = show_overlay(stand, behind);
-            (thumbnail, shown)
+            // A waiting host is already up (and stacked just under `behind`).
+            if !on_screen {
+                let _ = show_overlay(stand, behind);
+            }
+            shown
         };
         let Some((overlay, target, root)) = create_overlay(gfx, screen) else {
             // SAFETY: Our own thumbnail, released once on failure.
             unsafe {
                 let _ = DwmUnregisterThumbnail(thumbnail);
             }
-            put_back_stand_in(stand, screen);
+            lease.end();
             return None;
         };
         if turn.apply(&root).is_err() {
@@ -858,7 +788,7 @@ impl Flight {
                 let _ = DwmUnregisterThumbnail(thumbnail);
                 let _ = DestroyWindow(overlay);
             }
-            put_back_stand_in(stand, screen);
+            lease.end();
             return None;
         }
         // Place the Composition overlay right above the stand-in (and still
@@ -906,7 +836,7 @@ impl Flight {
                 let _ = DwmUnregisterThumbnail(thumbnail);
                 let _ = DestroyWindow(overlay);
             }
-            put_back_stand_in(stand, screen);
+            lease.end();
             return None;
         }
         let window = turn.edges(local(visible, screen));
@@ -916,7 +846,7 @@ impl Flight {
             seconds,
             foreground: tracker::foreground_window(),
             overlay,
-            stand: Some(stand),
+            stand: Some(lease),
             _target: target,
             root,
             screen,
@@ -1094,7 +1024,7 @@ impl Flight {
                     let _ = DwmUnregisterThumbnail(thumbnail);
                 }
                 if let Some(stand) = self.stand.take() {
-                    put_back_stand_in(stand, self.screen);
+                    stand.end();
                 }
                 let Ok(()) = launch(gfx, &self.genie, drive, false, self.seconds) else {
                     return false;
@@ -1149,8 +1079,8 @@ impl Flight {
         // SAFETY: Reorders our own live windows; nothing else changes.
         unsafe {
             let _ = SetWindowPos(self.overlay, Some(dock), 0, 0, 0, 0, flags);
-            if let Some(stand) = self.stand {
-                let _ = SetWindowPos(stand, Some(self.overlay), 0, 0, 0, 0, flags);
+            if let Some(stand) = &self.stand {
+                let _ = SetWindowPos(stand.window, Some(self.overlay), 0, 0, 0, 0, flags);
             }
         }
     }
@@ -1334,7 +1264,7 @@ impl Drop for Flight {
                 let _ = DwmUnregisterThumbnail(thumbnail);
             }
             if let Some(stand) = self.stand.take() {
-                put_back_stand_in(stand, self.screen);
+                stand.end();
             }
             let _ = DestroyWindow(self.overlay);
         }
@@ -1698,7 +1628,7 @@ mod native_tests {
         )
         .ok_or_else(|| anyhow::anyhow!("could not create the native animation"))?;
         let overlay = flight.overlay;
-        let stand = flight.stand;
+        let stand = flight.stand.as_ref().map(|stand| stand.window);
         let unrelated = if flight.foreground != 123 { 123 } else { 124 };
         assert!(
             flight.is_current(unrelated),
@@ -1728,58 +1658,9 @@ mod native_tests {
         drop(flight);
         assert!(!unsafe { IsWindow(Some(overlay)) }.as_bool());
         if let Some(stand) = stand {
-            // Kept, hidden, for the next minimize.
-            assert!(!unsafe { IsWindowVisible(stand) }.as_bool());
-            release_stand_in();
+            // With no host waiting on this display, the stand-in had its own window.
             assert!(!unsafe { IsWindow(Some(stand)) }.as_bool());
         }
-        Ok(())
-    }
-
-    #[test]
-    #[ignore = "creates hidden test-owned windows on the desktop"]
-    fn native_the_stand_in_window_is_made_ahead_and_reused() -> Result<()> {
-        let screen = RECT {
-            left: 0,
-            top: 0,
-            right: 640,
-            bottom: 480,
-        };
-        let other = RECT {
-            left: 640,
-            right: 1280,
-            ..screen
-        };
-        let waiting = || SPARE_STAND_IN.with(Cell::get);
-        prepare_stand_in(screen);
-        let (first, covers) =
-            waiting().ok_or_else(|| anyhow::anyhow!("not made ahead of the minimize"))?;
-        assert_eq!(covers, screen);
-        prepare_stand_in(screen);
-        assert_eq!(waiting().map(|(stand, _)| stand), Some(first), "made once");
-
-        let taken = take_stand_in(screen).ok_or_else(|| anyhow::anyhow!("no stand-in window"))?;
-        assert_eq!(taken.0 as isize, first);
-        assert_eq!(waiting(), None);
-        put_back_stand_in(taken, screen);
-        assert_eq!(waiting().map(|(stand, _)| stand), Some(first), "reused");
-        assert!(!unsafe { IsWindowVisible(taken) }.as_bool());
-
-        // Another display gets a window of its own; the waiting one stays.
-        let elsewhere =
-            take_stand_in(other).ok_or_else(|| anyhow::anyhow!("no window for the display"))?;
-        assert_ne!(elsewhere.0 as isize, first);
-        put_back_stand_in(elsewhere, other);
-        assert!(
-            !unsafe { IsWindow(Some(elsewhere)) }.as_bool(),
-            "one kept at most"
-        );
-
-        prepare_stand_in(other);
-        assert!(!unsafe { IsWindow(Some(taken)) }.as_bool());
-        assert_eq!(waiting().map(|(_, covers)| covers), Some(other));
-        release_stand_in();
-        assert_eq!(waiting(), None);
         Ok(())
     }
 }

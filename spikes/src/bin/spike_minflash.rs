@@ -65,6 +65,7 @@ const TARGET: RECT = RECT {
     bottom: 700,
 };
 const HIDE_STAND_IN: u32 = WM_APP + 1;
+const WINDOW_COLOUR: u32 = 0x0030_A0E0;
 
 static TARGET_HWND: AtomicIsize = AtomicIsize::new(0);
 static READY_STAND_IN: AtomicIsize = AtomicIsize::new(0);
@@ -75,6 +76,34 @@ static SHOWN_AT: AtomicI64 = AtomicI64::new(0);
 static KEEP_READY: AtomicBool = AtomicBool::new(false);
 /// 0: SetWindowPos(show), 1: ShowWindow(SW_SHOWNA), 2: SetWindowPos(move+size+show).
 static SHOW_MODE: AtomicIsize = AtomicIsize::new(0);
+/// Mode 5: a thumbnail of the window registered before the minimize, hidden
+/// in the already shown stand-in window until the event makes it visible.
+static PRE_THUMB: AtomicIsize = AtomicIsize::new(0);
+const PRE_REGISTERED: isize = 5;
+/// Mode 5 with the thumbnail's size read before the minimize.
+static SKIP_QUERY: AtomicBool = AtomicBool::new(false);
+
+fn show_pre_registered(visible: bool) {
+    let thumbnail = PRE_THUMB.load(Ordering::Relaxed);
+    if thumbnail == 0 {
+        return;
+    }
+    let properties = DWM_THUMBNAIL_PROPERTIES {
+        dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY,
+        rcDestination: TARGET,
+        opacity: 255,
+        fVisible: visible.into(),
+        ..Default::default()
+    };
+    // SAFETY: Our own thumbnail.
+    unsafe {
+        if visible && !SKIP_QUERY.load(Ordering::Relaxed) {
+            // The dock also reads the source size to place it.
+            let _ = windows::Win32::Graphics::Dwm::DwmQueryThumbnailSourceSize(thumbnail);
+        }
+        let _ = DwmUpdateThumbnailProperties(thumbnail, &properties);
+    }
+}
 /// After creating, registering, updating and showing, in order.
 static STEPS: [AtomicI64; 4] = [const { AtomicI64::new(0) }; 4];
 static STEP_SUMS: [AtomicI64; 4] = [const { AtomicI64::new(0) }; 4];
@@ -192,6 +221,16 @@ unsafe extern "system" fn on_minimize(
         return;
     }
     EVENT_AT.store(now(), Ordering::Relaxed);
+    if SHOW_MODE.load(Ordering::Relaxed) == PRE_REGISTERED {
+        let stand = READY_STAND_IN.swap(0, Ordering::Relaxed);
+        STEPS[0].store(now(), Ordering::Relaxed);
+        STEPS[1].store(now(), Ordering::Relaxed);
+        show_pre_registered(true);
+        STEPS[2].store(now(), Ordering::Relaxed);
+        SHOWN_STAND_IN.store(stand, Ordering::Relaxed);
+        SHOWN_AT.store(now(), Ordering::Relaxed);
+        return;
+    }
     let ready = READY_STAND_IN.swap(0, Ordering::Relaxed);
     let stand = if ready != 0 {
         HWND(ready as *mut _)
@@ -275,7 +314,7 @@ fn park(stand: HWND) {
                     SWP_NOACTIVATE | SWP_SHOWWINDOW,
                 );
             }
-            4 => {
+            4 | PRE_REGISTERED => {
                 let _ = SetWindowPos(
                     stand,
                     Some(HWND_TOPMOST),
@@ -311,10 +350,23 @@ fn listener(eco_qos: bool) {
         if KEEP_READY.load(Ordering::Relaxed) {
             let ready = stand_in_window();
             park(ready);
+            if SHOW_MODE.load(Ordering::Relaxed) == PRE_REGISTERED
+                && let Ok(thumbnail) =
+                    DwmRegisterThumbnail(ready, HWND(TARGET_HWND.load(Ordering::Relaxed) as *mut _))
+            {
+                PRE_THUMB.store(thumbnail, Ordering::Relaxed);
+                show_pre_registered(false);
+            }
             READY_STAND_IN.store(ready.0 as isize, Ordering::Relaxed);
         }
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            if msg.message == HIDE_STAND_IN && SHOW_MODE.load(Ordering::Relaxed) == PRE_REGISTERED {
+                show_pre_registered(false);
+                READY_STAND_IN.store(SHOWN_STAND_IN.swap(0, Ordering::Relaxed), Ordering::Relaxed);
+                eco(eco_qos);
+                continue;
+            }
             if msg.message == HIDE_STAND_IN {
                 let thumbnail = THUMB.swap(0, Ordering::Relaxed);
                 if thumbnail != 0 {
@@ -332,6 +384,10 @@ fn listener(eco_qos: bool) {
                 continue;
             }
             DispatchMessageW(&msg);
+        }
+        let thumbnail = PRE_THUMB.swap(0, Ordering::Relaxed);
+        if thumbnail != 0 {
+            let _ = DwmUnregisterThumbnail(thumbnail);
         }
         let ready = READY_STAND_IN.swap(0, Ordering::Relaxed);
         if ready != 0 {
@@ -359,7 +415,7 @@ fn run(name: &str, eco_qos: bool, trim: bool, keep_ready: bool, target: HWND) {
     KEEP_READY.store(keep_ready, Ordering::Relaxed);
     let listener_handle = thread::spawn(move || listener(eco_qos));
     pump(Duration::from_millis(300));
-    let (mut latencies, mut shows, mut flashes) = (Vec::new(), Vec::new(), 0);
+    let (mut latencies, mut shows, mut flashes, mut content) = (Vec::new(), Vec::new(), 0, 0);
     for _ in 0..RUNS {
         // SAFETY: Our own window.
         unsafe {
@@ -412,6 +468,21 @@ fn run(name: &str, eco_qos: bool, trim: bool, keep_ready: bool, target: HWND) {
                 flashes += 1;
             }
         }
+        // The window's own colour where it was: the stand-in shows its content.
+        // SAFETY: Reads one pixel of the screen.
+        let pixel = unsafe {
+            let screen = windows::Win32::Graphics::Gdi::GetDC(None);
+            let pixel = windows::Win32::Graphics::Gdi::GetPixel(
+                screen,
+                (TARGET.left + TARGET.right) / 2,
+                (TARGET.top + TARGET.bottom) / 2,
+            );
+            windows::Win32::Graphics::Gdi::ReleaseDC(None, screen);
+            pixel.0
+        };
+        if pixel == WINDOW_COLOUR {
+            content += 1;
+        }
         if let Some(id) = listener_thread_id() {
             // SAFETY: Posts to our listener thread.
             unsafe {
@@ -445,7 +516,7 @@ fn run(name: &str, eco_qos: bool, trim: bool, keep_ready: bool, target: HWND) {
             .unwrap_or(f64::NAN)
     };
     println!(
-        "{name:<34} event after hide: p50 {:5.2} ms p90 {:5.2} max {:5.2} | stand-in up: p50 {:4.2} ms max {:4.2} | vsync in gap {flashes}/{RUNS}",
+        "{name:<34} event after hide: p50 {:5.2} ms p90 {:5.2} max {:5.2} | stand-in up: p50 {:4.2} ms max {:4.2} | vsync in gap {flashes}/{RUNS} | content shown {content}/{RUNS}",
         pick(&latencies, 0.5),
         pick(&latencies, 0.9),
         pick(&latencies, 1.0),
@@ -471,7 +542,7 @@ fn main() {
             lpfnWndProc: Some(proc),
             hInstance: instance.into(),
             lpszClassName: w!("MuelleSpikeMinFlash"),
-            hbrBackground: HBRUSH(CreateSolidBrush(COLORREF(0x0030_A0E0)).0),
+            hbrBackground: HBRUSH(CreateSolidBrush(COLORREF(WINDOW_COLOUR)).0),
             ..Default::default()
         });
         RegisterClassW(&WNDCLASSW {
@@ -504,14 +575,36 @@ fn main() {
             "refresh {:.2} Hz",
             info.rateRefresh.uiNumerator as f64 / info.rateRefresh.uiDenominator.max(1) as f64
         );
-        for (name, eco_qos, trim, keep_ready, mode) in [
-            ("normal thread, made on the event", false, false, false, 0),
-            ("idle dock (EcoQoS, trimmed), made", true, true, false, 0),
-            ("idle dock, kept ready (the fix)", true, true, true, 2),
-            ("idle dock, pre-shown 1x1 off-screen", true, true, true, 3),
-            ("pre-shown full screen (floor)", true, true, true, 4),
+        for (name, eco_qos, trim, keep_ready, mode, skip_query) in [
+            ("idle dock, made on the event", true, true, false, 0, false),
+            (
+                "idle dock, kept ready (v0.1.42)",
+                true,
+                true,
+                true,
+                2,
+                false,
+            ),
+            ("pre-shown full screen", true, true, true, 4, false),
+            (
+                "pre-shown + pre-registered",
+                true,
+                true,
+                true,
+                PRE_REGISTERED,
+                false,
+            ),
+            (
+                "same, size read ahead",
+                true,
+                true,
+                true,
+                PRE_REGISTERED,
+                true,
+            ),
         ] {
             SHOW_MODE.store(mode, Ordering::Relaxed);
+            SKIP_QUERY.store(skip_query, Ordering::Relaxed);
             run(name, eco_qos, trim, keep_ready, target);
         }
         let _ = DestroyWindow(target);

@@ -25,7 +25,7 @@
   "iconTintAuto": "Accent de Windows",
   "iconTintCustom": "Autre couleur",
   "iconTileScale": "Taille des fonds",
-  "iconTileScaleHint": "Redimensionne les icônes avec fond arrondi dans le Dock en espacement Normal ou Aéré.",
+  "iconTileScaleHint": "Ajuste la marge du fond arrondi et la taille de l'icône intérieure sans modifier la hauteur du Dock.",
   "iconTileScaleReset": "Réinitialiser",
   "iconTileColors": "Couleurs des fonds",
   "iconTileColorsHint": "Chaque fond prend la couleur de son app. Pour en choisir une autre, ou aucune, faites un clic droit sur l'icône dans le Dock et choisissez Couleur de l'icône.",
@@ -507,5 +507,7 @@
   "forkAboutUpstream": "Original",
   "updateSourceHint": "Choisissez entre le fork de Danilo ou les versions officielles de Muelle",
   "forkAboutTitle": "À propos de cette version",
-  "updateSourceFork": "Fork (daniloofrs)"
+  "updateSourceFork": "Fork (daniloofrs)",
+  "dockShimmer": "Reflet sur le verre",
+  "dockShimmerHint": "Un léger reflet parcourt le verre du Dock lorsqu'il est visible."
 }

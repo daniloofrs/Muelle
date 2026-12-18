@@ -1149,9 +1149,15 @@ impl Gfx {
         })
     }
 
-    /// `margin`: the tile's inset as a fraction of `side`, the other tiles'
-    /// while every icon is on one (`tiles::INSET`).
-    pub fn start_brush(&self, side: u32, margin: f32) -> Result<CompositionSurfaceBrush> {
+    /// `margin`: the tile's inset as a fraction of `side`, matching the other
+    /// tiles while every icon is on one (`tiles::inset_for`).
+    /// `logo_fraction`: the Windows logo's side as a fraction of `side`.
+    pub fn start_brush(
+        &self,
+        side: u32,
+        margin: f32,
+        logo_fraction: f32,
+    ) -> Result<CompositionSurfaceBrush> {
         let size = side as f32;
         self.draw(side, side, |dc| {
             // Same margin and corner ratio as a macOS app icon.
@@ -1210,7 +1216,7 @@ impl Gfx {
                 // (0.85 of 18.5 units in its SVG), on whole pixels so the
                 // edges stay sharp at every icon size.
                 let white = dc.CreateSolidColorBrush(&rgb(1.0, 1.0, 1.0, 0.97), None)?;
-                let logo = (size * 0.44).round();
+                let logo = (size * logo_fraction).round();
                 let gap = (logo * 0.046).round().max(1.0);
                 let pane = ((logo - gap) / 2.0).floor();
                 let origin = ((size - (2.0 * pane + gap)) / 2.0).round();

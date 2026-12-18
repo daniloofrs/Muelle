@@ -12,6 +12,7 @@ const PATHS = {
   magnification: <><circle cx="10" cy="10" r="6" /><path d="m15 15 5 5M7 10h6m-3-3v6" /></>,
   hide: <><path d="M3 9V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4M3 15v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4M8 12h8m-3-3 3 3-3 3" /></>,
   bounce: <><rect x="8" y="9" width="8" height="8" rx="2" /><path d="m9 5 3-3 3 3M12 2v5M6 21h12" /></>,
+  shimmer: <><rect x="3" y="8" width="18" height="8" rx="4" /><path d="m8 16 4-8m2 8 3-6" /></>,
   mascot: <><path d="M6 13a6 6 0 0 0 12 0v-2H6zM8 11V7m8 4V7M4 9l-2-3m18 3 2-3M6 13H3m15 0h3M6 16l-3 3m15-3 3 3" /><circle cx="8" cy="6" r="1" /><circle cx="16" cy="6" r="1" /></>,
   indicators: <><rect x="3" y="4" width="7" height="10" rx="2" /><rect x="14" y="4" width="7" height="10" rx="2" /><circle cx="6.5" cy="19" r="1" fill="currentColor" /><circle cx="17.5" cy="19" r="1" fill="currentColor" /></>,
   recents: <><path d="M4 10a8 8 0 1 1 1 8M4 4v6h6m2-3v5l3 2" /></>,
@@ -445,9 +446,28 @@ const CHAT_GLYPH = <svg viewBox="0 0 48 48" aria-hidden="true">
   <path d="M24 9c-10.5 0-18 6.5-18 14.5 0 4.6 2.5 8.6 6.5 11.2L11 41l7.6-3.6c1.7.4 3.5.6 5.4.6 10.5 0 18-6.5 18-14.5S34.5 9 24 9z" fill="currentColor" />
 </svg>;
 
+function tileScaleVars(scalePercent: number): Record<string, string> {
+  const clamped = Math.max(75, Math.min(125, scalePercent));
+  const t = (clamped - 100) / 25;
+  const inset = t <= 0 ? 0.05 + -t * 0.08 : 0.05 - t * 0.03;
+  const box = 1 - 2 * inset;
+  const artFactor = 1 + 0.1 * t;
+  const colorArt = Math.max(0.55, Math.min(0.84, 0.74 * artFactor));
+  const glyphArt = Math.max(0.55, Math.min(0.84, 0.62 * artFactor));
+  return {
+    "--tile-inset": inset.toFixed(4),
+    "--tile-box": box.toFixed(4),
+    "--tile-art-color": colorArt.toFixed(4),
+    "--tile-art-glyph": glyphArt.toFixed(4),
+    "--start-scale": (box / 0.84).toFixed(4),
+  };
+}
+
 /** Original icons, or each on its tile as the Dock draws it: one-color art
  * in white on a tile of its color, any other art on a white tile. */
-export function IconStylePreview({ style, tint }: { style: "original" | "light" | "dark" | "tinted"; tint: string }) {
+export function IconStylePreview({ style, tint, tileScale = 100 }: {
+  style: "original" | "light" | "dark" | "tinted"; tint: string; tileScale?: number;
+}) {
   const tiles = style !== "original";
   // `tile`: the tile's top and bottom colors; `white`: drawn as a glyph.
   const items: { art: ReactNode; plain: string; tile: [string, string]; white?: boolean }[] = [
@@ -458,7 +478,7 @@ export function IconStylePreview({ style, tint }: { style: "original" | "light" 
   ];
   return <span className="preview-density">
     <span className="preview-dock preview-icon-style" data-tiles={tiles ? "" : undefined} data-style={style}
-      style={{ "--tint": tint || "var(--accent)" } as CSSProperties}>
+      style={{ "--tint": tint || "var(--accent)", ...(tiles ? tileScaleVars(tileScale) : {}) } as CSSProperties}>
       <DockItemPreview item="start" />
       {items.map(({ art, plain, tile, white }, index) => <span key={index} className="icon-style-item"
         data-white={white ? "" : undefined}

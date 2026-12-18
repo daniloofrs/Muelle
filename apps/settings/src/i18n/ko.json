@@ -25,7 +25,7 @@
   "iconTintAuto": "Windows 강조색",
   "iconTintCustom": "다른 색상",
   "iconTileScale": "배경 크기",
-  "iconTileScaleHint": "보통 및 넓게 간격에서 둥근 배경이 적용된 Dock 아이콘의 크기를 조절합니다.",
+  "iconTileScaleHint": "Dock 높이를 바꾸지 않고 둥근 배경의 여백과 내부 아이콘 크기를 조절합니다.",
   "iconTileScaleReset": "초기화",
   "iconTileColors": "배경 색상",
   "iconTileColorsHint": "각 배경은 앱의 색상을 따릅니다. 다른 색상을 고르거나 배경을 없애려면 Dock에서 아이콘을 마우스 오른쪽 단추로 클릭하고 아이콘 색상을 선택하세요.",
@@ -507,5 +507,7 @@
   "forkAboutUpstream": "원본",
   "updateSourceHint": "Danilo 포크 또는 공식 Muelle 릴리스 중 선택",
   "forkAboutTitle": "이 빌드 정보",
-  "updateSourceFork": "포크 (daniloofrs)"
+  "updateSourceFork": "포크 (daniloofrs)",
+  "dockShimmer": "Glass shimmer",
+  "dockShimmerHint": "A subtle highlight sweeps across the Dock's glass while it is visible."
 }

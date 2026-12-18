@@ -11,7 +11,8 @@ export type Language =
   | "bn"
   | "pt"
   | "ru"
-  | "ko";
+  | "ko"
+  | "fa";
 export type IslandStyle = "notch" | "bubble";
 export type PlayerStyle = "classic" | "card";
 export type IslandPosition = "left" | "center" | "right";
@@ -291,7 +292,7 @@ export interface Config {
   /** The notch grows as one piece with its panel; off by default. */
   menuBarIslandMerged?: boolean;
   menuBarIslandCoverTint?: boolean;
-  /** Media and AI usage popups use the island's deep dark surface; off by default. */
+  /** Media and AI usage popups use the island's deep dark surface; on by default. */
   menuBarIslandDarkPopups?: boolean;
   /** Claude Code notices in the bar; off by default, installs its hooks. */
   menuBarIslandAiNotices?: boolean;
@@ -300,6 +301,7 @@ export interface Config {
   /** A divider between pinned apps and running apps that are not pinned. */
   separatePinned?: boolean;
   bounceOnOpen: boolean;
+  dockShimmer?: boolean;
   mascot: boolean;
   mascotCharacter?: MascotCharacter;
   mascotAlwaysVisible?: boolean;
