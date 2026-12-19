@@ -11,6 +11,24 @@
 
 </div>
 
+> [!NOTE]
+> **Personal fork by [@daniloofrs](https://github.com/daniloofrs)** — maintained on top of [crafter-station/Muelle](https://github.com/crafter-station/Muelle) (`v0.1.43` + PR #280).
+>
+> [![Fork of crafter-station/Muelle](https://img.shields.io/badge/fork-crafter--station%2FMuelle-24292f?logo=github)](https://github.com/crafter-station/Muelle)
+> [![Base v0.1.43](https://img.shields.io/badge/upstream%20base-v0.1.43-0969da)](https://github.com/crafter-station/Muelle/releases/tag/v0.1.43)
+> [![Fork Releases](https://img.shields.io/badge/fork%20releases-daniloofrs%2FMuelle-2ea44f?logo=github)](https://github.com/daniloofrs/Muelle/releases)
+
+### What's added in this fork
+
+| Area | Additions |
+| :--- | :--- |
+| **Interface & Glass** | Direct2D Liquid Glass effect graph & backdrop refresh · configurable Dock shimmer toggle (`dock_shimmer`) · SF Pro Text font detection across dock, search, and settings · flowing GPU aurora & vivid 3-stop album-art tint on the menu bar and music island |
+| **Menu Bar & Popovers** | Unified macOS-style Control Center (DDC/CI & LCD brightness, system theme toggle) · Bluetooth popover (radio toggle & paired devices) · Volume popover with output selector, WASAPI per-app mixer, and Liquid Glass Volume OSD (configurable position & hardware key interception) · Battery popover (power mode API, CPU energy sampler, hover `%` & time estimate) · active app menu on app name click · translucent AI usage capsule pill with Antigravity AI icon · ultra-compact keyboard layout tag with continuous `Win+Space` polling |
+| **Notifications & Widgets** | Custom macOS-style banners & Notification Center with Windows 11 native toast suppression and DND sync · Desktop Widgets |
+| **System & Multi-Monitor** | Per-display unfocused fullscreen detection, multi-monitor focus tracking & secondary-monitor CPU/RAM polling · sleep/lock-screen recovery & secondary taskbar hide resilience after explorer resets · built-in fork updater pointing to [daniloofrs/Muelle Releases](https://github.com/daniloofrs/Muelle/releases) · COM ABI guardrail, crash dump analyzer, and `-WithSymbols` build support |
+
+---
+
 <img width="1500" height="436" alt="Frame 1116606780" src="https://github.com/user-attachments/assets/3c91b488-214d-453d-a8c2-a9e0dc7f245e" />
 
 <img width="1000" height="259" alt="ezgif-6345057d171e16ef" src="https://github.com/user-attachments/assets/e5b2ce63-cec1-4d1d-8ef1-a4fa1c668c40" />
