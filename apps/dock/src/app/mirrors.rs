@@ -572,11 +572,14 @@ impl App {
     /// effects only broadcasts a settings change, so an idle dock would otherwise keep the
     /// old state until its next frame.
     pub(super) fn sync_dock_shimmer(&mut self) -> Result<()> {
+        let enabled = self.config.dock_shimmer;
         if let Some(stage) = &self.stage {
+            stage.scene.set_shimmer_enabled(enabled);
             stage.scene.set_shimmer_visible(self.dock_on_screen())?;
         }
         for mirror in &self.dock_mirrors {
             if let Some(stage) = &mirror.stage {
+                stage.scene.set_shimmer_enabled(enabled);
                 stage.scene.set_shimmer_visible(mirror.on_screen())?;
             }
         }

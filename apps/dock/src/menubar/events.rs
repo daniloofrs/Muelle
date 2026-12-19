@@ -1582,6 +1582,7 @@ impl MenuBar {
                 kind: match dev.kind {
                     muelle_shell::accessories::Kind::Mouse => "🖱",
                     muelle_shell::accessories::Kind::Headset => "🎧",
+                    muelle_shell::accessories::Kind::Keyboard => "⌨",
                 },
             })
             .collect()

@@ -1644,6 +1644,15 @@ fn format_battery_label(battery: muelle_shell::system::Battery) -> String {
     format!("{}%", battery.percent)
 }
 
+fn track_cover_tint(track: Option<&super::Track>, light: bool) -> [u8; 3] {
+    let artwork = track.and_then(|track| track.artwork.as_deref());
+    let fallback = track.map(|track| {
+        let palette = crate::gfx::media::cover_palette_index(track_title(track), &track.artist);
+        crate::gfx::media::cover_palette_color(palette)
+    });
+    tint_of(artwork, fallback, light)
+}
+
 #[cfg(test)]
 mod battery_label_tests {
     use muelle_shell::system::Battery;
@@ -1689,13 +1698,4 @@ mod battery_label_tests {
             Some("75% · 2h 15m")
         );
     }
-}
-
-fn track_cover_tint(track: Option<&super::Track>, light: bool) -> [u8; 3] {
-    let artwork = track.and_then(|track| track.artwork.as_deref());
-    let fallback = track.map(|track| {
-        let palette = crate::gfx::media::cover_palette_index(track_title(track), &track.artist);
-        crate::gfx::media::cover_palette_color(palette)
-    });
-    tint_of(artwork, fallback, light)
 }
