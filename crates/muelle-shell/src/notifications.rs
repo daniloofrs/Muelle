@@ -4,10 +4,9 @@
 use std::{
     collections::VecDeque,
     ffi::{CString, c_char, c_int, c_void},
-    path::PathBuf,
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
         mpsc::{self, RecvTimeoutError},
     },
     thread::{self, JoinHandle},
@@ -34,26 +33,30 @@ use windows::{
             },
         },
         UI::{
-            Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent},
             HiDpi::GetDpiForWindow,
             Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LWIN, VK_RWIN},
             WindowsAndMessaging::{
-                EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW, GWL_EXSTYLE, GetClassNameW,
-                GetForegroundWindow, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId,
-                IsWindowVisible, OBJID_WINDOW, PostMessageW, SW_HIDE, ShowWindow,
-                WINEVENT_OUTOFCONTEXT, WS_EX_NOACTIVATE, WS_EX_TOPMOST,
+                GWL_EXSTYLE, GetClassNameW, GetForegroundWindow, GetWindowLongW, GetWindowRect,
+                GetWindowThreadProcessId, IsWindowVisible, PostMessageW, SW_HIDE, ShowWindow,
+                WS_EX_NOACTIVATE, WS_EX_TOPMOST,
             },
         },
     },
     core::{GUID, HRESULT, IUnknown, Interface, PCSTR, PCWSTR, PWSTR, w},
 };
 
-const EVENT_OBJECT_UNCLOAKED: u32 = 0x8018;
 const WNF_SHEL_QUIETHOURS_ACTIVE_PROFILE_CHANGED: u64 = 0x0D83_063E_A3BF_1C75;
 const CLSID_QUIET_HOURS_SETTINGS: GUID = GUID::from_u128(0xF533_21FA_34F8_4B7F_B9A3_3618_77CB_94CF);
 const IID_QUIET_HOURS_SETTINGS: GUID = GUID::from_u128(0x6BFF_4732_81EC_4FFB_AE67_B6C1_BC29_631F);
+const SHELL_HOST_CACHE_TTL_MS: u64 = 30_000;
+const CORE_WINDOW_CLASS_ASCII: &[u8] = b"Windows.UI.Core.CoreWindow";
+const SHELL_HOST_SUFFIX_ASCII: &[u8] = b"\\shellexperiencehost.exe";
 
 static SUPPRESS_PAUSE_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
+static TOAST_SUPPRESSION_ENABLED: AtomicBool = AtomicBool::new(false);
+static SHELL_HOST_CACHE_PID: AtomicU32 = AtomicU32::new(0);
+static NON_SHELL_HOST_CACHE_PID: AtomicU32 = AtomicU32::new(0);
+static SHELL_HOST_CACHE_AT_MS: AtomicU64 = AtomicU64::new(0);
 
 const CHECK_EVERY: Duration = Duration::from_millis(300);
 const MAX_HISTORY: usize = 60;
@@ -488,90 +491,63 @@ pub fn is_toast_banner_window(
     (260.0..=520.0).contains(&width_dip) && height_dip >= 50.0 && edge_anchored
 }
 
-/// Suppresses native Windows toast banner popups (`ShellExperienceHost.exe`
-/// non-foreground `Windows.UI.Core.CoreWindow` banners) while keeping `Win+N`
-/// Notification Center and `Win+A` Quick Settings untouched.
-pub struct ToastSuppressor {
-    hooks: [HWINEVENTHOOK; 3],
-}
+/// RAII guard enabling native Windows toast banner suppression
+/// (`ShellExperienceHost.exe` non-foreground `Windows.UI.Core.CoreWindow`
+/// banners) via the host's existing WinEvent hook (`suppress_toast_if_banner`),
+/// avoiding duplicate global `SetWinEventHook` registrations on the UI thread.
+pub struct ToastSuppressor;
 
 impl ToastSuppressor {
-    /// Installs out-of-context WinEvent hooks (`SHOW`, `LOCATIONCHANGE`,
-    /// `UNCLOAKED`) on the caller's UI thread.
+    /// Enables toast suppression until the returned guard is dropped.
     #[must_use]
     pub fn start() -> Option<Self> {
-        let events = [
-            EVENT_OBJECT_SHOW,
-            EVENT_OBJECT_LOCATIONCHANGE,
-            EVENT_OBJECT_UNCLOAKED,
-        ];
-        let mut hooks = [HWINEVENTHOOK::default(); 3];
-        for (slot, &ev) in hooks.iter_mut().zip(&events) {
-            // SAFETY: Callback matches WINEVENTPROC; hooks are unhooked in Drop on this thread.
-            *slot = unsafe {
-                SetWinEventHook(
-                    ev,
-                    ev,
-                    None,
-                    Some(on_toast_event),
-                    0,
-                    0,
-                    WINEVENT_OUTOFCONTEXT,
-                )
-            };
-        }
-        if hooks.iter().all(|h| h.is_invalid()) {
-            None
-        } else {
-            Some(Self { hooks })
-        }
+        TOAST_SUPPRESSION_ENABLED.store(true, Ordering::Release);
+        Some(Self)
     }
 }
 
 impl Drop for ToastSuppressor {
     fn drop(&mut self) {
-        for hook in self.hooks {
-            if !hook.is_invalid() {
-                // SAFETY: Hook was created by SetWinEventHook on this thread.
-                unsafe {
-                    let _ = UnhookWinEvent(hook);
-                }
-            }
-        }
+        TOAST_SUPPRESSION_ENABLED.store(false, Ordering::Release);
     }
 }
 
-unsafe extern "system" fn on_toast_event(
-    _hook: HWINEVENTHOOK,
-    _event: u32,
-    hwnd: HWND,
-    id_object: i32,
-    _id_child: i32,
-    _thread: u32,
-    _time: u32,
-) {
-    if id_object != OBJID_WINDOW.0 || hwnd.0.is_null() || toast_suppression_paused() {
+/// Hides `hwnd` when toast suppression is active and `hwnd` matches a native
+/// Windows toast banner popup (`ShellExperienceHost.exe` non-foreground
+/// `Windows.UI.Core.CoreWindow` anchored to a monitor edge).
+///
+/// Designed to run inline from an existing `OBJID_WINDOW` WinEvent callback:
+/// performs zero heap allocations and caches the process check per PID.
+pub fn suppress_toast_if_banner(hwnd: HWND) {
+    if hwnd.0.is_null()
+        || !TOAST_SUPPRESSION_ENABLED.load(Ordering::Acquire)
+        || toast_suppression_paused()
+    {
         return;
     }
-    // SAFETY: Standard Win32 window and key state inspection calls.
+    // SAFETY: Standard Win32 window and key-state inspection calls on a live HWND.
     unsafe {
-        let win_held = (GetAsyncKeyState(i32::from(VK_LWIN.0)) as u16 & 0x8000) != 0
-            || (GetAsyncKeyState(i32::from(VK_RWIN.0)) as u16 & 0x8000) != 0;
-        if win_held || !IsWindowVisible(hwnd).as_bool() {
+        if !IsWindowVisible(hwnd).as_bool() {
             return;
         }
-        let mut class_buf = [0u16; 64];
+        let mut class_buf = [0u16; 32];
         let len = GetClassNameW(hwnd, &mut class_buf) as usize;
-        if len == 0 {
-            return;
-        }
-        let class_name = String::from_utf16_lossy(&class_buf[..len]);
-        if class_name != "Windows.UI.Core.CoreWindow" {
+        if len != CORE_WINDOW_CLASS_ASCII.len()
+            || !class_buf[..len]
+                .iter()
+                .zip(CORE_WINDOW_CLASS_ASCII)
+                .all(|(&u, &b)| u == u16::from(b))
+        {
             return;
         }
         let mut pid = 0u32;
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        if pid == 0 || !is_shell_experience_host(pid) {
+        if pid == 0 || !is_shell_experience_host_cached(pid) {
+            return;
+        }
+        let win_held = (GetAsyncKeyState(i32::from(VK_LWIN.0)) as u16 & 0x8000) != 0
+            || (GetAsyncKeyState(i32::from(VK_RWIN.0)) as u16 & 0x8000) != 0;
+        if win_held {
             return;
         }
         let mut cloaked: u32 = 0;
@@ -591,7 +567,7 @@ unsafe extern "system" fn on_toast_event(
         }
         let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
         let mut mi = MONITORINFO {
-            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            cbSize: size_of::<MONITORINFO>() as u32,
             ..Default::default()
         };
         if !GetMonitorInfoW(hmon, &mut mi).as_bool() {
@@ -741,6 +717,38 @@ pub fn set_windows_dnd_async(enabled: bool) {
         });
 }
 
+fn path_ends_with_shell_experience_host(path_utf16: &[u16]) -> bool {
+    if path_utf16.len() < SHELL_HOST_SUFFIX_ASCII.len() {
+        return false;
+    }
+    let tail = &path_utf16[path_utf16.len() - SHELL_HOST_SUFFIX_ASCII.len()..];
+    tail.iter()
+        .zip(SHELL_HOST_SUFFIX_ASCII)
+        .all(|(&u, &expected)| u <= 0x7F && (u as u8).to_ascii_lowercase() == expected)
+}
+
+fn is_shell_experience_host_cached(pid: u32) -> bool {
+    // SAFETY: `GetTickCount64` has no preconditions.
+    let now = unsafe { GetTickCount64() };
+    let cached_at = SHELL_HOST_CACHE_AT_MS.load(Ordering::Relaxed);
+    if now.saturating_sub(cached_at) < SHELL_HOST_CACHE_TTL_MS {
+        if SHELL_HOST_CACHE_PID.load(Ordering::Relaxed) == pid {
+            return true;
+        }
+        if NON_SHELL_HOST_CACHE_PID.load(Ordering::Relaxed) == pid {
+            return false;
+        }
+    }
+    let matched = is_shell_experience_host(pid);
+    SHELL_HOST_CACHE_AT_MS.store(now, Ordering::Relaxed);
+    if matched {
+        SHELL_HOST_CACHE_PID.store(pid, Ordering::Relaxed);
+    } else {
+        NON_SHELL_HOST_CACHE_PID.store(pid, Ordering::Relaxed);
+    }
+    matched
+}
+
 fn is_shell_experience_host(pid: u32) -> bool {
     // SAFETY: Opens process with limited query rights and closes handle before returning.
     unsafe {
@@ -760,10 +768,7 @@ fn is_shell_experience_host(pid: u32) -> bool {
         if !ok {
             return false;
         }
-        let path = PathBuf::from(String::from_utf16_lossy(&buf[..size as usize]));
-        path.file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|name| name.eq_ignore_ascii_case("ShellExperienceHost.exe"))
+        path_ends_with_shell_experience_host(&buf[..size as usize])
     }
 }
 
@@ -1073,5 +1078,25 @@ mod tests {
             "Microsoft.QuietHoursProfile.AlarmsOnly"
         ));
         assert!(!parse_quiet_hours_profile("  "));
+    }
+
+    #[test]
+    fn path_ends_with_shell_experience_host_matches_case_insensitively() {
+        let exact: Vec<u16> = r"C:\Windows\SystemApps\ShellExperienceHost.exe"
+            .encode_utf16()
+            .collect();
+        let lower: Vec<u16> = r"C:\windows\systemapps\shellexperiencehost.exe"
+            .encode_utf16()
+            .collect();
+        let other: Vec<u16> = r"C:\Windows\System32\SearchHost.exe"
+            .encode_utf16()
+            .collect();
+        let prefix_spoof: Vec<u16> = r"C:\Temp\FakeShellExperienceHost.exe"
+            .encode_utf16()
+            .collect();
+        assert!(path_ends_with_shell_experience_host(&exact));
+        assert!(path_ends_with_shell_experience_host(&lower));
+        assert!(!path_ends_with_shell_experience_host(&other));
+        assert!(!path_ends_with_shell_experience_host(&prefix_spoof));
     }
 }

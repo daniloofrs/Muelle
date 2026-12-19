@@ -109,6 +109,7 @@ pub(super) unsafe extern "system" fn on_win_event(
         }
     } else if event == EVENT_OBJECT_LOCATIONCHANGE {
         if child == 0 {
+            muelle_shell::notifications::suppress_toast_if_banner(hwnd);
             launcher::follow_hidden_icons(hwnd);
             launcher::follow_panel(hwnd);
             launcher::handle_hidden_icons_tooltip(hwnd);
@@ -145,6 +146,9 @@ pub(super) unsafe extern "system" fn on_win_event(
         || event == EVENT_OBJECT_NAMECHANGE
     {
         if child == 0 {
+            if event == EVENT_OBJECT_SHOW {
+                muelle_shell::notifications::suppress_toast_if_banner(hwnd);
+            }
             launcher::follow_hidden_icons(hwnd);
             launcher::follow_panel(hwnd);
             launcher::handle_hidden_icons_tooltip(hwnd);
@@ -167,12 +171,17 @@ pub(super) unsafe extern "system" fn on_win_event(
         // SAFETY: A timer on our own window.
         unsafe { SetTimer(Some(main_window()), FULLSCREEN_TIMER, SYNC_DELAY_MS, None) };
     } else if event == EVENT_OBJECT_CLOAKED || event == EVENT_OBJECT_UNCLOAKED {
-        if child == 0 && launcher::is_start_window(hwnd) {
-            let shown = event == EVENT_OBJECT_UNCLOAKED;
-            if !shown {
-                launcher::start_hidden(hwnd);
+        if child == 0 {
+            if event == EVENT_OBJECT_UNCLOAKED {
+                muelle_shell::notifications::suppress_toast_if_banner(hwnd);
             }
-            with_app("Inicio", |app| app.start_shown(shown));
+            if launcher::is_start_window(hwnd) {
+                let shown = event == EVENT_OBJECT_UNCLOAKED;
+                if !shown {
+                    launcher::start_hidden(hwnd);
+                }
+                with_app("Inicio", |app| app.start_shown(shown));
+            }
         }
         // Shows the windows of the virtual desktop in front, as the Windows
         // taskbar does. A desktop switch cloaks many windows at once; the
