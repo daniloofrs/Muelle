@@ -109,24 +109,24 @@ pub struct Watch {
 }
 
 impl Watch {
-    /// `None` when the database cannot be read here.
+    /// `None` when the database path does not exist or the worker thread
+    /// cannot be started. Opening the database happens off the UI thread so
+    /// sign-in contention never stalls startup.
     #[must_use]
     pub fn start(window: HWND, message: u32) -> Option<Self> {
         let path = database_path()?;
         let snapshot = Arc::new(Mutex::new(Snapshot::default()));
         let shared = Arc::clone(&snapshot);
         let (stop, stopped) = mpsc::channel();
-        let (ready, opened) = mpsc::channel();
         let window = window.0 as isize;
         let thread = thread::Builder::new()
             .name("muelle-badges".into())
             .spawn(move || {
-                crate::power::set_thread_efficiency(true);
                 let Some(database) = Database::open(&path) else {
-                    let _ = ready.send(false);
+                    crate::log::line("insignias de Windows: no se pudo leer su base de datos");
                     return;
                 };
-                let _ = ready.send(true);
+                crate::power::set_thread_efficiency(true);
                 let mut version = None;
                 loop {
                     let now = database.data_version();
@@ -158,17 +158,11 @@ impl Watch {
                 }
             })
             .ok()?;
-        if opened.recv().unwrap_or(false) {
-            Some(Self {
-                snapshot,
-                stop: Some(stop),
-                thread: Some(thread),
-            })
-        } else {
-            let _ = thread.join();
-            crate::log::line("insignias de Windows: no se pudo leer su base de datos");
-            None
-        }
+        Some(Self {
+            snapshot,
+            stop: Some(stop),
+            thread: Some(thread),
+        })
     }
 
     /// Each app's badge, by its AppUserModelID.

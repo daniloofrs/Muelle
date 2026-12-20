@@ -232,6 +232,13 @@ pub(super) fn message_loop() {
     }
 }
 
+fn log_slow_startup(step: &str, started: Instant) {
+    let elapsed = started.elapsed().as_millis();
+    if elapsed >= 250 {
+        muelle_shell::log::line(&format!("inicio lento: {step} en {elapsed} ms"));
+    }
+}
+
 pub fn run() -> Result<()> {
     let startup = Instant::now();
     muelle_shell::log::line(concat!("inicio, versión ", env!("CARGO_PKG_VERSION")));
@@ -416,14 +423,18 @@ pub fn run() -> Result<()> {
 
         // Apps uninstalled while Muelle was closed leave the dock.
         muelle_shell::log::line("inicio: aplicaciones y anclajes");
+        let phase = Instant::now();
         if app.prune_missing_apps() {
             save_settings(&app.roster, &app.config);
         }
+        log_slow_startup("prune_missing_apps", phase);
         // Pins and unpins made on the Windows taskbar while Muelle was closed.
         // Already pruned just above: resolving every pin again is slow at sign-in.
+        let phase = Instant::now();
         if let Err(error) = app.apply_taskbar_pins(false) {
             eprintln!("muelle: apps fijadas de la barra de Windows: {error:#}");
         }
+        log_slow_startup("apply_taskbar_pins", phase);
         muelle_shell::log::line("inicio: composición inicial del Dock");
         app.sync().context("inicio: componer el Dock")?;
         // `sync` recomposes only when the list changes; run it unconditionally at startup.
@@ -526,15 +537,23 @@ pub fn run() -> Result<()> {
         SHOW_HOOK.store(show_hook.0 as isize, Ordering::Relaxed);
         LAST_FRONT.store(tracker::foreground_window(), Ordering::Relaxed);
         let target: IDropTarget = DropTarget.into();
+        let phase = Instant::now();
         RegisterDragDrop(input, &target).context("inicio: registrar arrastrar/soltar")?;
+        log_slow_startup("RegisterDragDrop", phase);
         DROP_WINDOW.store(input.0 as isize, Ordering::Relaxed);
 
         app.schedule_backdrop_recovery();
         app.schedule_update();
+        let phase = Instant::now();
         crate::search_worker::launch(app.config.search.enabled);
+        log_slow_startup("search_worker::launch", phase);
         app.sync_break_timer();
+        let phase = Instant::now();
         app.sync_taskband();
+        log_slow_startup("sync_taskband", phase);
+        let phase = Instant::now();
         app.sync_desktop_corner();
+        log_slow_startup("sync_desktop_corner", phase);
         // The day's greeting, or a new version's celebration; and again
         // after an unlock (see `on_session_change`).
         app.arm_welcome();
