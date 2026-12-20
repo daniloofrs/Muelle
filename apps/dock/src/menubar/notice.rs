@@ -15,7 +15,7 @@ use super::{
     paint::{add_rounded_box, add_visual, rgba},
 };
 use crate::{
-    claude::{self, Kind, Notice},
+    claude::{self, Kind, Notice, Source},
     gfx::{Gfx, Ink},
     strings,
     usage::{self, Provider},
@@ -37,9 +37,13 @@ impl MenuBar {
             return Ok(());
         }
         let mut next = claude::pending();
-        // Nothing to say with no bar, or with Claude Code already in front.
+        // Nothing to say with no bar, or with the source app already in front.
         while let Some(notice) = &next {
-            let shown = self.widgets.claude_notices && self.visible;
+            let source_on = match notice.source {
+                Source::Claude => self.widgets.claude_notices,
+                Source::Antigravity => self.widgets.antigravity_notices,
+            };
+            let shown = source_on && self.visible;
             if shown && !claude::in_front(notice) {
                 break;
             }
@@ -172,7 +176,11 @@ impl MenuBar {
         // One row: Claude's mark, what happened, where, and the button.
         let middle = px(21.0);
         let mut left = inset;
-        if let Some(logo) = usage::logo(Provider::Claude) {
+        let provider = match notice.source {
+            Source::Claude => Provider::Claude,
+            Source::Antigravity => Provider::Gemini,
+        };
+        if let Some(logo) = usage::logo(provider) {
             let side = px(16.0);
             let brush = gfx.icon_brush(logo, side as u32)?;
             add_visual(
@@ -191,6 +199,7 @@ impl MenuBar {
                 Kind::Permission => text.claude_permission,
                 Kind::Question => text.claude_question,
                 Kind::Done => text.claude_done,
+                Kind::Error => text.antigravity_error,
             },
             scale,
             13.0,

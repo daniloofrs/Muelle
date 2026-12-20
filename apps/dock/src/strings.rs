@@ -48,6 +48,7 @@ pub struct Strings {
     pub claude_permission: &'static str,
     pub claude_question: &'static str,
     pub claude_done: &'static str,
+    pub antigravity_error: &'static str,
     pub notice_open: &'static str,
     pub usage_refreshing: &'static str,
     pub usage_sign_in: &'static str,

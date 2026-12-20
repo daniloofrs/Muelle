@@ -26,6 +26,7 @@ pub(super) const TEXT: Strings = Strings {
     claude_permission: "يطلب Claude إذنًا",
     claude_question: "لدى Claude سؤال",
     claude_done: "انتهى Claude",
+    antigravity_error: "Stopped with error",
     notice_open: "فتح",
     usage_refreshing: "جارٍ التحديث…",
     usage_sign_in: "سجّل الدخول في التطبيق",

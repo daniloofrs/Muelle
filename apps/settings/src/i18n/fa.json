@@ -224,8 +224,8 @@
   "jumpLists": "فهرست‌های پرش",
   "jumpListsHint": "راست‌کلیک برای فایل‌های اخیر، موارد پین‌شده و وظیفه‌ها.",
   "bounceOnOpen": "انیمیشن هنگام باز شدن برنامه‌ها",
-  "dockShimmer": "درخشندگی Dock",
-  "dockShimmerHint": "یک نور ملایم متحرک روی شیشهٔ Dock اضافه می‌کند.",
+  "dockShimmer": "Glass shimmer",
+  "dockShimmerHint": "A subtle highlight sweeps across the Dock's glass while it is visible.",
   "weatherTemperatureUnit": "دما",
   "weatherCompact": "فشرده",
   "weatherCompactHint": "فقط دما و آسمان، در کارتی کوتاه‌تر.",
@@ -514,6 +514,6 @@
   "updateSourceHint": "Choose between Danilo's fork or official Muelle releases",
   "forkAboutTitle": "About this build",
   "updateSourceFork": "Fork (daniloofrs)",
-  "dockShimmer": "Glass shimmer",
-  "dockShimmerHint": "A subtle highlight sweeps across the Dock's glass while it is visible."
+  "menuBarIslandAntigravityNotices": "Antigravity notices",
+  "menuBarIslandAntigravityNoticesHint": "Shows a notice in the menu bar when Antigravity finishes, hits an error, or needs your answer, only while you are in another app, with a button to open it. Turning this on adds Muelle's hook to ~/.gemini/config/hooks.json (a backup is kept); turning it off removes it."
 }

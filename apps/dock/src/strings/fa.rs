@@ -68,6 +68,7 @@ pub(super) const TEXT: Strings = Strings {
     claude_permission: "Claude به مجوز نیاز دارد",
     claude_question: "Claude پرسشی دارد",
     claude_done: "کار Claude تمام شد",
+    antigravity_error: "Stopped with error",
     notice_open: "باز کردن",
     usage_refreshing: "در حال تازه‌سازی…",
     usage_sign_in: "وارد کلاینت شوید",

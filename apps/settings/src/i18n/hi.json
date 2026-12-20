@@ -224,8 +224,8 @@
   "jumpLists": "जंप लिस्ट",
   "jumpListsHint": "दायाँ क्लिक: हाल की फ़ाइलें, पिन किए आइटम और कार्य।",
   "bounceOnOpen": "ऐप खुलने का एनिमेशन",
-  "dockShimmer": "Dock चमक",
-  "dockShimmerHint": "Dock के ग्लास पर हल्की चलती हुई चमक जोड़ता है।",
+  "dockShimmer": "Glass shimmer",
+  "dockShimmerHint": "A subtle highlight sweeps across the Dock's glass while it is visible.",
   "weatherTemperatureUnit": "तापमान",
   "weatherCompact": "छोटा",
   "weatherCompactHint": "सिर्फ़ तापमान और आसमान, छोटे कार्ड में।",
@@ -514,6 +514,6 @@
   "updateSourceHint": "Danilo के फ़ोर्क या आधिकारिक Muelle रिलीज़ में से चुनें",
   "forkAboutTitle": "इस बिल्ड के बारे में",
   "updateSourceFork": "फ़ोर्क (daniloofrs)",
-  "dockShimmer": "Glass shimmer",
-  "dockShimmerHint": "A subtle highlight sweeps across the Dock's glass while it is visible."
+  "menuBarIslandAntigravityNotices": "Antigravity notices",
+  "menuBarIslandAntigravityNoticesHint": "Shows a notice in the menu bar when Antigravity finishes, hits an error, or needs your answer, only while you are in another app, with a button to open it. Turning this on adds Muelle's hook to ~/.gemini/config/hooks.json (a backup is kept); turning it off removes it."
 }

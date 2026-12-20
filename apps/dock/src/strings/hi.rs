@@ -26,6 +26,7 @@ pub(super) const TEXT: Strings = Strings {
     claude_permission: "Claude अनुमति माँगता है",
     claude_question: "Claude का एक सवाल है",
     claude_done: "Claude ने काम पूरा किया",
+    antigravity_error: "Stopped with error",
     notice_open: "खोलें",
     usage_refreshing: "रीफ़्रेश हो रहा है…",
     usage_sign_in: "क्लाइंट में लॉगिन करें",

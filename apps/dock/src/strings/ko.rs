@@ -75,6 +75,7 @@ pub(super) const TEXT: Strings = Strings {
     claude_permission: "Claude가 권한을 요청합니다",
     claude_question: "Claude의 질문이 있습니다",
     claude_done: "Claude가 완료했습니다",
+    antigravity_error: "Stopped with error",
     notice_open: "열기",
     usage_refreshing: "새로고침 중…",
     usage_sign_in: "클라이언트에 로그인하세요",

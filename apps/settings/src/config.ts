@@ -298,6 +298,8 @@ export interface Config {
   menuBarIslandDarkPopups?: boolean;
   /** Claude Code notices in the bar; off by default, installs its hooks. */
   menuBarIslandAiNotices?: boolean;
+  /** Antigravity notices (finished, question, error) in the menu bar; off by default. */
+  menuBarIslandAntigravityNotices?: boolean;
   /** Files dropped on the island are kept as copies to drag elsewhere; off by default. */
   menuBarShelf?: boolean;
   showIndicators: boolean;

@@ -26,6 +26,7 @@ pub(super) const TEXT: Strings = Strings {
     claude_permission: "Claude 请求权限",
     claude_question: "Claude 有个问题",
     claude_done: "Claude 已完成",
+    antigravity_error: "Stopped with error",
     notice_open: "打开",
     usage_refreshing: "正在刷新…",
     usage_sign_in: "在客户端中登录",

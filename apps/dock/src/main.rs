@@ -94,6 +94,14 @@ fn main() -> Result<()> {
             claude::hook_main();
             Ok(())
         }
+        [claude::ANTIGRAVITY_REMOVE_FLAG] => {
+            claude::remove_antigravity_settings();
+            Ok(())
+        }
+        [claude::ANTIGRAVITY_FLAG] => {
+            claude::antigravity_hook_main();
+            Ok(())
+        }
         [recovery::RECOVERED_FLAG] => run_dock(true),
         ["--quit"] => {
             app::request_quit();

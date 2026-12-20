@@ -68,6 +68,7 @@ pub(super) const TEXT: Strings = Strings {
     claude_permission: "Claude izin istiyor",
     claude_question: "Claude’un bir sorusu var",
     claude_done: "Claude bitirdi",
+    antigravity_error: "Hata ile durdu",
     notice_open: "Aç",
     usage_refreshing: "Yenileniyor…",
     usage_sign_in: "İstemcide oturum açın",

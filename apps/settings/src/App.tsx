@@ -1400,6 +1400,13 @@ export function App() {
                     onChange={(menuBarIslandAiNotices) => update({ menuBarIslandAiNotices })}
                   />
                 </SubRow>
+                <SubRow label={t.menuBarIslandAntigravityNotices} hint={t.menuBarIslandAntigravityNoticesHint} open={config.menuBar}>
+                  <Toggle
+                    label={t.menuBarIslandAntigravityNotices}
+                    checked={config.menuBarIslandAntigravityNotices ?? false}
+                    onChange={(menuBarIslandAntigravityNotices) => update({ menuBarIslandAntigravityNotices })}
+                  />
+                </SubRow>
                 {/* Files dropped anywhere on the bar land on the shelf, with or without an island. */}
                 <SubRow label={t.menuBarShelf} hint={t.menuBarShelfHint} open={config.menuBar}>
                   <Toggle

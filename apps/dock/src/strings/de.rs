@@ -59,6 +59,7 @@ pub(super) const TEXT: Strings = Strings {
     claude_permission: "Claude benötigt eine Berechtigung",
     claude_question: "Claude hat eine Frage",
     claude_done: "Claude ist fertig",
+    antigravity_error: "Mit Fehler gestoppt",
     notice_open: "Öffnen",
     usage_refreshing: "Wird aktualisiert…",
     usage_sign_in: "Im Client anmelden",

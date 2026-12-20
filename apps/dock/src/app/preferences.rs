@@ -397,6 +397,9 @@ impl App {
             crate::claude::sync_settings(
                 self.config.menu_bar && self.config.menu_bar_island_ai_notices,
             );
+            crate::claude::sync_antigravity_settings(
+                self.config.menu_bar && self.config.menu_bar_island_antigravity_notices,
+            );
         }
         let widgets = MenuBarWidgets {
             island_style: self.config.menu_bar_island_style,
@@ -422,6 +425,7 @@ impl App {
             clock_format: self.config.menu_bar_clock_format,
             clock_size: self.config.menu_bar_clock_size.clamp(11, 16),
             claude_notices: self.config.menu_bar_island_ai_notices,
+            antigravity_notices: self.config.menu_bar_island_antigravity_notices,
             island_merged: self.config.menu_bar_island_merged,
             island_cover_tint: self.config.menu_bar_island_cover_tint,
             island_dark_popups: self.config.menu_bar_island_dark_popups,

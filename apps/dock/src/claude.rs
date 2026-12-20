@@ -33,6 +33,11 @@ pub const CHANGED: u32 = WM_APP + 40;
 pub const FLAG: &str = "--claude-hook";
 /// Used by the uninstaller: takes the hooks out of Claude Code's settings.
 pub const REMOVE_FLAG: &str = "--remove-claude-hooks";
+/// The command line that makes Muelle act as Antigravity's hook.
+pub const ANTIGRAVITY_FLAG: &str = "--antigravity-hook";
+/// Takes Muelle's hooks out of Antigravity's `~/.gemini/config/hooks.json`.
+pub const ANTIGRAVITY_REMOVE_FLAG: &str = "--remove-antigravity-hooks";
+const ANTIGRAVITY_HOOK_KEY: &str = "muelle-notices";
 
 /// How long a request for the user stays.
 const ASK_SHOWN: Duration = Duration::from_secs(10);
@@ -40,22 +45,32 @@ const ASK_SHOWN: Duration = Duration::from_secs(10);
 const DONE_SHOWN: Duration = Duration::from_secs(4);
 const INPUT_LIMIT: u64 = 4 * 1024 * 1024;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Source {
+    #[default]
+    Claude,
+    Antigravity,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Kind {
     Permission,
     Question,
     Done,
+    Error,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Notice {
+    #[serde(default)]
+    pub source: Source,
     pub key: String,
     pub session: String,
     pub kind: Kind,
     pub project: String,
     /// Tells apart the tool calls of a session.
     fingerprint: u64,
-    /// The window Claude Code runs in, or zero.
+    /// The window Claude Code or Antigravity runs in, or zero.
     pub window: isize,
     created_ms: u64,
     expires_ms: u64,
@@ -162,6 +177,115 @@ pub fn hook_main() {
     handle(&event);
 }
 
+/// `muelle --antigravity-hook`. Always emits `{}` on stdout to satisfy
+/// Antigravity's strict protojson hook contract and never fails the hook.
+pub fn antigravity_hook_main() {
+    let mut input = Vec::new();
+    if std::io::stdin()
+        .take(INPUT_LIMIT)
+        .read_to_end(&mut input)
+        .is_ok()
+    {
+        let text = String::from_utf8_lossy(&input);
+        if let Ok(event) = serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}'))
+            && antigravity_enabled()
+        {
+            handle_antigravity(&event);
+        }
+    }
+    println!("{{}}");
+}
+
+fn antigravity_enabled() -> bool {
+    matches!(
+        muelle_config::load(&muelle_config::default_path()),
+        Ok(Some(config)) if config.menu_bar && config.menu_bar_island_antigravity_notices
+    )
+}
+
+fn antigravity_cwd(event: &Value) -> &str {
+    let cwd = field(event, "cwd");
+    if !cwd.is_empty() {
+        return cwd;
+    }
+    event
+        .get("workspacePaths")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.first())
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+}
+
+fn handle_antigravity(event: &Value) {
+    let session = safe(field(event, "conversationId"));
+    let Some(dir) = directory() else {
+        return;
+    };
+    if session.is_empty() {
+        return;
+    }
+    let session_key = format!("ag-{session}");
+    match field(event, "hookEventName") {
+        "PreToolUse" => {
+            let key = format!("{session_key}-{}", std::process::id());
+            show_with_source(
+                &dir,
+                event,
+                Source::Antigravity,
+                antigravity_cwd(event),
+                key,
+                session_key,
+                Kind::Question,
+                ASK_SHOWN,
+            );
+        }
+        "Stop" => {
+            clear(&dir, &session_key, |_| true);
+            match field(event, "terminationReason") {
+                "USER_CANCELED" => {
+                    if let Some(dock) = dock_window() {
+                        notify(dock);
+                    }
+                }
+                "ERROR" => {
+                    let key = format!("{session_key}-err");
+                    show_with_source(
+                        &dir,
+                        event,
+                        Source::Antigravity,
+                        antigravity_cwd(event),
+                        key,
+                        session_key,
+                        Kind::Error,
+                        ASK_SHOWN,
+                    );
+                }
+                _ => {
+                    let key = format!("{session_key}-done");
+                    show_with_source(
+                        &dir,
+                        event,
+                        Source::Antigravity,
+                        antigravity_cwd(event),
+                        key,
+                        session_key,
+                        Kind::Done,
+                        DONE_SHOWN,
+                    );
+                }
+            }
+        }
+        "PostToolUse" => {
+            if clear(&dir, &session_key, |_| true)
+                && let Some(dock) = dock_window()
+            {
+                notify(dock);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn enabled() -> bool {
     matches!(
         muelle_config::load(&muelle_config::default_path()),
@@ -250,17 +374,52 @@ fn clear(dir: &Path, session: &str, matches: impl Fn(&Notice) -> bool) -> bool {
 }
 
 fn show(dir: &Path, event: &Value, key: String, session: String, kind: Kind, shown: Duration) {
+    show_with_source(
+        dir,
+        event,
+        Source::Claude,
+        field(event, "cwd"),
+        key,
+        session,
+        kind,
+        shown,
+    );
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal helper sharing notice creation between Claude and Antigravity hooks"
+)]
+fn show_with_source(
+    dir: &Path,
+    event: &Value,
+    source: Source,
+    cwd: &str,
+    key: String,
+    session: String,
+    kind: Kind,
+    shown: Duration,
+) {
     let Some(dock) = dock_window() else {
         return;
     };
     let now = now_ms();
+    let window = {
+        let ancestor = host_window();
+        if ancestor != 0 || source == Source::Claude {
+            ancestor
+        } else {
+            antigravity_window()
+        }
+    };
     let notice = Notice {
+        source,
         key,
         session,
         kind,
-        project: project(field(event, "cwd")),
+        project: project(cwd),
         fingerprint: fingerprint(event),
-        window: host_window(),
+        window,
         created_ms: now,
         expires_ms: now + shown.as_millis() as u64,
     };
@@ -269,6 +428,26 @@ fn show(dir: &Path, event: &Value, key: String, session: String, kind: Kind, sho
     {
         notify(dock);
     }
+}
+
+fn antigravity_window() -> isize {
+    let mut windows: Vec<(u32, isize)> = Vec::new();
+    // SAFETY: The vector outlives the synchronous enumeration.
+    unsafe {
+        let _ = EnumWindows(
+            Some(titled_windows),
+            LPARAM(&mut windows as *mut _ as isize),
+        );
+    }
+    let processes = processes();
+    windows
+        .into_iter()
+        .find(|(pid, _)| {
+            processes
+                .get(pid)
+                .is_some_and(|(_, name)| name == "antigravity.exe")
+        })
+        .map_or(0, |(_, hwnd)| hwnd)
 }
 
 fn dock_window() -> Option<HWND> {
@@ -366,6 +545,82 @@ const HOOKS: [(&str, u64); 4] = [
     ("PostToolUse", 10),
     ("UserPromptSubmit", 10),
 ];
+
+/// Adds or removes Muelle's hooks in `~/.gemini/config/hooks.json`, off the UI
+/// thread. Nothing happens without `~/.gemini/config`.
+pub fn sync_antigravity_settings(enabled: bool) {
+    let _ = std::thread::Builder::new()
+        .name("muelle-ag-settings".into())
+        .spawn(move || apply_antigravity_settings(enabled));
+}
+
+/// `muelle --remove-antigravity-hooks`.
+pub fn remove_antigravity_settings() {
+    apply_antigravity_settings(false);
+    muelle_shell::log::flush();
+}
+
+fn apply_antigravity_settings(enabled: bool) {
+    let Some(home) = std::env::var_os("USERPROFILE") else {
+        return;
+    };
+    let folder = PathBuf::from(home).join(".gemini\\config");
+    if !folder.is_dir() {
+        return;
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let exe = exe.to_string_lossy().into_owned();
+    match edit_antigravity_file(&folder.join("hooks.json"), enabled.then_some(&exe)) {
+        Ok(true) => muelle_shell::log::line(if enabled {
+            "avisos de Antigravity: activados en hooks.json"
+        } else {
+            "avisos de Antigravity: quitados de hooks.json"
+        }),
+        Ok(false) => {}
+        Err(error) => muelle_shell::log::line(&format!("avisos de Antigravity: {error}")),
+    }
+}
+
+fn edit_antigravity_file(path: &Path, exe: Option<&String>) -> Result<bool, String> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => "{}".to_owned(),
+        Err(error) => return Err(error.to_string()),
+    };
+    let mut root: Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))
+        .map_err(|error| format!("hooks.json no es JSON válido: {error}"))?;
+    let Some(object) = root.as_object_mut() else {
+        return Err("hooks.json no es un objeto".into());
+    };
+    let before = object.clone();
+    if let Some(exe) = exe {
+        let cmd = format!("\"{exe}\" {ANTIGRAVITY_FLAG}");
+        let handler = json!({ "type": "command", "command": cmd, "timeout": 5 });
+        object.insert(
+            ANTIGRAVITY_HOOK_KEY.to_owned(),
+            json!({
+                "Stop": [handler],
+                "PreToolUse": [{ "matcher": "ask_question", "hooks": [handler] }],
+                "PostToolUse": [{ "matcher": "ask_question", "hooks": [handler] }]
+            }),
+        );
+    } else {
+        object.remove(ANTIGRAVITY_HOOK_KEY);
+    }
+    if *object == before {
+        return Ok(false);
+    }
+    let backup = path.with_extension("json.bak-muelle");
+    if path.exists() && !backup.exists() {
+        std::fs::copy(path, backup).map_err(|error| error.to_string())?;
+    }
+    let mut text = serde_json::to_string_pretty(&root).map_err(|error| error.to_string())?;
+    text.push('\n');
+    write_atomic(path, &text).map_err(|error| error.to_string())?;
+    Ok(true)
+}
 
 /// Adds or removes Muelle's hooks in `~/.claude/settings.json`, off the UI
 /// thread. Nothing happens without Claude Code.
@@ -511,6 +766,7 @@ mod tests {
     fn the_newest_notice_wins_and_expired_ones_are_dropped() -> Result<()> {
         let dir = temporary("claude-pick")?;
         let notice = |key: &str, kind, created_ms, expires_ms| Notice {
+            source: Source::Claude,
             key: key.into(),
             session: key.into(),
             kind,
@@ -563,6 +819,30 @@ mod tests {
         assert!(!edit_file(&path, None).map_err(anyhow::Error::msg)?);
         std::fs::write(&path, "not json")?;
         assert!(edit_file(&path, Some(&exe)).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+        Ok(())
+    }
+
+    #[test]
+    fn antigravity_hooks_add_idempotently_and_remove_cleanly() -> Result<()> {
+        let dir = temporary("antigravity-hooks")?;
+        let path = dir.join("hooks.json");
+        let original = "{\n  \"other\": {\n    \"enabled\": true\n  }\n}\n";
+        std::fs::write(&path, original)?;
+        let exe = "C:\\Muelle\\muelle.exe".to_owned();
+        assert!(edit_antigravity_file(&path, Some(&exe)).map_err(anyhow::Error::msg)?);
+        assert!(!edit_antigravity_file(&path, Some(&exe)).map_err(anyhow::Error::msg)?);
+        let added: Value = serde_json::from_str(&std::fs::read_to_string(&path)?)?;
+        assert_eq!(added["other"]["enabled"], true);
+        assert_eq!(added[ANTIGRAVITY_HOOK_KEY]["Stop"][0]["type"], "command");
+        assert!(
+            added[ANTIGRAVITY_HOOK_KEY]["PreToolUse"][0]["matcher"]
+                .as_str()
+                .is_some_and(|m| m == "ask_question")
+        );
+        assert!(edit_antigravity_file(&path, None).map_err(anyhow::Error::msg)?);
+        assert_eq!(std::fs::read_to_string(&path)?, original);
+        assert!(!edit_antigravity_file(&path, None).map_err(anyhow::Error::msg)?);
         let _ = std::fs::remove_dir_all(dir);
         Ok(())
     }
