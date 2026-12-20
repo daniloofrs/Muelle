@@ -19,6 +19,7 @@ pub enum Language {
     Es,
     En,
     Fr,
+    De,
     Zh,
     Hi,
     Ar,
@@ -27,6 +28,7 @@ pub enum Language {
     Ru,
     Ko,
     Fa,
+    Tr,
     /// Follow the Windows display language. Also what a language added by a
     /// newer version reads as, so the file stays valid for older versions
     /// (serde requires this fallback to be the last variant).
@@ -320,8 +322,10 @@ pub struct Config {
     /// A circle before the name of the app in front.
     pub menu_bar_circle: bool,
     /// Pressing the circle opens a menu like macOS's Apple menu: settings,
-    /// Force Quit, sleep, restart, shut down, lock and sign out.
+    /// Force Quit, sleep, restart and shut down.
     pub menu_bar_circle_menu: bool,
+    /// Add Lock Screen and Sign Out to the circle's system menu.
+    pub menu_bar_circle_extra_actions: bool,
     /// What the icon before the app's name looks like.
     pub menu_bar_icon: MenuBarIcon,
     /// Muelle's copy of the user's picture, for `MenuBarIcon::Custom`.
@@ -377,6 +381,10 @@ pub struct Config {
     /// Claude Code notices (finished, permission request) in the menu bar;
     /// installs hooks in Claude Code's settings.
     pub menu_bar_island_ai_notices: bool,
+    /// The island's shelf: files dropped on the island are copied there, to
+    /// be dragged into another app later. Emptied when the dock quits. Off by
+    /// default: it shows nothing until it is enabled and a file is dropped.
+    pub menu_bar_shelf: bool,
     /// Opt-in peripheral monitoring. Off means no accessory reader or queries.
     pub accessory_battery: bool,
     /// Weather card; enabled by default.
@@ -782,9 +790,11 @@ impl Default for Config {
             menu_bar_island_cover_tint: false,
             menu_bar_island_dark_popups: true,
             menu_bar_island_ai_notices: false,
+            menu_bar_shelf: false,
             menu_bar_clock_target: None,
             menu_bar_circle: true,
             menu_bar_circle_menu: true,
+            menu_bar_circle_extra_actions: false,
             menu_bar_icon: MenuBarIcon::Windows,
             menu_bar_icon_file: None,
             accessory_battery: false,

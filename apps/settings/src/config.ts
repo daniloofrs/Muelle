@@ -5,6 +5,7 @@ export type Language =
   | "es"
   | "en"
   | "fr"
+  | "de"
   | "zh"
   | "hi"
   | "ar"
@@ -12,7 +13,8 @@ export type Language =
   | "pt"
   | "ru"
   | "ko"
-  | "fa";
+  | "fa"
+  | "tr";
 export type IslandStyle = "notch" | "bubble";
 export type PlayerStyle = "classic" | "card";
 export type IslandPosition = "left" | "center" | "right";
@@ -296,11 +298,14 @@ export interface Config {
   menuBarIslandDarkPopups?: boolean;
   /** Claude Code notices in the bar; off by default, installs its hooks. */
   menuBarIslandAiNotices?: boolean;
+  /** Files dropped on the island are kept as copies to drag elsewhere; off by default. */
+  menuBarShelf?: boolean;
   showIndicators: boolean;
   showRecents: boolean;
   /** A divider between pinned apps and running apps that are not pinned. */
   separatePinned?: boolean;
   bounceOnOpen: boolean;
+  /** The soft highlight that sweeps across the Dock's glass. */
   dockShimmer?: boolean;
   mascot: boolean;
   mascotCharacter?: MascotCharacter;
@@ -318,6 +323,7 @@ export interface Config {
   search: SearchConfig;
   menuBarCircle?: boolean;
   menuBarCircleMenu?: boolean;
+  menuBarCircleExtraActions?: boolean;
   menuBarIcon?: MenuBarIcon;
   menuBarIconFile?: string | null;
 }

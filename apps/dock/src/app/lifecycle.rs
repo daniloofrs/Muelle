@@ -12,7 +12,7 @@ use anyhow::{Context, Result};
 use muelle_core::{attention::Attention, spring::Spring};
 use muelle_shell::{
     appbar::AppBar,
-    power,
+    power, power_mode,
     recycle_bin::BinWatch,
     status,
     system::downloads_folder,
@@ -243,6 +243,9 @@ pub fn run() -> Result<()> {
     // SAFETY: The thread is already a single-threaded COM apartment (see
     // `main`); OLE adds drag and drop on top of it and is released at the end.
     unsafe { OleInitialize(None).context("inicio: inicializar OLE")? };
+    power_mode::restore_saver();
+    // Copies left on the shelf by a dock that did not quit cleanly.
+    crate::shelf::reset();
 
     unsafe {
         let instance = GetModuleHandleW(None)?;
@@ -546,6 +549,7 @@ pub fn run() -> Result<()> {
         startup.elapsed().as_millis()
     ));
     message_loop();
+    power_mode::restore_saver();
     muelle_shell::screen::release_capture_cache();
     // The taskbar's overlay calls go back to Explorer.
     crate::overlays::stop();
@@ -565,6 +569,8 @@ pub fn run() -> Result<()> {
             let _ = UnhookWinEvent(HWINEVENTHOOK(hook.load(Ordering::Relaxed) as *mut _));
         }
     }
+    // Out of the other programs before the dock is gone.
+    crate::minimize_hook::set_enabled(false);
     // Start opened on another display goes back where Windows keeps it.
     muelle_shell::launcher::restore_start_menu();
     let taking_over = APP.with_borrow_mut(|app| {
@@ -583,6 +589,8 @@ pub fn run() -> Result<()> {
         })
     });
     APP.set(None);
+    // The shelf empties when the dock quits.
+    crate::shelf::clear();
     // SAFETY: Balances `OleInitialize` above, on the same thread.
     unsafe { OleUninitialize() };
     // Wait for taskbar takeover to finish before restoring it.

@@ -9,6 +9,7 @@ use muelle_shell::system::{UiLanguage, ui_language};
 
 mod ar;
 mod bn;
+mod de;
 mod en;
 mod es;
 mod fa;
@@ -17,6 +18,7 @@ mod hi;
 mod ko;
 mod pt;
 mod ru;
+mod tr;
 mod zh;
 
 pub struct Strings {
@@ -78,6 +80,24 @@ pub struct Strings {
     pub island_hide_player: &'static str,
     pub island_hide_usage: &'static str,
     pub island_settings: &'static str,
+    /// The shelf's popup title.
+    pub shelf_title: &'static str,
+    /// Shown while a file is dragged over the bar.
+    pub shelf_drop: &'static str,
+    /// The shelf's limits, under the drop hint.
+    pub shelf_limit: &'static str,
+    /// Empties the shelf.
+    pub shelf_clear: &'static str,
+    /// Under a file still being copied.
+    pub shelf_copying: &'static str,
+    /// A dropped file was over the size limit.
+    pub shelf_too_large: &'static str,
+    /// The shelf had no room for a dropped file.
+    pub shelf_full: &'static str,
+    /// A dropped folder was left out.
+    pub shelf_folder: &'static str,
+    /// A dropped file could not be copied.
+    pub shelf_failed: &'static str,
     /// A Dock item's tile (#195): the item that opens the colors, then the
     /// colors' menu.
     pub icon_color: &'static str,
@@ -95,6 +115,7 @@ pub struct Strings {
     /// The battery's menu: Windows' power modes, in `PowerMode::ALL` order.
     pub power_mode: &'static str,
     pub power_modes: [&'static str; 3],
+    pub battery_saver: &'static str,
     pub battery_settings: &'static str,
     pub bluetooth_title: &'static str,
     pub bluetooth_off: &'static str,
@@ -115,8 +136,11 @@ pub struct Strings {
     pub system_sleep: &'static str,
     pub system_restart: &'static str,
     pub system_shut_down: &'static str,
+    pub system_lock: &'static str,
+    pub system_sign_out: &'static str,
     pub system_ask_restart: &'static str,
     pub system_ask_shut_down: &'static str,
+    pub system_ask_sign_out: &'static str,
     pub system_ask_force_quit: &'static str,
     /// The Dock clock's menu (issue #159).
     pub date_time_settings: &'static str,
@@ -137,7 +161,6 @@ pub struct Strings {
     pub battery_charging: &'static str,
     pub battery_fully_charged: &'static str,
     pub battery_on_battery: &'static str,
-    pub battery_saver: &'static str,
     pub battery_power_mode: &'static str,
     pub battery_mode_efficiency: &'static str,
     pub battery_mode_balanced: &'static str,
@@ -170,6 +193,21 @@ pub struct Strings {
     pub widget_settings: &'static str,
     pub widget_no_media: &'static str,
     pub widget_loading: &'static str,
+    /// Right-click Start button options (Windows Win+X style, issue #285).
+    pub start_apps_and_features: &'static str,
+    pub start_mobility_center: &'static str,
+    pub start_event_viewer: &'static str,
+    pub start_system: &'static str,
+    pub start_device_manager: &'static str,
+    pub start_network_connections: &'static str,
+    pub start_disk_management: &'static str,
+    pub start_computer_management: &'static str,
+    pub start_powershell: &'static str,
+    pub start_powershell_admin: &'static str,
+    pub start_terminal: &'static str,
+    pub start_terminal_admin: &'static str,
+    pub start_run: &'static str,
+    pub start_desktop: &'static str,
 }
 
 /// 0 = not chosen yet (follow Windows). Nonzero values identify static catalogs.
@@ -181,6 +219,7 @@ pub fn set_language(language: Language) {
         Language::Es => UiLanguage::Spanish,
         Language::En => UiLanguage::English,
         Language::Fr => UiLanguage::French,
+        Language::De => UiLanguage::German,
         Language::Zh => UiLanguage::Chinese,
         Language::Hi => UiLanguage::Hindi,
         Language::Ar => UiLanguage::Arabic,
@@ -189,6 +228,7 @@ pub fn set_language(language: Language) {
         Language::Ru => UiLanguage::Russian,
         Language::Ko => UiLanguage::Korean,
         Language::Fa => UiLanguage::Persian,
+        Language::Tr => UiLanguage::Turkish,
     };
     let stored = match chosen {
         UiLanguage::Spanish => 1,
@@ -202,6 +242,8 @@ pub fn set_language(language: Language) {
         UiLanguage::Russian => 9,
         UiLanguage::Korean => 10,
         UiLanguage::Persian => 11,
+        UiLanguage::Turkish => 13,
+        UiLanguage::German => 12,
     };
     LANGUAGE.store(stored, Ordering::Relaxed);
 }
@@ -228,6 +270,8 @@ pub fn text() -> &'static Strings {
         9 => &ru::TEXT,
         10 => &ko::TEXT,
         11 => &fa::TEXT,
+        13 => &tr::TEXT,
+        12 => &de::TEXT,
         _ => &en::TEXT,
     }
 }
@@ -246,6 +290,8 @@ pub fn language() -> Language {
         9 => Language::Ru,
         10 => Language::Ko,
         11 => Language::Fa,
+        13 => Language::Tr,
+        12 => Language::De,
         _ => Language::En,
     }
 }

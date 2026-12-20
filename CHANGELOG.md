@@ -10,6 +10,122 @@ copia la sección de la versión que se publica a la release de GitHub.
 
 ### English
 
+- Turkish is now available in Settings, the Dock, the menu bar, search and
+  weather. Automatic selects it when Windows is in Turkish.
+
+### Español
+
+- El turco ya está disponible en Ajustes, el Dock, la barra superior, la
+  búsqueda y el clima. Automático lo elige cuando Windows está en turco.
+## [0.1.46]
+
+### English
+
+- The dock starts much sooner after signing in to Windows. Checking that
+  pinned Store apps are still installed asked the Windows shell, which can
+  take seconds per app while it starts; it now asks Windows' package list,
+  which answers at once. Icons also appear right away from what Muelle
+  saved last time, and are checked afterwards: they no longer stay grey
+  while the first app reads the Start menu's shortcuts.
+
+- On mobile screens, the header no longer shows FAQ and keeps GitHub visible.
+  FAQ remains available from the Apps launchpad.
+
+### Español
+
+- El dock aparece mucho antes al iniciar sesión en Windows. Comprobar que
+  las apps de la Store fijadas siguen instaladas preguntaba al shell de
+  Windows, que mientras arranca puede tardar segundos por app; ahora se
+  pregunta a la lista de paquetes de Windows, que responde al instante. Los
+  iconos también salen enseguida con lo que Muelle guardó la última vez y
+  se comprueban después: ya no se quedan grises mientras la primera app
+  lee los accesos directos del menú Inicio.
+
+- En dispositivos móviles, el encabezado ya no muestra FAQ y mantiene GitHub
+  visible. FAQ sigue disponible desde el Launchpad de Apps.
+
+## [0.1.45]
+
+### English
+
+- Updating no longer fails with "Failed to kill Muelle" when Settings is
+  still running: the installer now closes it itself, right after the dock
+  (issue #286, thanks @ShreecharanDhandapani for the diagnosis).
+
+- With energy saver on (or Windows transparency off) the dock's menus and
+  panels are nearly opaque, so the windows behind them no longer show
+  through their items. With the blur on, nothing changes.
+
+- The system menu can optionally include Lock Screen and Sign Out. The
+  additional actions are off by default and can be enabled in Settings →
+  Menu Bar → Extras (#284).
+
+- The battery menu now has a Battery saver toggle. It follows Windows' state,
+  is disabled while AC power is connected, and preserves and restores the
+  original battery threshold (#283).
+
+- The menu bar shows the battery of the Razer DeathAdder V3 HyperSpeed. Its
+  battery report sits on the last of its 12 USB connections Windows lists,
+  and Muelle only looked at the first 8 (issue #263, thanks @nishantawasthi
+  for finding it).
+
+- The island has a shelf: drop files on the menu bar and it keeps a copy of
+  each, to drag into any app later. A capsule beside the island shows how
+  many it holds and the newest one's thumbnail; click it to see them all.
+  Click a file to open it, drag it out to copy it somewhere else, or remove
+  it with its ×. Files up to 512 MB each, 2 GB and 16 files in all; folders
+  are not kept. The copies live in `%LOCALAPPDATA%\Muelle\Shelf` and are
+  deleted when Muelle quits. It can be turned off in Settings → Island →
+  Shelf.
+
+### Español
+
+- Actualizar ya no falla con «Failed to kill Muelle» cuando Ajustes sigue
+  abierto: el instalador ahora lo cierra él mismo, justo después del dock
+  (issue #286, gracias a @ShreecharanDhandapani por el diagnóstico).
+
+- Con el ahorro de energía activo (o la transparencia de Windows apagada),
+  los menús y paneles del dock son casi opacos, así que ya no se leen a
+  través de ellos las ventanas de detrás. Con el desenfoque activo, no
+  cambia nada.
+
+- El menú del sistema puede incluir opcionalmente Bloquear pantalla y Cerrar
+  sesión. Las acciones adicionales están desactivadas por defecto y se pueden
+  activar en Ajustes → Barra superior → Extras (#284).
+
+- El menú de batería ahora incluye un interruptor para el ahorro de batería.
+  Sigue el estado de Windows, se deshabilita con alimentación AC y conserva y
+  restaura el umbral original (#283).
+
+- La barra superior muestra la batería del Razer DeathAdder V3 HyperSpeed.
+  Su informe de batería está en la última de las 12 conexiones USB que
+  Windows anuncia, y Muelle solo miraba las 8 primeras (issue #263, gracias
+  a @nishantawasthi por encontrarlo).
+
+- La isla tiene una estantería: suelta archivos sobre la barra superior y
+  guarda una copia de cada uno para arrastrarla después a cualquier
+  aplicación. Una cápsula junto a la isla muestra cuántos hay y la miniatura
+  del último; haz clic en ella para verlos todos. Haz clic en un archivo para
+  abrirlo, arrástralo fuera para copiarlo a otro sitio o quítalo con su ×.
+  Hasta 512 MB por archivo, 2 GB y 16 archivos en total; las carpetas no se
+  guardan. Las copias se guardan en `%LOCALAPPDATA%\Muelle\Shelf` y se borran
+  al salir de Muelle. Se puede desactivar en Ajustes → Isla → Estantería.
+
+## [0.1.44]
+
+### English
+
+- The mascot walking on the dock no longer shows up in screenshots and screen
+  recordings, where it covered the dock: it stays on screen, and the capture
+  shows what is behind it. Under or in the menu bar it is captured as usual.
+- Minimizing a window with the genie effect no longer flashes the desktop
+  before the animation starts, on any refresh rate (#249). Thanks to
+  @ManojMharana for the approach and to the testers who confirmed it. The dock now hears
+  of a minimize before Windows hides the window, through a small hook
+  (`muelle_hook.dll`) that Windows loads into the programs on the desktop
+  while the genie is on: the window waits a few milliseconds for its
+  stand-in. Turning the genie off removes the hook. Programs run as
+  administrator are not hooked and keep the earlier behavior.
 - Persian is now available in Settings, the Dock, search and weather, with
   right-to-left layout like Arabic, and the README has a Persian edition
   (README.fa.md).
@@ -18,9 +134,28 @@ copia la sección de la versión que se publica a la release de GitHub.
   straight from Explorer is adopted, the tooltip is re-checked a few
   times while it settles, and if moving it is refused it is hidden
   instead of covering the icon (follow-up to #258).
+- The animated Dock shimmer can be turned off from Settings → Dock → Dock
+  shimmer. It also respects the Windows animation setting.
+- Windows account links whose profile icon is unavailable now keep a stable
+  background when shown in the Dock.
+- Installer signing and verification now have clearer guardrails and bounded
+  timeouts, so signing or verification cannot wait indefinitely.
 
 ### Español
 
+- La mascota que camina por el dock ya no sale en las capturas ni en las
+  grabaciones de pantalla, donde tapaba el dock: sigue en pantalla y la captura
+  muestra lo que hay detrás. Bajo la barra superior o dentro de ella sale como
+  siempre.
+- Al minimizar una ventana con el efecto genio, el escritorio ya no parpadea
+  antes de que empiece la animación, con cualquier frecuencia de pantalla
+  (#249). Gracias a @ManojMharana por el enfoque y a quienes lo probaron. El dock
+  se entera de la minimización antes de que Windows oculte la ventana,
+  mediante un pequeño gancho (`muelle_hook.dll`) que Windows carga en los
+  programas del escritorio mientras el genio está activado: la ventana espera
+  unos milisegundos a su sustituta. Al desactivar el genio se quita el
+  gancho. Los programas ejecutados como administrador no llevan el gancho y
+  siguen como antes.
 - El persa ya está disponible en Ajustes, el Dock, la búsqueda y el clima,
   con diseño de derecha a izquierda como el árabe, y el README tiene una
   edición en persa (README.fa.md).
@@ -30,6 +165,13 @@ copia la sección de la versión que se publica a la release de GitHub.
   tooltip se vuelve a comprobar unas veces mientras se asienta y, si el
   movimiento es rechazado, se oculta en lugar de cubrir el icono
   (continuación de #258).
+- Se puede desactivar el brillo animado del Dock desde Ajustes → Dock →
+  Brillo del Dock. También respeta el ajuste de animaciones de Windows.
+- Los enlaces de las cuentas de Windows que pierden el icono de perfil ahora
+  tienen un fondo más estable al mostrarse en el Dock.
+- La firma y verificación de instaladores ahora tienen controles más claros
+  y tiempos máximos acotados, para evitar que una firma o una verificación
+  quede esperando indefinidamente.
 
 ## [0.1.43]
 

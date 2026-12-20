@@ -1355,6 +1355,17 @@ export function App() {
                         onChange={(menuBarCircleMenu) => update({ menuBarCircleMenu })}
                       />
                     </SubRow>
+                    <SubRow
+                      label={t.menuBarCircleExtraActions}
+                      hint={t.menuBarCircleExtraActionsHint}
+                      open={(config.menuBarCircle ?? true) && (config.menuBarCircleMenu ?? true)}
+                    >
+                      <Toggle
+                        label={t.menuBarCircleExtraActions}
+                        checked={config.menuBarCircleExtraActions ?? false}
+                        onChange={(menuBarCircleExtraActions) => update({ menuBarCircleExtraActions })}
+                      />
+                    </SubRow>
                   </Card>
                 </>
               ) : null}
@@ -1387,6 +1398,14 @@ export function App() {
                     label={t.menuBarIslandAiNotices}
                     checked={config.menuBarIslandAiNotices ?? false}
                     onChange={(menuBarIslandAiNotices) => update({ menuBarIslandAiNotices })}
+                  />
+                </SubRow>
+                {/* Files dropped anywhere on the bar land on the shelf, with or without an island. */}
+                <SubRow label={t.menuBarShelf} hint={t.menuBarShelfHint} open={config.menuBar}>
+                  <Toggle
+                    label={t.menuBarShelf}
+                    checked={config.menuBarShelf ?? false}
+                    onChange={(menuBarShelf) => update({ menuBarShelf })}
                   />
                 </SubRow>
                 <SubRow label={t.menuBarUsageSeparate} hint={t.menuBarUsageSeparateHint} open={usageAvailable}>

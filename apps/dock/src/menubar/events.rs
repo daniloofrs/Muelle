@@ -360,6 +360,7 @@ impl MenuBar {
     pub fn click(&mut self, gfx: &Gfx, x: f32, y: f32) -> Result<()> {
         self.cancel_island_hover();
         self.cancel_panel_close();
+        self.shelf_press = None;
         if let Some(action) = self
             .island_hits
             .iter()
@@ -368,6 +369,33 @@ impl MenuBar {
         {
             match action {
                 IslandAction::Notice(button) => return self.press_notice(gfx, button),
+                // The shelf tells the primary bar of the change, which
+                // redraws itself and its copies.
+                IslandAction::ShelfRemove(id) => {
+                    crate::shelf::remove(id);
+                    return Ok(());
+                }
+                IslandAction::ShelfClear => {
+                    crate::shelf::clear();
+                    return self.dismiss_island(gfx);
+                }
+                IslandAction::ShelfItem(id) => {
+                    if let Some(path) = crate::shelf::path(id) {
+                        let origin = launcher::Origin {
+                            hwnd: self.hwnd.0 as isize,
+                            x: self.bounds.left + x as i32,
+                            y: self.bounds.top + y as i32,
+                        };
+                        if let Err(error) = launcher::open_from(&path.to_string_lossy(), origin) {
+                            muelle_shell::log::line(&format!(
+                                "estantería: abrir `{}`: {error}",
+                                path.display()
+                            ));
+                        }
+                        self.dismiss_island(gfx)?;
+                    }
+                    return Ok(());
+                }
                 IslandAction::Toggle(_) if self.holds_notice() => return Ok(()),
                 IslandAction::Toggle(island) => {
                     self.panel = toggle_panel(self.panel, island);
@@ -961,6 +989,7 @@ impl MenuBar {
                         .then_some(self.brightness)
                         .flatten();
                     look.system_light = muelle_shell::system::uses_light_theme();
+                    look.shelf_dropping = self.shelf_dropping;
                     self.apply_look(gfx, look)
                 }
                 None => Ok(()),
@@ -1085,6 +1114,12 @@ impl MenuBar {
             },
             dnd: self.dnd,
             unread_notifications: self.unread_notifications,
+            shelf: if self.widgets.shelf {
+                crate::shelf::snapshot()
+            } else {
+                crate::shelf::Snapshot::default()
+            },
+            shelf_dropping: self.shelf_dropping,
         };
         self.apply_look(gfx, look)
     }
@@ -1217,7 +1252,7 @@ impl MenuBar {
         let reading = self.monitor_reading;
         let comma = matches!(
             strings::language(),
-            Language::Es | Language::Fr | Language::Pt | Language::Ru
+            Language::Es | Language::Fr | Language::De | Language::Pt | Language::Ru | Language::Tr
         );
         let share = |label: &str, value: Option<u8>| {
             value.map_or_else(|| format!("{label} —"), |value| format!("{label} {value}%"))
