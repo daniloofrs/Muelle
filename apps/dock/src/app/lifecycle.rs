@@ -836,6 +836,9 @@ impl App {
         }
         self.taskbar_attempts = 0;
         self.edge_free = true;
+        // Re-apply AppBar strips once Windows taskbars are hidden (including
+        // newly attached HDMI secondary taskbars).
+        self.invalidate_appbars();
         // The taskbar may have had the focus while it showed, as Windows gives
         // it at sign-in: it is invisible now, so the focus leaves it (#48).
         self.leave_hidden_taskbar()?;
@@ -848,6 +851,20 @@ impl App {
         }
         self.stage = None;
         self.refresh()
+    }
+
+    /// Forces the primary dock and all display mirrors to re-reserve their
+    /// AppBar strips on the next layout pass (for example after an HDMI
+    /// display hotplug or after Explorer hides a newly created taskbar).
+    pub(super) fn invalidate_appbars(&mut self) {
+        if let Some(appbar) = &mut self.appbar {
+            appbar.invalidate();
+        }
+        for mirror in &mut self.dock_mirrors {
+            if let Some(appbar) = &mut mirror.appbar {
+                appbar.invalidate();
+            }
+        }
     }
 
     pub(super) fn is_animating(&self) -> bool {

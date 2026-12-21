@@ -23,14 +23,16 @@ use windows::{
         UI::{
             Input::KeyboardAndMouse::{ReleaseCapture, SetCapture},
             WindowsAndMessaging::{
-                CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetCursorPos,
-                GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, HWND_BOTTOM, IDC_ARROW,
-                LoadCursorW, MA_NOACTIVATE, PostMessageW, RegisterClassW, SM_CXDRAG, SM_CYDRAG,
-                SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetCursor,
-                SetWindowLongPtrW, SetWindowPos, ShowWindow, WINDOWPOS, WM_CAPTURECHANGED,
-                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCDESTROY,
-                WM_RBUTTONUP, WM_SETCURSOR, WM_WINDOWPOSCHANGING, WNDCLASSW, WS_EX_NOACTIVATE,
-                WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_POPUP,
+                CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowExW, FindWindowW,
+                GW_HWNDPREV, GWLP_USERDATA, GetCursorPos, GetSystemMetrics, GetWindow,
+                GetWindowLongPtrW, GetWindowRect, HWND_BOTTOM, HWND_NOTOPMOST, IDC_ARROW,
+                IsWindowVisible, LoadCursorW, MA_NOACTIVATE, PostMessageW, RegisterClassW,
+                SM_CXDRAG, SM_CYDRAG, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+                SWP_NOZORDER, SetCursor, SetWindowLongPtrW, SetWindowPos, ShowWindow, WINDOWPOS,
+                WM_CAPTURECHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
+                WM_NCDESTROY, WM_RBUTTONUP, WM_SETCURSOR, WM_WINDOWPOSCHANGING, WNDCLASSW,
+                WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+                WS_POPUP,
             },
         },
     },
@@ -255,17 +257,37 @@ impl DesktopWidgets {
             let mut actual_rect = RECT::default();
             let window_moved = unsafe { GetWindowRect(live.hwnd, &mut actual_rect) }
                 .is_ok_and(|()| actual_rect != item.rect);
+            let hidden = unsafe { !IsWindowVisible(live.hwnd).as_bool() };
+            let insert_after = desktop_insert_after(live.hwnd);
 
-            if geom_changed || window_moved {
+            if hidden {
+                unsafe {
+                    let _ = ShowWindow(live.hwnd, SW_SHOWNOACTIVATE);
+                }
+            }
+            if geom_changed || window_moved || hidden {
                 unsafe {
                     let _ = SetWindowPos(
                         live.hwnd,
-                        Some(HWND_BOTTOM),
+                        Some(insert_after),
                         item.rect.left,
                         item.rect.top,
                         (item.rect.right - item.rect.left).max(1),
                         (item.rect.bottom - item.rect.top).max(1),
                         SWP_NOACTIVATE,
+                    );
+                }
+            } else {
+                // Re-anchor above Progman/WorkerW without resizing or stealing focus.
+                unsafe {
+                    let _ = SetWindowPos(
+                        live.hwnd,
+                        Some(insert_after),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
                     );
                 }
             }
@@ -430,7 +452,7 @@ fn create_live_widget(
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         let _ = SetWindowPos(
             hwnd,
-            Some(HWND_BOTTOM),
+            Some(desktop_insert_after(hwnd)),
             0,
             0,
             0,
@@ -453,6 +475,57 @@ fn create_live_widget(
         root,
         state,
     })
+}
+
+/// Finds the Z-order anchor that keeps a desktop widget strictly above the
+/// wallpaper/icons host (`Progman` / `WorkerW` containing `SHELLDLL_DefView`)
+/// yet strictly below every normal application window.
+fn desktop_insert_after(self_hwnd: HWND) -> HWND {
+    // SAFETY: Read-only Win32 window enumeration on the shell desktop hosts.
+    unsafe {
+        let mut host = None;
+        if let Ok(progman) = FindWindowW(w!("Progman"), None)
+            && !progman.0.is_null()
+            && FindWindowExW(Some(progman), None, w!("SHELLDLL_DefView"), None)
+                .is_ok_and(|v| !v.0.is_null())
+        {
+            host = Some(progman);
+        }
+        if host.is_none() {
+            let mut prev = None;
+            while let Ok(worker) = FindWindowExW(None, prev, w!("WorkerW"), None) {
+                if worker.0.is_null() {
+                    break;
+                }
+                if FindWindowExW(Some(worker), None, w!("SHELLDLL_DefView"), None)
+                    .is_ok_and(|v| !v.0.is_null())
+                {
+                    host = Some(worker);
+                    break;
+                }
+                prev = Some(worker);
+            }
+        }
+        let Some(shell_host) = host else {
+            return HWND_BOTTOM;
+        };
+        let mut candidate = GetWindow(shell_host, GW_HWNDPREV);
+        while let Ok(win) = candidate {
+            if win.0.is_null() {
+                break;
+            }
+            if win != self_hwnd && IsWindowVisible(win).as_bool() {
+                let ex_style =
+                    GetWindowLongPtrW(win, windows::Win32::UI::WindowsAndMessaging::GWL_EXSTYLE)
+                        as u32;
+                if ex_style & WS_EX_TOPMOST.0 == 0 {
+                    return win;
+                }
+            }
+            candidate = GetWindow(win, GW_HWNDPREV);
+        }
+        HWND_NOTOPMOST
+    }
 }
 
 fn register_widget_class() {
@@ -514,10 +587,10 @@ unsafe extern "system" fn widget_wndproc(
     match msg {
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_WINDOWPOSCHANGING => {
-            // Keep desktop widgets strictly behind all normal windows.
+            // Keep desktop widgets above Progman/WorkerW but behind normal windows.
             let wp = unsafe { &mut *(lparam.0 as *mut WINDOWPOS) };
             wp.flags &= !SWP_NOZORDER;
-            wp.hwndInsertAfter = HWND_BOTTOM;
+            wp.hwndInsertAfter = desktop_insert_after(hwnd);
             LRESULT(0)
         }
         WM_SETCURSOR => {
@@ -605,7 +678,7 @@ unsafe extern "system" fn widget_wndproc(
                 unsafe {
                     let _ = SetWindowPos(
                         hwnd,
-                        Some(HWND_BOTTOM),
+                        Some(desktop_insert_after(hwnd)),
                         nx,
                         ny,
                         0,
@@ -657,7 +730,7 @@ unsafe extern "system" fn widget_wndproc(
                 unsafe {
                     let _ = SetWindowPos(
                         hwnd,
-                        Some(HWND_BOTTOM),
+                        Some(desktop_insert_after(hwnd)),
                         drag.start_rect.left,
                         drag.start_rect.top,
                         0,

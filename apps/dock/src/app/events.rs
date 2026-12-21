@@ -1182,6 +1182,7 @@ pub(super) unsafe extern "system" fn wndproc(
             if msg == WM_DISPLAYCHANGE && hwnd == main_window() {
                 with_app("cambio de pantalla", |app| {
                     app.taskbar_attempts = 0;
+                    app.invalidate_appbars();
                     Ok(())
                 });
                 // Let Explorer settle and create any new secondary taskbars.

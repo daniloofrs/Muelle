@@ -91,6 +91,13 @@ impl AppBar {
         })
     }
 
+    /// Clears the cached reservation so the next `reserve` call re-applies
+    /// `ABM_QUERYPOS` / `ABM_SETPOS` (e.g. after a display hotplug or taskbar
+    /// hide resets the monitor's work area).
+    pub fn invalidate(&mut self) {
+        self.reserved = None;
+    }
+
     /// Reserves a strip `thickness` pixels deep along `edge` of monitor
     /// `screen`. Calls the system only when the strip changes because each
     /// reservation triggers a settings-change notification; repeating it would
@@ -124,6 +131,18 @@ impl AppBar {
         // Treat the reservation as complete only if the system granted the
         // requested area; otherwise, retry on the next call.
         self.reserved = granted(edge, data.rc, wanted).then_some(wanted);
+    }
+}
+
+/// Whether `work` still intrudes into the reserved strip along `edge`.
+#[must_use]
+pub fn strip_overlaps_work_area(edge: Edge, screen: RECT, work: RECT, thickness: i32) -> bool {
+    let wanted = strip(edge, screen, thickness);
+    match edge {
+        Edge::Top => work.top < wanted.bottom,
+        Edge::Bottom => work.bottom > wanted.top,
+        Edge::Left => work.left < wanted.right,
+        Edge::Right => work.right > wanted.left,
     }
 }
 
@@ -161,6 +180,46 @@ mod tests {
         );
         let right = strip(Edge::Right, SCREEN, 90);
         assert_eq!((right.left, right.right), (1830, 1920));
+    }
+
+    #[test]
+    fn strip_overlap_detects_missing_work_area_reservation() {
+        // Full screen work area overlaps bottom/top/left/right strips.
+        assert!(strip_overlaps_work_area(Edge::Bottom, SCREEN, SCREEN, 90));
+        assert!(strip_overlaps_work_area(Edge::Top, SCREEN, SCREEN, 35));
+        assert!(strip_overlaps_work_area(Edge::Left, SCREEN, SCREEN, 90));
+        assert!(strip_overlaps_work_area(Edge::Right, SCREEN, SCREEN, 90));
+        // Properly reserved work areas do not overlap.
+        assert!(!strip_overlaps_work_area(
+            Edge::Bottom,
+            SCREEN,
+            RECT {
+                bottom: 990,
+                ..SCREEN
+            },
+            90
+        ));
+        assert!(!strip_overlaps_work_area(
+            Edge::Top,
+            SCREEN,
+            RECT { top: 35, ..SCREEN },
+            35
+        ));
+        assert!(!strip_overlaps_work_area(
+            Edge::Left,
+            SCREEN,
+            RECT { left: 90, ..SCREEN },
+            90
+        ));
+        assert!(!strip_overlaps_work_area(
+            Edge::Right,
+            SCREEN,
+            RECT {
+                right: 1830,
+                ..SCREEN
+            },
+            90
+        ));
     }
 
     #[test]
