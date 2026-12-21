@@ -60,6 +60,74 @@ pub(crate) fn add_visual(
 
 #[expect(
     clippy::too_many_arguments,
+    reason = "Glass card needs rectangle, radius, tint fill and light/dark flag"
+)]
+/// Draws a rounded card with a diagonal macOS-style specular rim stroke
+/// (bright top-left catchlight fading through a subtle mid-edge to a soft
+/// bottom-right reflection).
+pub(super) fn add_glass_card(
+    compositor: &Compositor,
+    layers: &VisualCollection,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    radius: f32,
+    fill: Color,
+    light: bool,
+) -> Result<()> {
+    let geometry = compositor.CreateRoundedRectangleGeometry()?;
+    let inset = 0.5;
+    geometry.SetOffset(Vector2 { X: inset, Y: inset })?;
+    geometry.SetSize(Vector2 {
+        X: (width - inset * 2.0).max(0.0),
+        Y: (height - inset * 2.0).max(0.0),
+    })?;
+    geometry.SetCornerRadius(Vector2 {
+        X: radius.min(width / 2.0),
+        Y: radius.min(height / 2.0),
+    })?;
+    let shape = compositor.CreateSpriteShapeWithGeometry(&geometry)?;
+    shape.SetFillBrush(&compositor.CreateColorBrushWithColor(fill)?)?;
+
+    let rim = compositor.CreateLinearGradientBrush()?;
+    rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+    rim.SetEndPoint(Vector2 { X: 1.0, Y: 1.0 })?;
+    let stops = rim.ColorStops()?;
+    let palette = if light {
+        [
+            (0.0_f32, rgba(255, 255, 255, 195)),
+            (0.32, rgba(255, 255, 255, 68)),
+            (0.68, rgba(255, 255, 255, 34)),
+            (1.0, rgba(255, 255, 255, 128)),
+        ]
+    } else {
+        [
+            (0.0_f32, rgba(255, 255, 255, 118)),
+            (0.30, rgba(255, 255, 255, 34)),
+            (0.70, rgba(255, 255, 255, 18)),
+            (1.0, rgba(255, 255, 255, 72)),
+        ]
+    };
+    for (at, color) in palette {
+        stops.Append(&compositor.CreateColorGradientStopWithOffsetAndColor(at, color)?)?;
+    }
+    shape.SetStrokeBrush(&rim)?;
+    shape.SetStrokeThickness(1.0)?;
+
+    let visual = compositor.CreateShapeVisual()?;
+    visual.SetSize(Vector2 {
+        X: width,
+        Y: height,
+    })?;
+    visual.SetOffset(Vector3 { X: x, Y: y, Z: 0.0 })?;
+    visual.Shapes()?.Append(&shape)?;
+    layers.InsertAtTop(&visual)?;
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_arguments,
     reason = "A rounded shape needs its rectangle, radius and two colors"
 )]
 pub(crate) fn add_rounded_box(

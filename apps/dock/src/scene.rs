@@ -296,23 +296,15 @@ impl Theme {
         let c = &gfx.compositor;
         if self.lens {
             let (blur, saturation) = if self.light {
-                (10.0, 1.45)
+                (14.0, 1.55)
             } else {
-                (12.0, 1.35)
+                (16.0, 1.45)
             };
-            return Ok(vec![
+            let mut fills: Vec<CompositionBrush> = Vec::with_capacity(2);
+            fills.push(
                 gfx.liquid_glass_brush(blur, saturation, self.tint)?
                     .cast()?,
-            ]);
-        }
-        // Leave room for GlassSurface's sheen too, so building it never grows
-        // the buffer after adding the optional coating.
-        let mut fills = Vec::with_capacity(4);
-        if self.glass.has_backdrop() {
-            fills.push(c.CreateHostBackdropBrush()?.cast()?);
-        }
-        fills.push(c.CreateColorBrushWithColor(self.tint)?.cast()?);
-        if self.lens {
+            );
             let coating = c.CreateLinearGradientBrush()?;
             let (start, end) = reflection_axis(edge);
             coating.SetStartPoint(start)?;
@@ -322,7 +314,15 @@ impl Theme {
                 stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, color)?)?;
             }
             fills.push(coating.cast()?);
+            return Ok(fills);
         }
+        // Leave room for GlassSurface's sheen too, so building it never grows
+        // the buffer after adding the optional coating.
+        let mut fills = Vec::with_capacity(3);
+        if self.glass.has_backdrop() {
+            fills.push(c.CreateHostBackdropBrush()?.cast()?);
+        }
+        fills.push(c.CreateColorBrushWithColor(self.tint)?.cast()?);
         Ok(fills)
     }
 

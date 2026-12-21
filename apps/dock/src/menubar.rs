@@ -565,9 +565,12 @@ impl Look {
             Some(Island::Bluetooth) => {
                 bluetooth_panel_height(self.status.bluetooth_on, self.bluetooth_devices.len())
             }
-            Some(Island::ControlCenter) => {
-                control_center_panel_height(self.brightness.is_some(), self.status.volume.is_some())
-            }
+            Some(Island::ControlCenter) => control_center_panel_height(
+                self.brightness.is_some(),
+                self.status.volume.is_some(),
+                self.track.is_some(),
+                self.audio_outputs.len(),
+            ),
             Some(Island::Notifications) => notifications_panel_height(&self.notifications),
             Some(Island::Notice) => NOTICE_HEIGHT,
             Some(Island::Usage) => self.usage_content_height(),

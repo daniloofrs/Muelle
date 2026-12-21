@@ -2557,14 +2557,19 @@ fn bluetooth_panel_height_grows_and_caps_cleanly() {
 
 #[test]
 fn control_center_panel_height_adapts_to_sliders() {
-    let base = super::control_center_panel::control_center_panel_height(false, false);
-    let one = super::control_center_panel::control_center_panel_height(true, false);
-    let both = super::control_center_panel::control_center_panel_height(true, true);
+    let base = super::control_center_panel::control_center_panel_height(false, false, false, 0);
+    let one = super::control_center_panel::control_center_panel_height(true, false, false, 0);
+    let both = super::control_center_panel::control_center_panel_height(true, true, false, 0);
+    let with_media = super::control_center_panel::control_center_panel_height(true, true, true, 0);
+    let with_outputs =
+        super::control_center_panel::control_center_panel_height(true, true, true, 2);
     assert!(one > base);
     assert!(both > one);
+    assert!(with_media > both);
+    assert!(with_outputs > with_media);
     assert!(
-        both < 620.0 - 200.0,
-        "control center height {both} must fit comfortably within 620.0"
+        with_outputs < 620.0 - 150.0,
+        "control center height {with_outputs} must fit comfortably within 620.0"
     );
 }
 
