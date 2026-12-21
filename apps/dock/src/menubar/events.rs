@@ -1173,10 +1173,19 @@ impl MenuBar {
             return;
         }
         if wanted {
+            let temps_wanted = self.widgets.system_monitor_temps;
+            if temps_wanted && self.thermals.is_none() {
+                self.thermals = Some(muelle_shell::thermals::Thermals::start());
+            } else if !temps_wanted {
+                self.thermals = None;
+            }
             let mut sampler = muelle_shell::monitor::Sampler::default();
             // Memory reads at once; CPU and network keep their last values
             // until the first sample, half a second later.
-            self.monitor_reading.memory = sampler.sample().memory;
+            let initial = sampler.sample_with_temps(self.thermals.as_ref());
+            self.monitor_reading.memory = initial.memory;
+            self.monitor_reading.cpu_temp = initial.cpu_temp;
+            self.monitor_reading.gpu_temp = initial.gpu_temp;
             self.monitor = Some(sampler);
             // SAFETY: A timer on our own window.
             unsafe {
@@ -1184,6 +1193,7 @@ impl MenuBar {
             }
         } else {
             self.monitor = None;
+            self.thermals = None;
             // SAFETY: A timer on our own window.
             unsafe {
                 let _ = KillTimer(Some(self.hwnd), MONITOR_TIMER);
@@ -1231,7 +1241,13 @@ impl MenuBar {
         let Some(sampler) = &mut self.monitor else {
             return Ok(());
         };
-        self.monitor_reading = sampler.sample();
+        let temps_wanted = self.widgets.system_monitor_temps;
+        if temps_wanted && self.thermals.is_none() {
+            self.thermals = Some(muelle_shell::thermals::Thermals::start());
+        } else if !temps_wanted && self.thermals.is_some() {
+            self.thermals = None;
+        }
+        self.monitor_reading = sampler.sample_with_temps(self.thermals.as_ref());
         // SAFETY: A timer on our own window; after the first sample, the
         // regular interval.
         unsafe {
@@ -1244,8 +1260,8 @@ impl MenuBar {
         self.apply_look(gfx, look)
     }
 
-    /// CPU and memory, then upload and download, as the bar shows them.
-    pub(super) fn monitor_lines(&self) -> Option<[String; 4]> {
+    /// CPU and memory, upload and download, and optionally CPU/GPU temps.
+    pub(super) fn monitor_lines(&self) -> Option<Vec<[String; 2]>> {
         if !self.widgets.system_monitor {
             return None;
         }
@@ -1268,12 +1284,26 @@ impl MenuBar {
                 },
             )
         };
-        Some([
-            share("CPU", reading.cpu),
-            share("RAM", reading.memory),
-            speed('↑', reading.up),
-            speed('↓', reading.down),
-        ])
+        let mut columns = vec![
+            [share("CPU", reading.cpu), share("RAM", reading.memory)],
+            [speed('↑', reading.up), speed('↓', reading.down)],
+        ];
+        if self.widgets.system_monitor_temps {
+            let temp = |label: &str, value: u8| format!("{label} {value}°");
+            match (reading.cpu_temp, reading.gpu_temp) {
+                (Some(cpu), Some(gpu)) => {
+                    columns.push([temp("CPU", cpu), temp("GPU", gpu)]);
+                }
+                (Some(cpu), None) => {
+                    columns.push([temp("CPU", cpu), String::new()]);
+                }
+                (None, Some(gpu)) => {
+                    columns.push([temp("GPU", gpu), String::new()]);
+                }
+                (None, None) => {}
+            }
+        }
+        Some(columns)
     }
 
     fn resolve_tints(

@@ -515,5 +515,7 @@
   "forkAboutTitle": "Sobre esta versão",
   "updateSourceFork": "Fork (daniloofrs)",
   "menuBarIslandAntigravityNotices": "Avisos do Antigravity",
-  "menuBarIslandAntigravityNoticesHint": "Avisa na barra quando o Antigravity termina, dá erro ou precisa da sua resposta, só se você estiver em outro aplicativo, com um botão para abri-lo. Ao ativar, adiciona os avisos do Muelle em ~/.gemini/config/hooks.json (uma cópia é guardada); ao desativar, os remove."
+  "menuBarIslandAntigravityNoticesHint": "Avisa na barra quando o Antigravity termina, dá erro ou precisa da sua resposta, só se você estiver em outro aplicativo, com um botão para abri-lo. Ao ativar, adiciona os avisos do Muelle em ~/.gemini/config/hooks.json (uma cópia é guardada); ao desativar, os remove.",
+  "menuBarSystemMonitorTemps": "Mostrar temperaturas (CPU/GPU)",
+  "menuBarSystemMonitorTempsHint": "GPU NVIDIA nativa via NVML sem administrador. Temperatura da CPU aparece automaticamente quando LibreHardwareMonitor, OpenHardwareMonitor ou ACPI estiver disponível."
 }

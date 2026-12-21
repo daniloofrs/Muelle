@@ -30,6 +30,9 @@ pub struct Reading {
     /// Bytes per second received and sent by the network adapters.
     pub down: Option<u64>,
     pub up: Option<u64>,
+    /// CPU and GPU temperatures in degrees Celsius, when available.
+    pub cpu_temp: Option<u8>,
+    pub gpu_temp: Option<u8>,
 }
 
 /// Counters at one moment; the reading is the change between two of them.
@@ -50,8 +53,14 @@ pub struct Sampler {
 }
 
 impl Sampler {
-    /// Takes a sample. The first one has no CPU or network values yet.
+    /// Takes a sample without temperature sensors.
     pub fn sample(&mut self) -> Reading {
+        self.sample_with_temps(None)
+    }
+
+    /// Takes a sample, optionally reading CPU/GPU temperatures. The first
+    /// call has no CPU usage or network rates yet.
+    pub fn sample_with_temps(&mut self, thermals: Option<&crate::thermals::Thermals>) -> Reading {
         let now = Totals {
             at: Instant::now(),
             cpu: cpu_times(),
@@ -59,6 +68,8 @@ impl Sampler {
         };
         let reading = Reading {
             memory: memory_load(),
+            cpu_temp: thermals.and_then(crate::thermals::Thermals::cpu_temp_c),
+            gpu_temp: thermals.and_then(crate::thermals::Thermals::gpu_temp_c),
             ..self
                 .last
                 .map_or_else(Reading::default, |last| between(&last, &now))
@@ -99,6 +110,8 @@ fn between(last: &Totals, now: &Totals) -> Reading {
         memory: None,
         down,
         up,
+        cpu_temp: None,
+        gpu_temp: None,
     }
 }
 

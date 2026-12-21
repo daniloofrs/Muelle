@@ -515,5 +515,7 @@
   "forkAboutTitle": "이 빌드 정보",
   "updateSourceFork": "포크 (daniloofrs)",
   "menuBarIslandAntigravityNotices": "Antigravity notices",
-  "menuBarIslandAntigravityNoticesHint": "Shows a notice in the menu bar when Antigravity finishes, hits an error, or needs your answer, only while you are in another app, with a button to open it. Turning this on adds Muelle's hook to ~/.gemini/config/hooks.json (a backup is kept); turning it off removes it."
+  "menuBarIslandAntigravityNoticesHint": "Shows a notice in the menu bar when Antigravity finishes, hits an error, or needs your answer, only while you are in another app, with a button to open it. Turning this on adds Muelle's hook to ~/.gemini/config/hooks.json (a backup is kept); turning it off removes it.",
+  "menuBarSystemMonitorTemps": "Show temperatures (CPU/GPU)",
+  "menuBarSystemMonitorTempsHint": "Native NVIDIA GPU via NVML without admin rights. CPU temperature appears automatically when LibreHardwareMonitor, OpenHardwareMonitor, or ACPI is available."
 }

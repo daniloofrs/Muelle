@@ -319,6 +319,8 @@ pub struct Config {
     /// default: off, nothing is sampled; on, every 2 s only while the bar
     /// is on screen.
     pub menu_bar_system_monitor: bool,
+    /// Show CPU/GPU temperatures alongside the system monitor when available.
+    pub menu_bar_system_monitor_temps: bool,
     /// A circle before the name of the app in front.
     pub menu_bar_circle: bool,
     /// Pressing the circle opens a menu like macOS's Apple menu: settings,
@@ -769,6 +771,7 @@ impl Default for Config {
             menu_bar_island_hover_expand: false,
             menu_bar_notifications: false,
             menu_bar_system_monitor: false,
+            menu_bar_system_monitor_temps: true,
             menu_bar_all_displays: true,
             menu_bar_dim_inactive: false,
             menu_bar_window_tint: false,

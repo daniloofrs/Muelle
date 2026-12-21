@@ -465,23 +465,49 @@ impl MenuBar {
                 .push((name_left - px(6.0), left_end + px(6.0), Action::ActiveApp));
         }
 
-        if let Some(lines) = &look.monitor {
-            let brushes = lines
-                .iter()
-                .map(|line| gfx.text_brush_sized(line, scale, MONITOR_FONT, false, ink))
-                .collect::<Result<Vec<_>>>()?;
-            if self.monitor_widths.0 != scale {
-                self.monitor_widths = (scale, [0.0; 2]);
+        if let Some(columns) = &look.monitor {
+            let mut brushed_columns: Vec<Vec<Option<LabelBrush>>> =
+                Vec::with_capacity(columns.len());
+            for pair in columns {
+                let mut col = Vec::with_capacity(2);
+                for line in pair {
+                    if line.is_empty() {
+                        col.push(None);
+                    } else {
+                        col.push(Some(gfx.text_brush_sized(
+                            line,
+                            scale,
+                            MONITOR_FONT,
+                            false,
+                            ink,
+                        )?));
+                    }
+                }
+                brushed_columns.push(col);
             }
-            for (column, pair) in brushes.chunks(2).enumerate() {
-                let widest = pair.iter().map(|brush| brush.width).fold(0.0, f32::max);
+            if self.monitor_widths.0 != scale {
+                self.monitor_widths = (scale, [0.0; 3]);
+            }
+            for (column, pair) in brushed_columns.iter().enumerate() {
+                if column >= self.monitor_widths.1.len() {
+                    break;
+                }
+                let widest = pair
+                    .iter()
+                    .flatten()
+                    .map(|brush| brush.width)
+                    .fold(0.0, f32::max);
                 self.monitor_widths.1[column] = self.monitor_widths.1[column].max(widest);
             }
             let widths = self.monitor_widths.1;
             let zone_left = left_end + px(ITEM_GAP);
             let mut left = zone_left;
-            for column in 0..2 {
-                for (row, brush) in brushes[column * 2..column * 2 + 2].iter().enumerate() {
+            let col_count = brushed_columns.len();
+            for (column, pair) in brushed_columns.iter().enumerate() {
+                for (row, entry) in pair.iter().enumerate() {
+                    let Some(brush) = entry else {
+                        continue;
+                    };
                     let top = if row == 0 {
                         height / 2.0 - brush.height + px(MONITOR_TUCK)
                     } else {
@@ -500,8 +526,8 @@ impl MenuBar {
                     visual.SetBrush(&brush.brush)?;
                     layers.InsertAtTop(&visual)?;
                 }
-                left += widths[column];
-                if column == 0 {
+                left += widths.get(column).copied().unwrap_or(0.0);
+                if column + 1 < col_count {
                     left += px(MONITOR_COLUMN_GAP);
                 }
             }

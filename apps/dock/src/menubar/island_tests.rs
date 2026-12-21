@@ -587,11 +587,9 @@ fn native_system_monitor_sits_beside_the_app_name_and_samples_only_while_shown()
     )?;
     let app_name_end = SIDE_MARGIN + title.width;
     let lines = |cpu: &str, down: &str| {
-        [
-            format!("CPU {cpu}"),
-            "RAM 48%".to_owned(),
-            "↑ 12 KB/s".to_owned(),
-            format!("↓ {down}"),
+        vec![
+            [format!("CPU {cpu}"), "RAM 48%".to_owned()],
+            ["↑ 12 KB/s".to_owned(), format!("↓ {down}")],
         ]
     };
     let zone = |bar: &MenuBar| {

@@ -194,18 +194,8 @@ impl MenuBar {
             )?;
             left += side + px(8.0);
         }
-        let title = gfx.text_brush_sized(
-            match notice.kind {
-                Kind::Permission => text.claude_permission,
-                Kind::Question => text.claude_question,
-                Kind::Done => text.claude_done,
-                Kind::Error => text.antigravity_error,
-            },
-            scale,
-            13.0,
-            true,
-            ink,
-        )?;
+        let label_text = notice_title(notice.source, notice.kind, text);
+        let title = gfx.text_brush_sized(&label_text, scale, 13.0, true, ink)?;
         add_visual(
             c,
             layers,
@@ -268,5 +258,34 @@ impl MenuBar {
             IslandAction::Notice(NoticeButton::Open),
         ));
         Ok(())
+    }
+}
+
+fn notice_title(source: Source, kind: Kind, text: &strings::Strings) -> std::borrow::Cow<'_, str> {
+    let raw = match kind {
+        Kind::Permission => text.claude_permission,
+        Kind::Question => text.claude_question,
+        Kind::Done => text.claude_done,
+        Kind::Error => text.antigravity_error,
+    };
+    if matches!(source, Source::Antigravity) && raw.contains("Claude") {
+        std::borrow::Cow::Owned(raw.replace("Claude", "Antigravity"))
+    } else {
+        std::borrow::Cow::Borrowed(raw)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn antigravity_notices_replace_claude_brand_in_title() {
+        let text = strings::text();
+        let done = notice_title(Source::Antigravity, Kind::Done, text);
+        assert!(!done.contains("Claude"));
+        assert!(done.contains("Antigravity"));
+        let claude_done = notice_title(Source::Claude, Kind::Done, text);
+        assert_eq!(claude_done.as_ref(), text.claude_done);
     }
 }

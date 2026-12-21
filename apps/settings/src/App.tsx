@@ -1226,6 +1226,13 @@ export function App() {
                     onChange={(menuBarDimInactive) => update({ menuBarDimInactive })}
                   />
                 </SubRow>
+                <SubRow label={t.menuBarSystemMonitorTemps} hint={t.menuBarSystemMonitorTempsHint} open={config.menuBar && (config.menuBarSystemMonitor ?? false)}>
+                  <Toggle
+                    label={t.menuBarSystemMonitorTemps}
+                    checked={config.menuBarSystemMonitorTemps ?? true}
+                    onChange={(menuBarSystemMonitorTemps) => update({ menuBarSystemMonitorTemps })}
+                  />
+                </SubRow>
                 <SubRow
                   label={t.menuBarLocalMusic}
                   hint={t.menuBarLocalMusicHint}

@@ -306,6 +306,8 @@ pub struct MenuBarWidgets {
     pub custom_notifications: bool,
     /// CPU, memory and network speed (`Config::menu_bar_system_monitor`).
     pub system_monitor: bool,
+    /// CPU and GPU temperatures (`Config::menu_bar_system_monitor_temps`).
+    pub system_monitor_temps: bool,
     /// A circle before the app's name (`Config::menu_bar_circle`).
     pub circle: bool,
     /// The circle opens a menu (`Config::menu_bar_circle_menu`).
@@ -356,6 +358,7 @@ impl Default for MenuBarWidgets {
             notifications: false,
             custom_notifications: true,
             system_monitor: false,
+            system_monitor_temps: true,
             circle: true,
             circle_menu: true,
             icon: MenuBarIcon::Ring,
@@ -402,8 +405,8 @@ struct Status {
 struct Look {
     tray: tray::Snapshot,
     accessories: [Option<AccessoryReading>; 3],
-    /// The system monitor's lines (see `MenuBar::monitor_lines`) while on.
-    monitor: Option<[String; 4]>,
+    /// The system monitor's columns (see `MenuBar::monitor_lines`) while on.
+    monitor: Option<Vec<[String; 2]>>,
     language: Language,
     screen: RECT,
     scale: f32,
@@ -982,10 +985,12 @@ pub struct MenuBar {
     accessory_retry_at: Instant,
     /// The system monitor's counters, only while it samples (issue #64).
     monitor: Option<muelle_shell::monitor::Sampler>,
+    /// CPU/GPU temperature provider, active only while monitor + temps are on.
+    thermals: Option<muelle_shell::thermals::Thermals>,
     monitor_reading: muelle_shell::monitor::Reading,
     /// Widest each monitor column has been at this scale: digits changing
     /// width must not shift the rest of the bar every two seconds.
-    monitor_widths: (f32, [f32; 2]),
+    monitor_widths: (f32, [f32; 3]),
     hwnd: HWND,
     _target: DesktopWindowTarget,
     /// Stable parent: content refreshes must not restart reveal animations.

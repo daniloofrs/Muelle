@@ -408,6 +408,7 @@ impl App {
             notifications: self.config.menu_bar_notifications,
             custom_notifications: self.config.menu_bar_custom_notifications,
             system_monitor: self.config.menu_bar_system_monitor,
+            system_monitor_temps: self.config.menu_bar_system_monitor_temps,
             circle: self.config.menu_bar_circle,
             circle_menu: self.config.menu_bar_circle_menu,
             icon: self.config.menu_bar_icon,
