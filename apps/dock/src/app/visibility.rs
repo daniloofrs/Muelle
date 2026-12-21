@@ -704,6 +704,7 @@ impl App {
         // another display.
         let bar_display_fullscreen = bar_fullscreen;
         self.sync_desktop_corner_state(monitor, !bar_display_fullscreen);
+        self.sync_screen_corners();
         let mut mirror_fullscreen = self.update_dock_mirrors_fullscreen()?;
         let fullscreen = self.dock_monitor().map_or(bar_fullscreen, |dock| {
             if dock.screen == monitor.screen {
@@ -845,6 +846,38 @@ impl App {
         let fullscreen = tracker::foreground_is_fullscreen(monitor.screen)
             || tracker::display_is_fullscreen(monitor.screen);
         self.sync_desktop_corner_state(monitor, !fullscreen);
+    }
+
+    pub(super) fn sync_screen_corners(&mut self) {
+        if !self.config.screen_corners_enabled {
+            self.screen_corners.clear();
+            return;
+        }
+        let monitors: Vec<Monitor> = if self.config.screen_corners_all_monitors {
+            muelle_shell::system::monitors()
+        } else {
+            primary_monitor().into_iter().collect()
+        };
+        let specs: Vec<crate::screen_corners::DisplayCornerSpec> = monitors
+            .into_iter()
+            .map(|monitor| {
+                let fullscreen = tracker::foreground_is_fullscreen(monitor.screen)
+                    || tracker::display_is_fullscreen(monitor.screen);
+                crate::screen_corners::DisplayCornerSpec {
+                    screen: monitor.screen,
+                    scale: crate::screen_corners::F32Bits::new(monitor.scale),
+                    visible: !fullscreen,
+                }
+            })
+            .collect();
+        if let Err(error) = self.screen_corners.sync(
+            true,
+            self.config.screen_corners_style,
+            self.config.screen_corners_radius,
+            &specs,
+        ) {
+            muelle_shell::log::line(&format!("cantos arredondados da tela: {error:#}"));
+        }
     }
 
     pub(super) fn sync_desktop_corner_state(&mut self, monitor: Monitor, visible: bool) {

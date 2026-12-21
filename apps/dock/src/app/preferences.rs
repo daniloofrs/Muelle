@@ -516,6 +516,7 @@ impl App {
         self.sync_volume_osd_hook();
         self.sync_notifications_setting();
         self.sync_desktop_widgets_setting();
+        self.sync_screen_corners();
     }
 
     /// Installs or tears down the low-level hardware volume key hook according to

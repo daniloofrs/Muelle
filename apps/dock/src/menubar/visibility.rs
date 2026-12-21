@@ -863,6 +863,9 @@ impl MenuBar {
                 )?;
                 self.placed_window = Some((target_rect, true));
             }
+            if on_screen {
+                crate::screen_corners::raise_visible();
+            }
             if on_screen && (self.auto_hide || self.panel.is_some()) {
                 // TrackMouseEvent may report a leave immediately after showing
                 // a window. Check real geometry while revealed, including if
@@ -926,6 +929,7 @@ impl MenuBar {
             )?;
         }
         self.placed_window = Some((target_rect, true));
+        crate::screen_corners::raise_visible();
         Ok(())
     }
 

@@ -38,6 +38,7 @@ import {
   type DesktopWidgetPlacement,
   type DesktopWidgetSize,
   type DesktopWidgetStyle,
+  type ScreenCornerStyle,
   menuIconPreview,
   pickMenuIcon,
   checkUpdate,
@@ -795,6 +796,42 @@ export function App() {
                 wallpaperRevision.current += 1;
                 setWallpaper(image);
               }} />
+              <Card title={t.screenCornersTitle}>
+                <Row icon={<SettingIcon name="windows" />} label={t.screenCornersEnabled} hint={t.screenCornersHint}>
+                  <Toggle
+                    label={t.screenCornersEnabled}
+                    checked={config.screenCornersEnabled ?? false}
+                    onChange={(screenCornersEnabled) => update({ screenCornersEnabled })}
+                  />
+                </Row>
+                <SubRow open={config.screenCornersEnabled ?? false} label={t.screenCornersStyle}>
+                  <Select<ScreenCornerStyle>
+                    label={t.screenCornersStyle}
+                    value={config.screenCornersStyle ?? "squircle"}
+                    options={[
+                      { value: "squircle", label: t.screenCornersStyleSquircle },
+                      { value: "circle", label: t.screenCornersStyleCircle },
+                    ]}
+                    onChange={(screenCornersStyle) => update({ screenCornersStyle })}
+                  />
+                </SubRow>
+                <SubRow open={config.screenCornersEnabled ?? false} label={t.screenCornersRadius}>
+                  <Slider
+                    label={t.screenCornersRadius}
+                    value={config.screenCornersRadius ?? 16}
+                    min={8}
+                    max={48}
+                    onChange={(screenCornersRadius) => update({ screenCornersRadius })}
+                  />
+                </SubRow>
+                <SubRow open={config.screenCornersEnabled ?? false} label={t.screenCornersAllMonitors}>
+                  <Toggle
+                    label={t.screenCornersAllMonitors}
+                    checked={config.screenCornersAllMonitors ?? true}
+                    onChange={(screenCornersAllMonitors) => update({ screenCornersAllMonitors })}
+                  />
+                </SubRow>
+              </Card>
             </>
           ) : section === "dock" ? (
             <>

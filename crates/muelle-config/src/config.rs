@@ -60,6 +60,18 @@ pub enum UpdateSource {
     Fork,
 }
 
+/// Curve shape for optional rounded screen corners.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ScreenCornerStyle {
+    #[default]
+    Squircle,
+    Circle,
+}
+
+/// Allowed logical radius range (in pixels at 96 DPI) for rounded screen corners.
+pub const SCREEN_CORNERS_RADIUS_RANGE: (u32, u32) = (8, 48);
+
 /// Screen corner where custom macOS-style notification banners appear.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -346,6 +358,14 @@ pub struct Config {
     /// An always visible bar takes the colour of the maximized window under
     /// it, keeping the blur. Off by default.
     pub menu_bar_window_tint: bool,
+    /// Draw rounded black corners over display edges (opt-in, Windhawk/macOS style).
+    pub screen_corners_enabled: bool,
+    /// Curve shape for rounded screen corners (`squircle` or `circle`).
+    pub screen_corners_style: ScreenCornerStyle,
+    /// Logical corner radius at 96 DPI (`8..=48`).
+    pub screen_corners_radius: u32,
+    /// Apply rounded screen corners to every display (`true`) or primary only (`false`).
+    pub screen_corners_all_monitors: bool,
     /// Tints the menu bar glass with the playing track's album cover. On by default.
     pub menu_bar_music_tint: bool,
     /// The island with music and AI usage in the menu bar. On by default.
@@ -562,6 +582,9 @@ impl Config {
         self.dock_window_gap = self
             .dock_window_gap
             .clamp(DOCK_WINDOW_GAP_RANGE.0, DOCK_WINDOW_GAP_RANGE.1);
+        self.screen_corners_radius = self
+            .screen_corners_radius
+            .clamp(SCREEN_CORNERS_RADIUS_RANGE.0, SCREEN_CORNERS_RADIUS_RANGE.1);
         self.dock_monitor = self.dock_monitor.filter(|id| {
             !id.trim().is_empty() && id.len() <= 512 && !id.chars().any(char::is_control)
         });
@@ -782,6 +805,10 @@ impl Default for Config {
             menu_bar_dim_inactive: false,
             menu_bar_window_tint: false,
             menu_bar_music_tint: true,
+            screen_corners_enabled: false,
+            screen_corners_style: ScreenCornerStyle::Squircle,
+            screen_corners_radius: 16,
+            screen_corners_all_monitors: true,
             menu_bar_island: true,
             menu_bar_island_position: IslandPosition::Auto,
             menu_bar_usage_separate: false,

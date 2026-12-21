@@ -82,6 +82,7 @@ export type NotificationMonitor = "focused" | "primary";
 export type DesktopWidgetKind = "clock" | "calendar" | "weather" | "battery" | "system" | "media";
 export type DesktopWidgetSize = "small" | "medium";
 export type DesktopWidgetStyle = "auto" | "color";
+export type ScreenCornerStyle = "squircle" | "circle";
 export interface DesktopWidgetPlacement {
   id: string;
   kind: DesktopWidgetKind;
@@ -248,6 +249,14 @@ export interface Config {
   menuBarDimInactive?: boolean;
   /** An always visible bar takes the maximized window's colour. */
   menuBarWindowTint?: boolean;
+  /** Draw rounded black corners over display edges (opt-in). */
+  screenCornersEnabled?: boolean;
+  /** Curve style for rounded screen corners. */
+  screenCornersStyle?: ScreenCornerStyle;
+  /** Logical radius in pixels at 96 DPI (8..=48). */
+  screenCornersRadius?: number;
+  /** Apply rounded screen corners to all connected monitors (true) or primary only (false). */
+  screenCornersAllMonitors?: boolean;
   /** Tints the menu bar glass with the playing track's album cover. */
   menuBarMusicTint?: boolean;
   /** Replace Windows' stock hardware volume flyout with a Liquid Glass OSD. */

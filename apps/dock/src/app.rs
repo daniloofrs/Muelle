@@ -967,6 +967,8 @@ pub(crate) struct App {
     dock_mirrors: Vec<mirrors::DockMirror>,
     /// Bottom-right corner hit target that toggles Show Desktop (issue #211).
     desktop_corner: Option<crate::desktop_corner::DesktopCorner>,
+    /// Optional rounded display corner overlays (opt-in).
+    screen_corners: crate::screen_corners::ScreenCorners,
     edge_watch: Option<EdgeWatch>,
     /// The display a hiding dock was last brought to by resting the pointer
     /// on its edge, as its screen rectangle. Forgotten when the displays

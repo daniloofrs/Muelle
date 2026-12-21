@@ -376,6 +376,7 @@ pub fn run() -> Result<()> {
             widget_sys_sampler: muelle_shell::monitor::Sampler::default(),
             dock_mirrors: Vec::new(),
             desktop_corner: None,
+            screen_corners: crate::screen_corners::ScreenCorners::default(),
             edge_watch: None,
             dock_display,
             display_ids: Vec::new(),
@@ -555,6 +556,7 @@ pub fn run() -> Result<()> {
         let phase = Instant::now();
         app.sync_desktop_corner();
         log_slow_startup("sync_desktop_corner", phase);
+        app.sync_screen_corners();
         // The day's greeting, or a new version's celebration; and again
         // after an unlock (see `on_session_change`).
         app.arm_welcome();

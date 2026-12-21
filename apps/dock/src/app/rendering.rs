@@ -755,6 +755,7 @@ impl App {
         )
         .is_ok()
         {
+            self.screen_corners.raise_all();
             return Ok(());
         }
         place(self.visual, &stage.window_zone, visible)?;
@@ -763,6 +764,7 @@ impl App {
         if let Some(corner) = &self.desktop_corner {
             corner.raise();
         }
+        self.screen_corners.raise_all();
         Ok(())
     }
 
