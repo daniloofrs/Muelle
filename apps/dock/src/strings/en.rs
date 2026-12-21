@@ -30,6 +30,7 @@ pub(super) const TEXT: Strings = Strings {
     sound_input: "Input",
     sound_apps: "Apps",
     sound_settings: "Sound settings…",
+    volume_mixer: "Volume mixer…",
     power_mode: "Power mode",
     power_modes: ["Best power efficiency", "Balanced", "Best performance"],
     battery_saver: "Battery saver",

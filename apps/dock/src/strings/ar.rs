@@ -88,6 +88,7 @@ pub(super) const TEXT: Strings = Strings {
     sound_input: "الإدخال",
     sound_apps: "التطبيقات",
     sound_settings: "إعدادات الصوت…",
+    volume_mixer: "خالط مستوى الصوت…",
     power_mode: "وضع الطاقة",
     power_modes: ["أفضل كفاءة للطاقة", "متوازن", "أفضل أداء"],
     battery_saver: "توفير البطارية",

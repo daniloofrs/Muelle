@@ -56,7 +56,7 @@ use std::{
 };
 
 use anyhow::Result;
-use muelle_config::{Config, DockDensity};
+use muelle_config::{Config, DockDensity, ExplorerIcon, StartIcon};
 use muelle_core::{
     attention::Attention,
     frame::{DockEdge, Frame as DockFrame},
@@ -721,6 +721,8 @@ struct StageKey {
     weather_compact: bool,
     /// Every icon on a tile, with the colors chosen by hand (#195).
     tiles: Option<IconTiles>,
+    explorer_icon: ExplorerIcon,
+    start_icon: StartIcon,
     entries: Vec<Entry>,
 }
 
@@ -862,6 +864,12 @@ pub(crate) struct App {
     taskbar_attempts: u8,
     /// When a taskbar showing on screen last made the dock hide it again.
     taskbar_repaired: Option<Instant>,
+    /// Whether the dock may reserve its strip: once the Windows taskbar has
+    /// left the edge, or the dock stopped waiting for it. Reserved beside a
+    /// taskbar still showing, the two strips stacked and the work area lost
+    /// a row of desktop icons for a moment, which Windows moved away, some
+    /// onto another display, at every start and update (#292).
+    edge_free: bool,
     fullscreen: bool,
     smart_hidden: bool,
     /// Until when a hidden dock stays out to show an app asking for
@@ -1019,6 +1027,48 @@ pub(crate) struct App {
     /// 0 = resting, 1 = full magnification.
     amount: Spring,
     last_frame: Instant,
+}
+
+#[cfg(test)]
+mod stage_key_tests {
+    use super::*;
+
+    fn key(explorer_icon: ExplorerIcon, start_icon: StartIcon) -> StageKey {
+        StageKey {
+            edge_gap: 8,
+            window_gap: 8,
+            screen: RECT::default(),
+            edge: DockEdge::Bottom,
+            top_inset: 0,
+            scale: 1.0,
+            look: crate::appearance::resolve(muelle_config::Appearance::Dark, false, false),
+            bin_full: false,
+            auto_hide: false,
+            smart_hide: false,
+            icon_size: 48,
+            density: DockDensity::Normal,
+            max_scale: 1.0,
+            indicators: true,
+            widgets: Vec::new(),
+            weather_compact: false,
+            tiles: None,
+            explorer_icon,
+            start_icon,
+            entries: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn icon_choices_are_part_of_the_dock_scene_key() {
+        assert!(
+            key(ExplorerIcon::Native, StartIcon::Logo)
+                != key(ExplorerIcon::Finder, StartIcon::Logo)
+        );
+        assert!(
+            key(ExplorerIcon::Native, StartIcon::Logo)
+                != key(ExplorerIcon::Native, StartIcon::Tile)
+        );
+    }
 }
 
 thread_local! {

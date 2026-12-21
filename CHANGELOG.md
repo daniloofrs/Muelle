@@ -6,20 +6,69 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
-## [Unreleased]
+## [0.1.47]
 
 ### English
 
 - Turkish is now available in Settings, the Dock, the menu bar, search and
   weather. Automatic selects it when Windows is in Turkish.
 
+- Typing in Start opened on a second display no longer jumps to the primary
+  one: the search results stay on Start's display.
+
+- The menu bar's hidden icons arrow opens them on the first click again.
+  Muelle could not find Windows' own arrow and fell back to keyboard
+  shortcuts, which often did nothing the first time (#291).
+
+- Desktop icons no longer move to another display when Muelle starts or
+  updates. The dock reserved its space while the Windows taskbar still held
+  the bottom edge, and Windows moved the icons that no longer fit (#292).
+
+- Start opened from the dock rests just above the dock, as with the Windows
+  key, instead of above the magnified icon at the top of the screen (#293).
+
+- With intelligent hiding, clicking the desktop no longer brings a Dock out
+  over a maximized window on its display. With nothing in front, each Dock
+  stays hidden while a window on screen reaches into it (#295).
+
+- The menu bar speaker's right-click menu opens Windows' volume mixer, next
+  to its sound devices and settings (#296).
+
 ### Español
 
 - El turco ya está disponible en Ajustes, el Dock, la barra superior, la
   búsqueda y el clima. Automático lo elige cuando Windows está en turco.
+
+- Escribir en Inicio abierto en una segunda pantalla ya no salta a la
+  principal: los resultados de búsqueda se quedan en la pantalla de Inicio.
+
+- La flecha de iconos ocultos de la barra superior vuelve a abrirlos al
+  primer clic. Muelle no encontraba la flecha de Windows y recurría a atajos
+  de teclado, que a menudo no hacían nada la primera vez (#291).
+
+- Los iconos del escritorio ya no se pasan a otra pantalla al iniciar o
+  actualizar Muelle. El Dock reservaba su espacio mientras la barra de
+  Windows aún ocupaba el borde inferior, y Windows movía los iconos que ya no
+  cabían (#292).
+
+- Inicio abierto desde el Dock queda justo encima del Dock, como con la
+  tecla Windows, y no sobre el icono ampliado pegado al borde superior (#293).
+
+- Con la ocultación inteligente, hacer clic en el escritorio ya no saca un
+  Dock encima de una ventana maximizada de su pantalla. Sin nada delante,
+  cada Dock sigue oculto mientras una ventana en pantalla lo alcance (#295).
+
+- El menú del clic derecho en el altavoz de la barra superior abre el
+  mezclador de volumen de Windows, junto a sus dispositivos y su
+  configuración (#296).
+
 ## [0.1.46]
 
 ### English
+
+- Settings → Dock can show File Explorer with macOS's Finder icon, and Start
+  as the Windows logo alone, in light greys and with no tile. Windows' own
+  pictures stay the default.
 
 - The dock starts much sooner after signing in to Windows. Checking that
   pinned Store apps are still installed asked the Windows shell, which can
@@ -32,6 +81,10 @@ copia la sección de la versión que se publica a la release de GitHub.
   FAQ remains available from the Apps launchpad.
 
 ### Español
+
+- En Ajustes → Dock se puede mostrar el Explorador de archivos con el icono
+  del Finder de macOS, e Inicio como el logo de Windows solo, en grises
+  claros y sin fondo. Por defecto siguen los iconos de Windows.
 
 - El dock aparece mucho antes al iniciar sesión en Windows. Comprobar que
   las apps de la Store fijadas siguen instaladas preguntaba al shell de
