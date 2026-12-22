@@ -54,6 +54,7 @@ pub(super) const TEXT: Strings = Strings {
     empty_bin: "&خالی‌کردن سطل بازیافت",
     turn_hiding_on: "&روشن‌کردن پنهان‌سازی",
     turn_hiding_off: "&خاموش‌کردن پنهان‌سازی",
+    restart_dock: "راه‌اندازی مجدد Muelle",
     quit_dock: "خروج از &Muelle",
     start: "شروع",
     remove: "حذف",

@@ -60,7 +60,7 @@ use super::{
     APP, APPBAR_CALLBACK, ASSETS_READY, App, BIN_CHANGED, CLOAK_HOOK, CONFIG_CHANGED, DROP_WINDOW,
     FOREGROUND_HOOK, GUARD_READY_WAIT, HOVER_OMEGA, LAST_FRONT, LAUNCH_BOUNCE_LIMIT, LOCATION_HOOK,
     MAIN_WINDOW, MAX_SNAPSHOTS, MENU_BAR_START, MINIMIZE_HOOK, MOVESIZE_HOOK, Outside,
-    PINS_CHANGED, PreviewOrder, SHELL_HOOK, SHOW_HOOK, SYNC_DELAY_MS, SYNC_TIMER, TASKBAR_CREATED,
+    PINS_CHANGED, PINS_TIMER, PreviewOrder, SHELL_HOOK, SHOW_HOOK, SYNC_DELAY_MS, SYNC_TIMER, TASKBAR_CREATED,
     TASKBAR_DELAY_MS, TASKBAR_MAX_ATTEMPTS, TASKBAR_PREFS_CHANGED, TASKBAR_TAKEN, TASKBAR_TIMER,
     UPDATE_AFTER_START, UPDATE_EVERY, UPDATE_RETRY, UPDATE_TIMER, VISUAL_WINDOW_CLASS,
     WINDOW_CLASS,
@@ -430,13 +430,10 @@ pub fn run() -> Result<()> {
             save_settings(&app.roster, &app.config);
         }
         log_slow_startup("prune_missing_apps", phase);
-        // Pins and unpins made on the Windows taskbar while Muelle was closed.
-        // Already pruned just above: resolving every pin again is slow at sign-in.
-        let phase = Instant::now();
-        if let Err(error) = app.apply_taskbar_pins(false) {
-            eprintln!("muelle: apps fijadas de la barra de Windows: {error:#}");
-        }
-        log_slow_startup("apply_taskbar_pins", phase);
+        // Defer Windows taskbar pin reconciliation until after the first frame:
+        // resolving every `.lnk` via COM can block for 20+ s during cold boot,
+        // while `config.json` already holds the last known pins.
+        let _ = SetTimer(Some(input), PINS_TIMER, 2_000, None);
         muelle_shell::log::line("inicio: composición inicial del Dock");
         app.sync().context("inicio: componer el Dock")?;
         // `sync` recomposes only when the list changes; run it unconditionally at startup.
@@ -456,7 +453,6 @@ pub fn run() -> Result<()> {
             muelle_shell::log::line(&format!("inicio: primer fotograma del Dock: {error:#}"));
             app.start_menu_bar()?;
         }
-        app.sync_desktop_widgets_setting();
 
         // The shell notifies this window when a window is created, closed,
         // activated, or requests attention.
@@ -743,6 +739,7 @@ impl App {
     pub(super) fn start_menu_bar(&mut self) -> Result<()> {
         let started = Instant::now();
         self.apply_menu_bar_setting();
+        self.sync_desktop_widgets_setting();
         self.watch_win_key();
         // A dock that ended without exiting may have left Start's window on
         // another display.

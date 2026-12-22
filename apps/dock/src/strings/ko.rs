@@ -61,6 +61,7 @@ pub(super) const TEXT: Strings = Strings {
     empty_bin: "휴지통 비우기(&E)",
     turn_hiding_on: "자동 숨김 켜기(&O)",
     turn_hiding_off: "자동 숨김 끄기(&O)",
+    restart_dock: "Muelle 다시 시작(&R)",
     quit_dock: "Muelle 종료(&M)",
     start: "시작",
     remove: "제거",

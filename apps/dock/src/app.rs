@@ -353,6 +353,7 @@ const CMD_REVEAL: u32 = 3;
 const CMD_QUIT_APP: u32 = 4;
 const CMD_EMPTY_BIN: u32 = 5;
 const CMD_QUIT_DOCK: u32 = 6;
+const CMD_RESTART_DOCK: u32 = 44;
 const CMD_TOGGLE_HIDING: u32 = 7;
 const CMD_RUN_AS_ADMIN: u32 = 11;
 const CMD_TASK_MANAGER: u32 = 13;
@@ -548,6 +549,7 @@ pub(crate) enum Outside {
         kind: crate::menubar::StatusMenu,
     },
     ActiveAppMenu(active_app_menu::Request),
+    RestartDock,
     QuitDock,
     OpenSettings {
         page: crate::shell_work::SettingsPage,

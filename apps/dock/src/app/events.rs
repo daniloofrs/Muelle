@@ -1,6 +1,6 @@
 //! Win32 callbacks and popup/OLE entry points forwarding into the UI state.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use anyhow::Result;
 use muelle_shell::{launcher, power, power_mode, system, taskbar, tracker};
@@ -57,6 +57,7 @@ static DISPLAYS_CHANGED: AtomicBool = AtomicBool::new(false);
 /// A DWM/theme/session/resume event arrived that may require recreating the
 /// Dock's host-backdrop composition surface once the coalesced refresh runs.
 static BACKDROP_HOST_REBUILD: AtomicBool = AtomicBool::new(false);
+static LAST_HOST_BACKDROP: AtomicU8 = AtomicU8::new(u8::MAX);
 
 fn queue_backdrop_refresh(hwnd: HWND) {
     if hwnd.0.is_null() || BACKDROP_PENDING.swap(true, Ordering::Relaxed) {
@@ -1207,6 +1208,15 @@ pub(super) unsafe extern "system" fn wndproc(
                 unsafe {
                     power::power_setting_changed(l);
                 }
+            }
+            // `power::saver_changed` forwards modern Energy Saver transitions as
+            // `PBT_APMPOWERSTATUSCHANGE` instead of `PBT_POWERSETTINGCHANGE`.
+            // Rebuild the host surface when transparency flips back on so Dock,
+            // Menu Bar and notifications recover Liquid Glass.
+            let host_now = u8::from(system::wants_host_backdrop());
+            let host_prev = LAST_HOST_BACKDROP.swap(host_now, Ordering::Relaxed);
+            if host_now == 1 && host_prev == 0 {
+                BACKDROP_HOST_REBUILD.store(true, Ordering::Relaxed);
             }
             // SAFETY: `hwnd` is our window; scheduling the same timer resets it.
             unsafe { SetTimer(Some(hwnd), REFRESH_TIMER, REFRESH_DELAY_MS, None) };

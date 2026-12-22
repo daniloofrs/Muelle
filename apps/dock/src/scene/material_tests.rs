@@ -290,7 +290,8 @@ fn glass_materials_build_bounded_backdrop_layers_only_when_windows_allows_them()
                         .count();
                     let lens = material == Material::LiquidGlass && backdrop;
                     if lens {
-                        let coating_index = 1 + usize::from(backdrop);
+                        // `Theme::fills_on` builds `[liquid_glass_brush, coating]` when `self.lens`.
+                        let coating_index = 1;
                         let coating =
                             fills[coating_index].cast::<CompositionLinearGradientBrush>()?;
                         assert_eq!(
@@ -341,7 +342,7 @@ fn glass_materials_build_bounded_backdrop_layers_only_when_windows_allows_them()
                         assert_eq!(panel_effects, 1);
                         assert_eq!(panel_backdrops, 0);
                         assert!(tints.is_empty());
-                        assert_eq!(brushes.len(), 1);
+                        assert_eq!(brushes.len(), 3); // liquid_glass + coating + sheen
                     } else {
                         assert_eq!(
                             panel_backdrops,

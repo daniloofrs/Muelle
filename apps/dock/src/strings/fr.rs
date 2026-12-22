@@ -65,6 +65,7 @@ pub(super) const TEXT: Strings = Strings {
     empty_bin: "&Vider la Corbeille",
     turn_hiding_on: "Activer le &masquage automatique",
     turn_hiding_off: "Désactiver le &masquage automatique",
+    restart_dock: "&Redémarrer Muelle",
     quit_dock: "&Quitter Muelle",
     start: "Démarrer",
     remove: "Retirer",

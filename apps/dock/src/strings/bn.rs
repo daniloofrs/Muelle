@@ -11,6 +11,7 @@ pub(super) const TEXT: Strings = Strings {
     empty_bin: "রিসাইকেল বিন খালি করুন",
     turn_hiding_on: "স্বয়ংক্রিয়ভাবে লুকানো চালু করুন",
     turn_hiding_off: "স্বয়ংক্রিয়ভাবে লুকানো বন্ধ করুন",
+    restart_dock: "Muelle পুনরায় চালু করুন",
     quit_dock: "Muelle থেকে প্রস্থান",
     start: "স্টার্ট",
     remove: "সরান",

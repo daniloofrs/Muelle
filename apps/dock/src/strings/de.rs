@@ -45,6 +45,7 @@ pub(super) const TEXT: Strings = Strings {
     empty_bin: "&Papierkorb leeren",
     turn_hiding_on: "Ausblenden &aktivieren",
     turn_hiding_off: "Ausblenden &deaktivieren",
+    restart_dock: "Muelle &neu starten",
     quit_dock: "&Muelle beenden",
     start: "Start",
     remove: "Entfernen",

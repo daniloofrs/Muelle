@@ -32,6 +32,7 @@ pub struct Strings {
     pub empty_bin: &'static str,
     pub turn_hiding_on: &'static str,
     pub turn_hiding_off: &'static str,
+    pub restart_dock: &'static str,
     pub quit_dock: &'static str,
     pub start: &'static str,
     pub remove: &'static str,

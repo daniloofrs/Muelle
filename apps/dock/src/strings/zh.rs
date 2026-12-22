@@ -11,6 +11,7 @@ pub(super) const TEXT: Strings = Strings {
     empty_bin: "清空回收站",
     turn_hiding_on: "开启自动隐藏",
     turn_hiding_off: "关闭自动隐藏",
+    restart_dock: "重启 Muelle",
     quit_dock: "退出 Muelle",
     start: "开始",
     remove: "移除",

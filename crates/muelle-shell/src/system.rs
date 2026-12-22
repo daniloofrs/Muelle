@@ -13,7 +13,7 @@ use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, POINT, RECT, WAIT_OBJECT_0},
         Graphics::{
-            Dwm::{DWMWA_USE_HOSTBACKDROPBRUSH, DwmSetWindowAttribute},
+            Dwm::{DWMWA_USE_HOSTBACKDROPBRUSH, DwmFlush, DwmSetWindowAttribute},
             Gdi::{
                 EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONULL,
                 MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint,
@@ -375,6 +375,9 @@ pub fn reset_host_backdrop(hwnd: isize) -> bool {
             (&raw const disable).cast(),
             size_of::<BOOL>() as u32,
         );
+        // Let DWM observe the disabled state before re-enabling so the toggle
+        // is not coalesced into a stale no-op (or black host sample).
+        let _ = DwmFlush();
         DwmSetWindowAttribute(
             hwnd,
             DWMWA_USE_HOSTBACKDROPBRUSH,

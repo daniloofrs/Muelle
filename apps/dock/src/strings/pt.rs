@@ -11,6 +11,7 @@ pub(super) const TEXT: Strings = Strings {
     empty_bin: "&Esvaziar Lixeira",
     turn_hiding_on: "Ativar &ocultação automática",
     turn_hiding_off: "Desativar &ocultação automática",
+    restart_dock: "&Reiniciar Muelle",
     quit_dock: "&Sair do Muelle",
     start: "Iniciar",
     remove: "Remover",

@@ -57,6 +57,12 @@ impl App {
             self.gfx
                 .reset_window_backdrops(self.visual, &stage.scene.root)?;
         }
+        self.reset_secondary_backdrops()
+    }
+
+    /// Re-arms host backdrops on secondary/in-place windows without toggling
+    /// `DWMWA_USE_HOSTBACKDROPBRUSH` on a freshly recreated Dock visual HWND.
+    fn reset_secondary_backdrops(&mut self) -> Result<()> {
         self.refresh_dock_mirror_backdrops()?;
         if let Some(bar) = &self.menubar {
             bar.reset_backdrops(&self.gfx)?;
@@ -133,7 +139,11 @@ impl App {
             let _ = DestroyWindow(old_visual);
         }
         refreshed?;
-        self.reset_backdrops()
+        // `new_visual` already enabled `DWMWA_USE_HOSTBACKDROPBRUSH` before
+        // `CreateDesktopWindowTarget` and built a fresh Liquid Glass brush in
+        // `self.refresh()`; toggling the attribute off/on and mutating the
+        // effect source immediately afterward can leave DWM sampling black.
+        self.reset_secondary_backdrops()
     }
 
     pub(super) fn schedule_backdrop_recovery(&mut self) {

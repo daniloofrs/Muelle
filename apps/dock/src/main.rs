@@ -3,6 +3,7 @@
 //! Usage:
 //! - `muelle`                     starts or recovers the dock
 //! - `muelle --quit`              closes the running dock
+//! - `muelle --restart <pid>`     waits for `<pid>` to exit, then starts the dock
 //! - `muelle --restore`           restores the Windows taskbar
 //! - `muelle --autostart on|off`  enables or disables startup with Windows
 //! - `muelle --guard <pid>`       internal watchdog process
@@ -108,6 +109,10 @@ fn main() -> Result<()> {
             app::request_quit();
             Ok(())
         }
+        ["--restart", pid] => {
+            wait_for_exit(pid.parse().context("pid no válido")?);
+            run_dock(false)
+        }
         ["--restore"] => {
             app::request_quit();
             if !taskbar::give_back() {
@@ -141,6 +146,21 @@ fn main() -> Result<()> {
             Ok(muelle_search::run(dock.parse().context("pid no válido")?)?)
         }
         _ => bail!("uso: muelle [--quit | --restore | --autostart on|off]"),
+    }
+}
+
+fn wait_for_exit(pid: u32) {
+    use windows::Win32::System::Threading::{
+        OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+    };
+    // SAFETY: We only wait on the handle for up to 10 s and wrap it in `Owned`
+    // so it is always closed. If the process already exited, `OpenProcess` fails
+    // and we proceed immediately.
+    if let Ok(process) = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) } {
+        let process = unsafe { Owned::new(process) };
+        unsafe {
+            let _ = WaitForSingleObject(*process, 10_000);
+        }
     }
 }
 

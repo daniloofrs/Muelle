@@ -57,6 +57,7 @@ pub(super) const TEXT: Strings = Strings {
     empty_bin: "&Vaciar papelera",
     turn_hiding_on: "Activar &ocultación automática",
     turn_hiding_off: "Desactivar &ocultación automática",
+    restart_dock: "&Reiniciar Muelle",
     quit_dock: "Salir de &Muelle",
     start: "Inicio",
     remove: "Quitar",

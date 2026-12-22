@@ -11,6 +11,7 @@ pub(super) const TEXT: Strings = Strings {
     empty_bin: "रीसायकल बिन खाली करें",
     turn_hiding_on: "स्वचालित रूप से छिपाना चालू करें",
     turn_hiding_off: "स्वचालित रूप से छिपाना बंद करें",
+    restart_dock: "Muelle पुनः आरंभ करें",
     quit_dock: "Muelle से बाहर निकलें",
     start: "स्टार्ट",
     remove: "हटाएँ",

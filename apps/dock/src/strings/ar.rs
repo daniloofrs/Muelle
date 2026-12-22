@@ -11,6 +11,7 @@ pub(super) const TEXT: Strings = Strings {
     empty_bin: "إفراغ سلة المحذوفات",
     turn_hiding_on: "تشغيل الإخفاء التلقائي",
     turn_hiding_off: "إيقاف الإخفاء التلقائي",
+    restart_dock: "إعادة تشغيل Muelle",
     quit_dock: "إنهاء Muelle",
     start: "ابدأ",
     remove: "إزالة",

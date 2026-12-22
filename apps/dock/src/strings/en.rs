@@ -52,6 +52,7 @@ pub(super) const TEXT: Strings = Strings {
     empty_bin: "&Empty Recycle Bin",
     turn_hiding_on: "Turn Hiding &On",
     turn_hiding_off: "Turn Hiding &Off",
+    restart_dock: "&Restart Muelle",
     quit_dock: "Quit &Muelle",
     start: "Start",
     remove: "Remove",

@@ -21,7 +21,8 @@ use super::{
     CMD_FOLDER_SORT_ADDED, CMD_FOLDER_SORT_KIND, CMD_FOLDER_SORT_MODIFIED, CMD_FOLDER_SORT_NAME,
     CMD_FOLDER_VIEW_FAN, CMD_FOLDER_VIEW_GRID, CMD_FOLDER_VIEW_LIST, CMD_FORGET_RECENT,
     CMD_HIDE_FIXED, CMD_ICON_COLOR, CMD_JUMP, CMD_OPEN, CMD_PINNED_FOLDER_REMOVE, CMD_QUIT_APP,
-    CMD_QUIT_DOCK, CMD_REMOVE_FOLDER, CMD_REMOVE_SEPARATOR, CMD_REVEAL, CMD_RUN_AS_ADMIN,
+    CMD_QUIT_DOCK, CMD_REMOVE_FOLDER, CMD_REMOVE_SEPARATOR, CMD_RESTART_DOCK, CMD_REVEAL,
+    CMD_RUN_AS_ADMIN,
     CMD_SETTINGS, CMD_START_APPS, CMD_START_COMPUTER_MANAGEMENT, CMD_START_DESKTOP,
     CMD_START_DEVICE_MANAGER, CMD_START_DISK_MANAGEMENT, CMD_START_EVENT_VIEWER,
     CMD_START_MOBILITY, CMD_START_NETWORK, CMD_START_RUN, CMD_START_SHELL, CMD_START_SHELL_ADMIN,
@@ -67,6 +68,7 @@ pub(super) fn run_outside(outside: Outside) {
             copy,
         }),
         Outside::EmptyBin => submit(ShellAction::EmptyBin),
+        Outside::RestartDock => restart_self(),
         Outside::QuitDock => request_quit(),
         Outside::OpenAsAdmin(id) => submit(ShellAction::OpenAsAdmin { id }),
         Outside::UnpinFromTaskbar(id) => submit(ShellAction::Unpin { id }),
@@ -545,6 +547,7 @@ impl App {
                     MenuItem::action(CMD_ADD_FOLDER, text().add_folder_to_dock),
                     MenuItem::action(CMD_SETTINGS, text().settings),
                     MenuItem::Separator,
+                    MenuItem::action(CMD_RESTART_DOCK, text().restart_dock),
                     MenuItem::action(CMD_QUIT_DOCK, text().quit_dock),
                 ];
                 (MenuTarget::Dock, items, anchor)
@@ -805,6 +808,7 @@ impl App {
         } = target
         else {
             return match command {
+                CMD_RESTART_DOCK => Ok(Some(Outside::RestartDock)),
                 CMD_QUIT_DOCK => Ok(Some(Outside::QuitDock)),
                 CMD_TOGGLE_HIDING => self.toggle_hiding().map(|()| None),
                 CMD_TASK_MANAGER => Ok(Some(Outside::Open("taskmgr.exe".into()))),
@@ -1062,6 +1066,30 @@ fn start_command(command: u32, has_terminal: bool) -> Option<Outside> {
         CMD_START_RUN => Some(Outside::OpenRun),
         CMD_START_DESKTOP => Some(Outside::ShowDesktop),
         _ => None,
+    }
+}
+
+fn restart_self() {
+    use std::os::windows::process::CommandExt;
+    use windows::Win32::System::Threading::{
+        CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, DETACHED_PROCESS,
+    };
+
+    let Ok(exe) = std::env::current_exe() else {
+        muelle_shell::log::line("reinicio: no se pudo localizar muelle.exe");
+        return;
+    };
+    let pid = std::process::id().to_string();
+    let base = (DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP).0;
+    let spawn = |flags: u32| {
+        std::process::Command::new(&exe)
+            .args(["--restart", &pid])
+            .creation_flags(flags)
+            .spawn()
+    };
+    match spawn(base | CREATE_BREAKAWAY_FROM_JOB.0).or_else(|_| spawn(base)) {
+        Ok(_) => request_quit(),
+        Err(error) => muelle_shell::log::line(&format!("reinicio: falló al relanzar: {error}")),
     }
 }
 

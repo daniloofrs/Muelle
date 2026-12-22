@@ -65,6 +65,7 @@ pub(super) const TEXT: Strings = Strings {
     empty_bin: "&Очистить корзину",
     turn_hiding_on: "&Включить автоскрытие",
     turn_hiding_off: "&Выключить автоскрытие",
+    restart_dock: "&Перезапустить Muelle",
     quit_dock: "Выйти из &Muelle",
     start: "Пуск",
     remove: "Удалить",

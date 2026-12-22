@@ -1307,7 +1307,7 @@ mod tests {
                         if material == Material::LiquidGlass && glass.has_backdrop() {
                             assert_eq!(effects, 1);
                             assert_eq!(backdrops, 0);
-                            assert_eq!(gradients, 0);
+                            assert_eq!(gradients, 2); // lens_coating + sheen
                             assert!(colors.is_empty());
                         } else {
                             assert_eq!(effects, 0);

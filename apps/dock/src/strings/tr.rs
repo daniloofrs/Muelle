@@ -54,6 +54,7 @@ pub(super) const TEXT: Strings = Strings {
     empty_bin: "Geri Dönüşüm Kutusu’nu &Boşalt",
     turn_hiding_on: "&Gizlemeyi Aç",
     turn_hiding_off: "&Gizlemeyi Kapat",
+    restart_dock: "Muelle’yi &Yeniden Başlat",
     quit_dock: "&Muelle’den Çık",
     start: "Başlat",
     remove: "Kaldır",
