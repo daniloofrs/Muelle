@@ -335,7 +335,76 @@ impl MenuBar {
                     false
                 };
 
-                let text_x = pad + px(10.0);
+                let avatar_side = px(32.0);
+                let has_avatar = if let Some(avatar_path) = notif.avatar_path.as_deref()
+                    && let Some(avatar) = load_toast_thumbnail(avatar_path, avatar_side as u32)
+                    && let Ok(avatar_brush) = gfx.icon_brush(&avatar, avatar_side as u32)
+                {
+                    let avatar_x = pad + px(10.0);
+                    let avatar_y = cy + ((ch - avatar_side) / 2.0).round();
+                    let avatar_radius = if notif.avatar_circle {
+                        avatar_side / 2.0
+                    } else {
+                        px(8.0)
+                    };
+                    let clip_geom: CompositionRoundedRectangleGeometry =
+                        c.CreateRoundedRectangleGeometry()?;
+                    clip_geom.SetSize(Vector2::new(avatar_side, avatar_side))?;
+                    clip_geom.SetCornerRadius(Vector2::new(avatar_radius, avatar_radius))?;
+                    let clip = c.CreateGeometricClipWithGeometry(&clip_geom)?;
+                    let avatar_vis = add_visual(
+                        c,
+                        &scroll_children,
+                        &avatar_brush.cast()?,
+                        avatar_x,
+                        avatar_y,
+                        avatar_side,
+                        avatar_side,
+                    )?;
+                    avatar_vis.SetClip(&clip)?;
+
+                    if let Some(icon) = &app_icon
+                        && let Ok(badge_brush) = gfx.icon_brush(icon, px(12.0) as u32)
+                    {
+                        let badge_side = px(14.0);
+                        let badge_x = avatar_x + avatar_side - badge_side + px(2.0);
+                        let badge_y = avatar_y + avatar_side - badge_side + px(2.0);
+                        let badge_fill = if geometry.light {
+                            rgba(255, 255, 255, 235)
+                        } else {
+                            rgba(28, 30, 36, 235)
+                        };
+                        add_rounded_box(
+                            c,
+                            &scroll_children,
+                            badge_x,
+                            badge_y,
+                            badge_side,
+                            badge_side,
+                            px(4.0),
+                            badge_fill,
+                            Some(geometry.border()),
+                        )?;
+                        add_visual(
+                            c,
+                            &scroll_children,
+                            &badge_brush.cast()?,
+                            badge_x + px(1.0),
+                            badge_y + px(1.0),
+                            badge_side - px(2.0),
+                            badge_side - px(2.0),
+                        )?;
+                    }
+                    true
+                } else {
+                    false
+                };
+
+                let text_x = if has_avatar {
+                    pad + px(10.0) + avatar_side + px(10.0)
+                } else {
+                    pad + px(10.0)
+                };
                 let close_size = px(18.0);
                 let close_x = pad + inner_w - px(8.0) - close_size;
                 let close_y = cy + px(6.0);
@@ -372,7 +441,7 @@ impl MenuBar {
                 let body_max_w = if has_thumb {
                     (pad + inner_w - px(18.0) - thumb_side - text_x).max(px(40.0))
                 } else {
-                    (inner_w - px(20.0)).max(px(40.0))
+                    (pad + inner_w - px(10.0) - text_x).max(px(40.0))
                 };
                 let (line1, line2) = split_body_lines(&notif.body, 36);
                 if !line1.is_empty() {
@@ -471,6 +540,8 @@ mod tests {
             app_id: app.to_owned(),
             title: "Title".to_owned(),
             body: "Body".to_owned(),
+            avatar_path: None,
+            avatar_circle: false,
             image_path: None,
             arrival_unix_secs: 0,
         }

@@ -398,12 +398,63 @@ impl BannerInner {
             border_vis.Shapes()?.Append(&border_shape)?;
             layers.InsertAtTop(&border_vis)?;
 
-            // App icon (36x36)
+            // App icon or contact avatar (36x36) with optional mini app badge.
             let (app_name, app_icon) = self.app_meta(&notif.app_id);
             let icon_side = px(36.0);
             let icon_x = px(14.0);
             let icon_y = y + ((card_h - icon_side) / 2.0).round();
-            if let Some(icon) = app_icon
+            if let Some(avatar_path) = notif.avatar_path.as_deref()
+                && let Some(avatar) = self.thumb(avatar_path)
+                && let Ok(avatar_brush) = self.gfx.icon_brush(&avatar, icon_side as u32)
+            {
+                let avatar_radius = if notif.avatar_circle {
+                    icon_side / 2.0
+                } else {
+                    px(8.0)
+                };
+                let avatar_clip_geom = c.CreateRoundedRectangleGeometry()?;
+                avatar_clip_geom.SetSize(Vector2::new(icon_side, icon_side))?;
+                avatar_clip_geom.SetCornerRadius(Vector2::new(avatar_radius, avatar_radius))?;
+                let avatar_clip = c.CreateGeometricClipWithGeometry(&avatar_clip_geom)?;
+                let avatar_vis = c.CreateSpriteVisual()?;
+                avatar_vis.SetSize(Vector2::new(icon_side, icon_side))?;
+                avatar_vis.SetOffset(Vector3::new(icon_x, icon_y, 0.0))?;
+                avatar_vis.SetClip(&avatar_clip)?;
+                avatar_vis.SetBrush(&avatar_brush)?;
+                layers.InsertAtTop(&avatar_vis)?;
+
+                if let Some(icon) = app_icon
+                    && let Ok(badge_brush) = self.gfx.icon_brush(&icon, px(14.0) as u32)
+                {
+                    let badge_side = px(16.0);
+                    let badge_x = icon_x + icon_side - badge_side + px(2.0);
+                    let badge_y = icon_y + icon_side - badge_side + px(2.0);
+                    let badge_bg_geom = c.CreateRoundedRectangleGeometry()?;
+                    badge_bg_geom.SetSize(Vector2::new(badge_side, badge_side))?;
+                    badge_bg_geom.SetCornerRadius(Vector2::new(px(4.5), px(4.5)))?;
+                    let badge_shape = c.CreateSpriteShapeWithGeometry(&badge_bg_geom)?;
+                    let badge_fill = if self.light {
+                        rgba(255, 255, 255, 235)
+                    } else {
+                        rgba(28, 30, 36, 235)
+                    };
+                    badge_shape.SetFillBrush(&c.CreateColorBrushWithColor(badge_fill)?)?;
+                    badge_shape.SetStrokeBrush(&c.CreateColorBrushWithColor(border_color)?)?;
+                    badge_shape.SetStrokeThickness(1.0)?;
+                    let badge_bg = c.CreateShapeVisual()?;
+                    badge_bg.SetSize(Vector2::new(badge_side, badge_side))?;
+                    badge_bg.SetOffset(Vector3::new(badge_x, badge_y, 0.0))?;
+                    badge_bg.Shapes()?.Append(&badge_shape)?;
+                    layers.InsertAtTop(&badge_bg)?;
+
+                    let inner = badge_side - px(2.0);
+                    let badge_vis = c.CreateSpriteVisual()?;
+                    badge_vis.SetSize(Vector2::new(inner, inner))?;
+                    badge_vis.SetOffset(Vector3::new(badge_x + px(1.0), badge_y + px(1.0), 0.0))?;
+                    badge_vis.SetBrush(&badge_brush)?;
+                    layers.InsertAtTop(&badge_vis)?;
+                }
+            } else if let Some(icon) = app_icon
                 && let Ok(brush) = self.gfx.icon_brush(&icon, icon_side as u32)
             {
                 let vis = c.CreateSpriteVisual()?;

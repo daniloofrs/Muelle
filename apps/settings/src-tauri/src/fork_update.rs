@@ -13,7 +13,7 @@ pub const FORK_RELEASES_PREFIX: &str = "https://github.com/daniloofrs/Muelle/rel
 pub const UPSTREAM_RELEASES_PREFIX: &str = "https://github.com/crafter-station/Muelle/releases/";
 const FORK_DOWNLOAD_PREFIX: &str = "https://github.com/daniloofrs/Muelle/releases/download/";
 const FORK_LATEST_API: &str = "https://api.github.com/repos/daniloofrs/Muelle/releases/latest";
-const DEFAULT_FORK_REVISION: u64 = 4;
+const DEFAULT_FORK_REVISION: u64 = 5;
 
 #[derive(Clone, Debug)]
 pub struct ForkUpdate {

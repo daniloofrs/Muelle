@@ -69,8 +69,20 @@ pub struct ToastNotification {
     pub app_id: String,
     pub title: String,
     pub body: String,
+    pub avatar_path: Option<String>,
+    pub avatar_circle: bool,
     pub image_path: Option<String>,
     pub arrival_unix_secs: i64,
+}
+
+/// Structured fields parsed from a Windows toast XML payload.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParsedToast {
+    pub title: String,
+    pub body: String,
+    pub avatar_path: Option<String>,
+    pub avatar_circle: bool,
+    pub image_path: Option<String>,
 }
 
 /// Converts a Windows FILETIME (100-ns ticks since 1601-01-01) to Unix seconds.
@@ -82,10 +94,10 @@ pub fn filetime_to_unix_secs(filetime: i64) -> i64 {
     (filetime / 10_000_000).saturating_sub(FILETIME_UNIX_EPOCH_SECS)
 }
 
-/// Parses a Windows toast XML payload into `(title, body, optional_image_path)`.
+/// Parses a Windows toast XML payload for `app_id`.
 /// Returns `None` if both title and body are empty.
 #[must_use]
-pub fn parse_toast_payload(xml: &str) -> Option<(String, String, Option<String>)> {
+pub fn parse_toast_payload(xml: &str, app_id: &str) -> Option<ParsedToast> {
     let mut texts = Vec::new();
     let mut rest = xml;
     while let Some(open) = rest.find("<text") {
@@ -115,12 +127,38 @@ pub fn parse_toast_payload(xml: &str) -> Option<(String, String, Option<String>)
 
     let title = texts.remove(0);
     let body = texts.join(" · ");
-    let image_path = extract_toast_image(xml);
-    Some((title, body, image_path))
+    let (avatar_path, avatar_circle, image_path) = extract_toast_images(xml, app_id);
+    Some(ParsedToast {
+        title,
+        body,
+        avatar_path,
+        avatar_circle,
+        image_path,
+    })
 }
 
-fn extract_toast_image(xml: &str) -> Option<String> {
-    let mut fallback = None;
+fn is_chat_app(app_id: &str) -> bool {
+    let lower = app_id.to_ascii_lowercase();
+    [
+        "whatsapp",
+        "telegram",
+        "discord",
+        "signal",
+        "messenger",
+        "teams",
+        "slack",
+        "element",
+        "viber",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
+fn extract_toast_images(xml: &str, app_id: &str) -> (Option<String>, bool, Option<String>) {
+    let mut avatar_path = None;
+    let mut avatar_circle = false;
+    let mut hero = None;
+    let mut inline_fallback = None;
     let mut rest = xml;
     while let Some(open) = rest.find("<image") {
         let after_tag = &rest[open..];
@@ -129,22 +167,27 @@ fn extract_toast_image(xml: &str) -> Option<String> {
         };
         let tag = &after_tag[..gt];
         if let Some(src) = xml_attr(tag, "src") {
-            let normalized = normalize_image_src(&unescape_xml(src));
+            let normalized = normalize_image_src(&unescape_xml(src), app_id);
             if !normalized.is_empty() {
                 let placement = xml_attr(tag, "placement").unwrap_or("");
-                if placement.eq_ignore_ascii_case("appLogoOverride")
-                    || placement.eq_ignore_ascii_case("hero")
-                {
-                    return Some(normalized);
-                }
-                if fallback.is_none() {
-                    fallback = Some(normalized);
+                if placement.eq_ignore_ascii_case("appLogoOverride") {
+                    if avatar_path.is_none() {
+                        let crop = xml_attr(tag, "hint-crop").unwrap_or("");
+                        avatar_circle = crop.eq_ignore_ascii_case("circle") || is_chat_app(app_id);
+                        avatar_path = Some(normalized);
+                    }
+                } else if placement.eq_ignore_ascii_case("hero") {
+                    if hero.is_none() {
+                        hero = Some(normalized);
+                    }
+                } else if inline_fallback.is_none() {
+                    inline_fallback = Some(normalized);
                 }
             }
         }
         rest = &after_tag[gt + 1..];
     }
-    fallback
+    (avatar_path, avatar_circle, hero.or(inline_fallback))
 }
 
 fn xml_attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
@@ -161,8 +204,15 @@ fn xml_attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
     None
 }
 
-fn normalize_image_src(src: &str) -> String {
+fn normalize_image_src(src: &str, app_id: &str) -> String {
     let trimmed = src.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("ms-appdata:///") {
+        let local_app_data = std::env::var_os("LOCALAPPDATA")
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        return resolve_ms_appdata(trimmed, app_id, &local_app_data).unwrap_or_default();
+    }
     let path = if let Some(stripped) = trimmed.strip_prefix("file:///") {
         percent_decode(stripped).replace('/', "\\")
     } else if let Some(stripped) = trimmed.strip_prefix("file://") {
@@ -170,14 +220,53 @@ fn normalize_image_src(src: &str) -> String {
     } else {
         trimmed.to_owned()
     };
-    if path.starts_with("http://")
-        || path.starts_with("https://")
-        || path.starts_with("ms-appx:")
-        || path.starts_with("ms-appdata:")
+    let path_lower = path.to_ascii_lowercase();
+    if path_lower.starts_with("http://")
+        || path_lower.starts_with("https://")
+        || path_lower.starts_with("ms-appx:")
+        || path_lower.starts_with("ms-appdata:")
     {
         return String::new();
     }
     path
+}
+
+fn resolve_ms_appdata(src: &str, app_id: &str, local_app_data: &str) -> Option<String> {
+    if local_app_data.is_empty() {
+        return None;
+    }
+    let pfn = app_id.split('!').next()?;
+    if pfn.is_empty()
+        || !pfn.contains('_')
+        || pfn.contains('/')
+        || pfn.contains('\\')
+        || pfn.contains("..")
+    {
+        return None;
+    }
+    // Strip case-insensitive "ms-appdata:///".
+    let prefix_len = "ms-appdata:///".len();
+    if src.len() <= prefix_len || !src.as_bytes()[..prefix_len].eq_ignore_ascii_case(b"ms-appdata:///")
+    {
+        return None;
+    }
+    let decoded = percent_decode(&src[prefix_len..]).replace('/', "\\");
+    let trimmed = decoded.trim_start_matches('\\');
+    let (bucket, rest) = trimmed.split_once('\\')?;
+    let state_dir = match bucket.to_ascii_lowercase().as_str() {
+        "local" => "LocalState",
+        "roaming" => "RoamingState",
+        "temp" => "TempState",
+        "localcache" => "LocalCache",
+        _ => return None,
+    };
+    if rest.is_empty() || rest.split('\\').any(|seg| seg == ".." || seg.is_empty()) {
+        return None;
+    }
+    Some(format!(
+        "{}\\Packages\\{pfn}\\{state_dir}\\{rest}",
+        local_app_data.trim_end_matches('\\')
+    ))
 }
 
 fn percent_decode(input: &str) -> String {
@@ -940,14 +1029,16 @@ impl Database {
             let payload = db.text(stmt, 2);
             let arrival = filetime_to_unix_secs(db.int64(stmt, 3));
             if !app_id.is_empty()
-                && let Some((title, body, image_path)) = parse_toast_payload(&payload)
+                && let Some(parsed) = parse_toast_payload(&payload, &app_id)
             {
                 items.push(ToastNotification {
                     id,
                     app_id,
-                    title,
-                    body,
-                    image_path,
+                    title: parsed.title,
+                    body: parsed.body,
+                    avatar_path: parsed.avatar_path,
+                    avatar_circle: parsed.avatar_circle,
+                    image_path: parsed.image_path,
                     arrival_unix_secs: arrival,
                 });
             }
@@ -974,14 +1065,68 @@ mod tests {
 
     #[test]
     fn parses_toast_xml_entities_and_image_src() {
-        let xml = r#"<toast><visual><binding template="ToastGeneric"><text>Alice &amp; Bob</text><text>Meeting &lt;3pm&gt;</text><text>Room &quot;B&quot;</text><image placement="appLogoOverride" src="file:///C:/Users/Test%20User/avatar.png"/></binding></visual></toast>"#;
+        let xml = r#"<toast><visual><binding template="ToastGeneric"><text>Alice &amp; Bob</text><text>Meeting &lt;3pm&gt;</text><text>Room &quot;B&quot;</text><image placement="appLogoOverride" src="file:///C:/Users/Test%20User/avatar.png"/><image placement="hero" src="file:///C:/Users/Test%20User/photo.png"/></binding></visual></toast>"#;
         assert_eq!(
-            parse_toast_payload(xml),
-            Some((
-                "Alice & Bob".to_owned(),
-                "Meeting <3pm> · Room \"B\"".to_owned(),
-                Some(r"C:\Users\Test User\avatar.png".to_owned())
-            ))
+            parse_toast_payload(xml, "com.example.App"),
+            Some(ParsedToast {
+                title: "Alice & Bob".to_owned(),
+                body: "Meeting <3pm> · Room \"B\"".to_owned(),
+                avatar_path: Some(r"C:\Users\Test User\avatar.png".to_owned()),
+                avatar_circle: false,
+                image_path: Some(r"C:\Users\Test User\photo.png".to_owned()),
+            })
+        );
+    }
+
+    #[test]
+    fn parses_chat_avatar_circle_and_ms_appdata() {
+        let xml = r#"<toast><visual><binding template="ToastGeneric"><text>Danilo</text><text>Oi!</text><image placement="appLogoOverride" hint-crop="circle" src="ms-appdata:///local/profile%20pics/a.jpg"/></binding></visual></toast>"#;
+        let parsed = parse_toast_payload(xml, "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App");
+        assert!(parsed.is_some());
+        if let Some(parsed) = parsed {
+            assert!(parsed.avatar_circle);
+            assert!(parsed.avatar_path.as_deref().is_some_and(|p| p.ends_with(
+                r"\Packages\5319275A.WhatsAppDesktop_cv1g1gvanyjgm\LocalState\profile pics\a.jpg"
+            )));
+            assert_eq!(parsed.image_path, None);
+        }
+
+        // Chat app forces circular avatar even without hint-crop="circle".
+        let xml_no_crop = r#"<toast><visual><binding template="ToastGeneric"><text>Danilo</text><image placement="appLogoOverride" src="file:///C:/tmp/pic.png"/></binding></visual></toast>"#;
+        let parsed_chat =
+            parse_toast_payload(xml_no_crop, "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App");
+        assert!(parsed_chat.is_some_and(|p| p.avatar_circle));
+    }
+
+    #[test]
+    fn rejects_invalid_ms_appdata_and_remote_urls() {
+        assert_eq!(
+            resolve_ms_appdata(
+                "ms-appdata:///local/../secret.png",
+                "Pkg_abc!App",
+                r"C:\Users\u\AppData\Local"
+            ),
+            None
+        );
+        assert_eq!(
+            resolve_ms_appdata(
+                "ms-appdata:///unknown/a.png",
+                "Pkg_abc!App",
+                r"C:\Users\u\AppData\Local"
+            ),
+            None
+        );
+        assert_eq!(
+            resolve_ms_appdata(
+                "ms-appdata:///temp/avatar.png",
+                "Pkg_abc!App",
+                r"C:\Users\u\AppData\Local"
+            ),
+            Some(r"C:\Users\u\AppData\Local\Packages\Pkg_abc\TempState\avatar.png".to_owned())
+        );
+        assert_eq!(
+            normalize_image_src("https://example.com/a.png", "Pkg_abc!App"),
+            ""
         );
     }
 
@@ -989,7 +1134,8 @@ mod tests {
     fn empty_toast_returns_none() {
         assert_eq!(
             parse_toast_payload(
-                r#"<toast><visual><binding><text>  </text></binding></visual></toast>"#
+                r#"<toast><visual><binding><text>  </text></binding></visual></toast>"#,
+                "App"
             ),
             None
         );
