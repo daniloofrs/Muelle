@@ -59,6 +59,15 @@ static DISPLAYS_CHANGED: AtomicBool = AtomicBool::new(false);
 static BACKDROP_HOST_REBUILD: AtomicBool = AtomicBool::new(false);
 static LAST_HOST_BACKDROP: AtomicU8 = AtomicU8::new(u8::MAX);
 
+/// Recovers every host backdrop, the menu bar's too, on the coalesced
+/// refresh of `hwnd`: after an unlock, and when the dock comes back from the
+/// lock screen, which may have covered the desktop when the bar was made.
+pub(super) fn queue_backdrop_recovery(hwnd: HWND) {
+    BACKDROP_HOST_REBUILD.store(true, Ordering::Relaxed);
+    // SAFETY: `hwnd` is the dock's live window on its owning UI thread.
+    unsafe { SetTimer(Some(hwnd), REFRESH_TIMER, REFRESH_DELAY_MS, None) };
+}
+
 fn queue_backdrop_refresh(hwnd: HWND) {
     if hwnd.0.is_null() || BACKDROP_PENDING.swap(true, Ordering::Relaxed) {
         return;
@@ -1321,7 +1330,6 @@ pub(super) unsafe extern "system" fn wndproc(
             });
         }
         WM_WTSSESSION_CHANGE if w.0 == WTS_SESSION_UNLOCK as usize => {
-            BACKDROP_HOST_REBUILD.store(true, Ordering::Relaxed);
             with_app("desbloqueo", |app| {
                 app.taskbar_attempts = 0;
                 app.companion_locked(false);
@@ -1330,9 +1338,9 @@ pub(super) unsafe extern "system" fn wndproc(
                 app.arm_welcome();
                 Ok(())
             });
+            queue_backdrop_recovery(hwnd);
             // SAFETY: `hwnd` is this live window on its owning UI thread.
             unsafe {
-                SetTimer(Some(hwnd), REFRESH_TIMER, REFRESH_DELAY_MS, None);
                 SetTimer(Some(hwnd), TASKBAR_TIMER, TASKBAR_DELAY_MS, None);
             }
         }

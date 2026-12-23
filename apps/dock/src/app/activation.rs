@@ -42,6 +42,18 @@ fn record_created_window(pending: &mut Vec<isize>, hwnd: isize) {
     pending.push(hwnd);
 }
 
+/// Ends launching bounces at the current hop's landing once their app has a
+/// visible window in the roster.
+fn finish_launching_bounces(bounces: &mut HashMap<String, Bounce>, roster: &Roster, now: Instant) {
+    for (id, bounce) in bounces {
+        if bounce.launching && roster.is_running(id) {
+            let elapsed = now.duration_since(bounce.start).as_secs_f32();
+            let landing = bounce::end_of_hop(elapsed);
+            bounce.until = Some(bounce.until.map_or(landing, |limit| limit.min(landing)));
+        }
+    }
+}
+
 /// Apps that opened their first window from outside the dock (Start menu,
 /// File Explorer, Desktop, Search) in this `HSHELL_WINDOWCREATED` batch.
 ///
@@ -125,10 +137,11 @@ fn fit_slot(rect: Rect, aspect: f32) -> RECT {
     }
 }
 
-/// Picks the display that should host a Genie flight for a window rectangle.
-/// Prefers the window's own display so cross-monitor minimizes and restores
-/// animate on the monitor where the window actually lives instead of failing
-/// an intersection test against another monitor's Dock.
+/// The windows a sync should fold into the Dock: minimized now, not already
+/// minimized or flying, and on screen at the previous sync. A window that
+/// comes back already minimized, as one does on returning to its virtual
+/// desktop (Windows cloaks it while another desktop is shown, so it leaves the
+/// tracked list), was never seen minimizing and must not replay the Genie.
 fn newly_minimized_for_genie(
     minimized_after: &[isize],
     minimized_before: &[isize],
@@ -141,6 +154,10 @@ fn newly_minimized_for_genie(
         .collect()
 }
 
+/// Picks the display that should host a Genie flight for a window rectangle.
+/// Prefers the window's own display so cross-monitor minimizes and restores
+/// animate on the monitor where the window actually lives instead of failing
+/// an intersection test against another monitor's Dock.
 fn resolve_flight_screen(
     window_monitor: Option<RECT>,
     rect_monitor: Option<RECT>,
@@ -299,7 +316,7 @@ impl App {
         if let Some(mirror) = self.dock_mirrors.iter().find(|m| m.screen == screen) {
             return mirror.fullscreen;
         }
-        tracker::screen_has_fullscreen(screen)
+        tracker::foreground_is_fullscreen(screen)
     }
 
     /// Screen rectangle, at rest and with the window's aspect ratio, where a
@@ -1011,12 +1028,7 @@ impl App {
         }
 
         // The launching app has opened a window, so finish its current bounce.
-        for (id, bounce) in &mut self.bounces {
-            if bounce.until.is_none() && self.roster.is_running(id) {
-                let elapsed = now.duration_since(bounce.start).as_secs_f32();
-                bounce.until = Some(bounce::end_of_hop(elapsed));
-            }
-        }
+        finish_launching_bounces(&mut self.bounces, &self.roster, now);
 
         let minimized_before = self.minimized.clone();
         let now_minimized: Vec<isize> = self
@@ -1187,37 +1199,6 @@ impl App {
     }
 }
 
-fn is_desktop_focused(fg: isize) -> bool {
-    use windows::Win32::{
-        Foundation::HWND,
-        System::Threading::GetCurrentProcessId,
-        UI::WindowsAndMessaging::{GetClassNameW, GetWindowThreadProcessId},
-    };
-    if fg == 0 {
-        return true;
-    }
-    let hwnd = HWND(fg as *mut _);
-    let mut pid = 0u32;
-    unsafe {
-        GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        if pid == GetCurrentProcessId() {
-            return true;
-        }
-        let mut buf = [0u16; 64];
-        let len = GetClassNameW(hwnd, &mut buf) as usize;
-        if len > 0 {
-            let class = String::from_utf16_lossy(&buf[..len]);
-            if matches!(
-                class.as_str(),
-                "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
-            ) {
-                return true;
-            }
-        }
-    }
-    false
-}
-
 /// Minimized windows whose live DWM thumbnails belong on the primary Dock's
 /// `visual` window right now: only windows actually present in `entries` when
 /// `show_minimized` is enabled. Filtering out windows from other displays
@@ -1318,10 +1299,12 @@ mod switcher_tests {
 mod external_launch_tests {
     use std::{collections::HashMap, time::Instant};
 
-    use muelle_core::roster::Roster;
+    use muelle_core::{bounce, roster::Roster};
     use muelle_shell::tracker::TrackedWindow;
 
-    use super::{MAX_PENDING_CREATED, newly_launched_apps, record_created_window};
+    use super::{
+        MAX_PENDING_CREATED, finish_launching_bounces, newly_launched_apps, record_created_window,
+    };
     use crate::app::Bounce;
 
     fn win(hwnd: isize, app_id: &str) -> TrackedWindow {
@@ -1347,6 +1330,7 @@ mod external_launch_tests {
             Bounce {
                 start: Instant::now(),
                 until: None,
+                launching: true,
             },
         );
 
@@ -1420,11 +1404,74 @@ mod external_launch_tests {
             Bounce {
                 start: Instant::now(),
                 until: None,
+                launching: true,
             },
         );
         let launched =
             newly_launched_apps(&[1], &[win(1, &default_profile)], &closed_roster, &bounces);
         assert!(launched.is_empty());
+    }
+
+    #[test]
+    fn finish_launching_bounces_stops_early_for_running_launch_only() {
+        let start = Instant::now();
+        let opened_at = start + std::time::Duration::from_millis(100);
+        let explorer = "c:\\windows\\explorer.exe";
+        let tray = "c:\\apps\\tray.exe";
+        let attention = "c:\\apps\\discord.exe";
+        let cold = "c:\\apps\\chrome.exe";
+        let mut roster = Roster::new(
+            vec![explorer.into(), tray.into(), attention.into(), cold.into()],
+            Vec::new(),
+        );
+        roster.sync([explorer, attention, cold]);
+
+        let mut bounces = HashMap::from([
+            // Already-running process (e.g. explorer.exe) with pre-set 2-hop cap
+            // stops at the first landing once its window appears.
+            (
+                explorer.to_owned(),
+                Bounce {
+                    start,
+                    until: Some(2.0 * bounce::HOP_SECONDS),
+                    launching: true,
+                },
+            ),
+            // Already-running tray app with no window keeps its 2-hop cap.
+            (
+                tray.to_owned(),
+                Bounce {
+                    start,
+                    until: Some(2.0 * bounce::HOP_SECONDS),
+                    launching: true,
+                },
+            ),
+            // Attention request keeps its full 3-hop bounce even while running.
+            (
+                attention.to_owned(),
+                Bounce {
+                    start,
+                    until: Some(3.0 * bounce::HOP_SECONDS),
+                    launching: false,
+                },
+            ),
+            // Cold launch stops at the current hop's landing once its window opens.
+            (
+                cold.to_owned(),
+                Bounce {
+                    start,
+                    until: None,
+                    launching: true,
+                },
+            ),
+        ]);
+
+        finish_launching_bounces(&mut bounces, &roster, opened_at);
+
+        assert_eq!(bounces[explorer].until, Some(bounce::HOP_SECONDS));
+        assert_eq!(bounces[tray].until, Some(2.0 * bounce::HOP_SECONDS));
+        assert_eq!(bounces[attention].until, Some(3.0 * bounce::HOP_SECONDS));
+        assert_eq!(bounces[cold].until, Some(bounce::HOP_SECONDS));
     }
 
     #[test]
@@ -1442,6 +1489,37 @@ mod external_launch_tests {
         }
         assert_eq!(pending.len(), MAX_PENDING_CREATED);
     }
+}
+
+fn is_desktop_focused(fg: isize) -> bool {
+    use windows::Win32::{
+        Foundation::HWND,
+        System::Threading::GetCurrentProcessId,
+        UI::WindowsAndMessaging::{GetClassNameW, GetWindowThreadProcessId},
+    };
+    if fg == 0 {
+        return true;
+    }
+    let hwnd = HWND(fg as *mut _);
+    let mut pid = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == GetCurrentProcessId() {
+            return true;
+        }
+        let mut buf = [0u16; 64];
+        let len = GetClassNameW(hwnd, &mut buf) as usize;
+        if len > 0 {
+            let class = String::from_utf16_lossy(&buf[..len]);
+            if matches!(
+                class.as_str(),
+                "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+            ) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 #[cfg(test)]
@@ -1534,8 +1612,10 @@ mod multi_monitor_genie_tests {
         // Window 30 was not visible before (e.g. uncloaked from another virtual
         // desktop already minimized) -> do not replay genie.
         // Window 10 was already minimized before -> do not replay genie.
+        // Window 50 is still flying in from its minimize start: it reported as
+        // visible at the last sync but is already in the minimized list.
         assert_eq!(
-            newly_minimized_for_genie(&[10, 20, 30], &[10], &[20, 40]),
+            newly_minimized_for_genie(&[10, 20, 30, 50], &[10, 50], &[20, 40, 50]),
             vec![20]
         );
     }

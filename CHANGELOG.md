@@ -6,6 +6,145 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.1.49]
+
+### English
+
+- The mascot has a new act, on the Dock and on its visits to the menu bar:
+  it puts on pixel sunglasses, which drop onto its face and catch the light,
+  and nods to a beat before taking them off. The girl wears heart-shaped
+  ones, and the capybara gets a yuzu on its head and sways slowly with its
+  eyes closed. Like the other acts, it runs in the compositor and costs
+  nothing between acts.
+
+- On the website, the row of mascots to pick from plays the same act, one
+  after another, drawn from the Dock's own art and timeline.
+
+- Going back to a virtual desktop no longer replays the Genie effect for the
+  windows that were already minimized there. Thanks to @daniloofrs (#311).
+
+- Desktop icons stay on their own display when Muelle starts, quits or
+  changes the space it reserves. With two displays, Windows moved the icons
+  that no longer fit to the other display; Muelle now notes where they were
+  and puts those back on their own display, in the nearest free spot (#292).
+
+- The media island no longer shows a song from your music library at every
+  start as if it were playing. With "Always show media island" on, it now
+  reads "Not playing" until you play something, and after a restart it only
+  brings back a song you actually played, paused where you left it (#307).
+
+- The genie no longer loads its helper into games. Anti-cheats such as
+  VALORANT's unload it, and the game then crashed as it closed. Programs
+  installed by a game launcher (Steam, Epic, Riot, Xbox, EA, Ubisoft, GOG,
+  Rockstar) are left out; their minimizes still animate (#306).
+
+- Windows panels opened from the menu bar, such as Quick Settings, now fit
+  on a display with a different scale from the main one, instead of
+  reaching past its bottom and right edges (#308).
+
+- In Settings, the Icon style previews now show the File Explorer and Start
+  icons you picked, as the Dock draws them: Finder cut to the tile and
+  dimmed on dark tiles, and the Windows logo on its own.
+
+### Español
+
+- La mascota tiene una acción nueva, en el Dock y en sus visitas a la barra
+  superior: se pone unas gafas de sol pixeladas, que le caen sobre la cara y
+  brillan, y mueve la cabeza al ritmo antes de quitárselas. La chica lleva
+  unas de corazón, y a la capibara le cae un yuzu en la cabeza y se balancea
+  despacio con los ojos cerrados. Como las demás acciones, la anima el
+  compositor y no gasta nada entre acción y acción.
+
+- En la web, la fila de mascotas para elegir hace la misma acción, una tras
+  otra, con el mismo dibujo y la misma animación que el Dock.
+
+- Al volver a un escritorio virtual, las ventanas que ya estaban minimizadas
+  en él no repiten el efecto Genie. Gracias a @daniloofrs (#311).
+
+- Los iconos del escritorio se quedan en su pantalla cuando Muelle se abre,
+  se cierra o cambia el espacio que reserva. Con dos pantallas, Windows
+  pasaba a la otra los iconos que ya no cabían; ahora Muelle anota dónde
+  estaban y los devuelve a su pantalla, en el hueco libre más cercano (#292).
+
+- La isla multimedia ya no muestra al arrancar una canción de tu biblioteca
+  como si estuviera sonando. Con «Mostrar siempre el reproductor» activado,
+  ahora dice «Sin reproducción» hasta que pongas algo, y tras reiniciar solo
+  recupera una canción que de verdad escuchaste, en pausa donde la dejaste
+  (#307).
+
+- El efecto genio ya no carga su ayudante en los juegos. Los antitrampas,
+  como el de VALORANT, lo descargan, y el juego fallaba al cerrarse. Se
+  excluyen los programas instalados por una tienda de juegos (Steam, Epic,
+  Riot, Xbox, EA, Ubisoft, GOG, Rockstar); al minimizarlos se siguen
+  animando (#306).
+
+- Los paneles de Windows que se abren desde la barra superior, como
+  Configuración rápida, ahora caben en una pantalla con otra escala que la
+  principal, en lugar de salirse por abajo y por la derecha (#308).
+
+- En Ajustes, las vistas previas de Estilo de los iconos muestran ahora los
+  iconos del Explorador de archivos y de Inicio que elegiste, como los
+  dibuja el Dock: Finder recortado a la baldosa y atenuado en las oscuras, y
+  el logo de Windows solo.
+
+## [0.1.48]
+
+### English
+
+- Telegram Desktop and AyuGram open from the Dock again. Muelle started apps
+  with their path in lowercase, and apps that tell their running copy by its
+  exact path, as Telegram does, took it for another one and failed to start.
+  Apps now start with their path as it is on disk (#300, #302).
+
+- File Explorer pinned on the Windows taskbar no longer adds a second
+  Explorer icon to the Dock that keeps bouncing for ten seconds; an existing
+  one turns into the Dock's own Explorer. Explorer also stops bouncing as soon
+  as its window opens (#301).
+
+- Typing in Start no longer moves the search panel far to the right. With
+  Start aligned to the left, Muelle centred Windows Search on the display;
+  it now opens where Windows puts it, next to Start.
+
+- The menu bar no longer stays a flat dark colour after signing in. When the
+  lock screen still covered the desktop as Muelle started, the bar's glass
+  sampled nothing; it is sampled again once the desktop shows.
+
+- The reversible scene in the website is clearer on phones: fewer Dock icons
+  keep the mockup readable, and the Dock uses the same glass surface as the
+  header.
+
+- The website is now consistently dark and no longer switches themes with the
+  browser or operating system preference.
+
+### Español
+
+- Telegram Desktop y AyuGram vuelven a abrirse desde el Dock. Muelle abría
+  las apps con su ruta en minúsculas, y las apps que reconocen su copia
+  abierta por la ruta exacta, como Telegram, la tomaban por otra y no
+  llegaban a abrirse. Ahora se abren con la ruta tal como está en el disco
+  (#300, #302).
+
+- El Explorador de archivos anclado en la barra de Windows ya no añade al
+  Dock un segundo icono del Explorador que rebota diez segundos; el que ya
+  estaba pasa a ser el Explorador propio del Dock. El Explorador también deja
+  de rebotar en cuanto se abre su ventana (#301).
+
+- Escribir en Inicio ya no desplaza el panel de búsqueda muy a la derecha.
+  Con Inicio alineado a la izquierda, Muelle centraba la Búsqueda de Windows
+  en la pantalla; ahora se abre donde la pone Windows, junto a Inicio.
+
+- La barra superior ya no se queda de un color oscuro plano al iniciar
+  sesión. Si la pantalla de bloqueo aún tapaba el escritorio cuando Muelle
+  arrancaba, el cristal de la barra no captaba el fondo; ahora vuelve a
+  captarlo en cuanto se ve el escritorio.
+
+- La escena reversible del sitio web se lee mejor en teléfonos: menos iconos
+  mantienen el Dock ilustrativo legible y usa la misma superficie de cristal
+  que el Dock del encabezado.
+
+- El sitio web ahora mantiene siempre el modo oscuro y ya no cambia de tema
+  según la preferencia del navegador o del sistema.
+
 ## [0.1.47]
 
 ### English
