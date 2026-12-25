@@ -30,6 +30,7 @@ pub mod notifications;
 pub mod pins;
 pub mod power;
 pub mod power_mode;
+pub mod quiet;
 pub mod recycle_bin;
 pub mod sample;
 pub mod screen;

@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    theme::{UNBLURRED_PANEL_ALPHA, lens_bevel_stops, lens_coating_stops},
+    *,
+};
 use windows::UI::Composition::CompositionLinearGradientBrush;
 
 #[test]

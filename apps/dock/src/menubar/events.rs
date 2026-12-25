@@ -4,6 +4,7 @@
 use anyhow::Result;
 use muelle_config::Language;
 use muelle_shell::{
+    app_badges::{ToastSummary, has_unread_toasts},
     launcher,
     status::{self, AudioWatch, Network, Volume},
     system,
@@ -23,7 +24,7 @@ use crate::{
     gfx::Gfx,
     mascot,
     media::{self, Control as MediaControl, Track},
-    strings, tray,
+    strings,
     usage::{ActiveProviders, Monitor as UsageMonitor, Snapshot},
 };
 
@@ -323,34 +324,35 @@ impl MenuBar {
             return Ok(());
         }
         if let Some(mut look) = self.look.clone() {
-            look.tray = self
-                .tray
-                .as_ref()
-                .map_or_else(tray::Snapshot::default, tray::Watch::snapshot);
+            look.tray = self.tray_snapshot();
             self.apply_look(gfx, look)?;
         }
         Ok(())
     }
 
     pub fn tray_context(&mut self, gfx: &Gfx, x: f32, y: f32) -> Result<()> {
-        if y < 0.0 || y >= HEIGHT * self.look.as_ref().map_or(1.0, |look| look.scale) {
-            return Ok(());
-        }
-        let hit = self
-            .zones
-            .iter()
-            .find(|(left, right, _)| x >= *left && x < *right)
-            .map(|(_, _, action)| *action);
-        match hit {
+        match self.tray_action_at(x, y) {
             Some(Action::TrayIcon(id)) => {
                 if let Some(tray) = &self.tray {
                     tray.invoke(id, true);
                 }
             }
+            // Keep the fork's custom notifications toggle + upstream hidden icons.
             Some(Action::Notifications) if self.widgets.custom_notifications => {
                 self.dnd = !self.dnd;
                 self.pending_dnd_change = Some(self.dnd);
                 self.refresh(gfx)?;
+            }
+            // Where Windows chooses which icons stay out of the hidden ones.
+            Some(Action::HiddenIcons) => {
+                let _ = launcher::open_from(
+                    "ms-settings:taskbar",
+                    launcher::Origin {
+                        hwnd: self.hwnd.0 as isize,
+                        x: self.bounds.left + x as i32,
+                        y: self.bounds.bottom,
+                    },
+                );
             }
             _ => {}
         }
@@ -426,7 +428,7 @@ impl MenuBar {
                     }
                 }
                 IslandAction::Refresh => {
-                    if let Some(usage) = &mut self.usage {
+                    if let Some(usage) = &self.usage {
                         usage.refresh(true);
                     }
                 }
@@ -692,8 +694,7 @@ impl MenuBar {
                     | IslandAction::ToggleLibrary
                     | IslandAction::FocusSearch
                     | IslandAction::ClearSearch
-            ) && self.mirror.is_none()
-            {
+            ) {
                 self.focus_music();
             }
             return Ok(());
@@ -796,7 +797,8 @@ impl MenuBar {
                 let _ = launcher::open_from("taskmgr.exe", origin);
             }
             Some(Action::HiddenIcons) => launcher::toggle_hidden_icons(anchor),
-            Some(Action::InputLanguage) => {} // Opened outside the app borrow.
+            // Opened outside the app borrow.
+            Some(Action::InputLanguage | Action::Quote) => {}
             // Windows' own pages list which apps use each device.
             Some(Action::Microphone) => {
                 let _ = launcher::open_from("ms-settings:privacy-microphone", origin);
@@ -856,6 +858,57 @@ impl MenuBar {
     /// Shows the active app name pressed while its menu is open.
     pub fn set_active_app_held(&mut self, gfx: &Gfx, open: bool) -> Result<()> {
         self.hold(gfx, Action::ActiveApp, open)
+    }
+
+    /// Whether `x`, `y` (window pixels) are on the notification bell button.
+    pub fn notifications_at(&self, x: f32, y: f32) -> bool {
+        self.button_at(Action::Notifications, x, y).is_some()
+    }
+
+    /// Updates active Windows toast notifications and whether Windows holds
+    /// them back, and redraws only when the bell looks different.
+    pub fn set_notification_summary(
+        &mut self,
+        gfx: &Gfx,
+        summary: ToastSummary,
+        silenced: bool,
+    ) -> Result<()> {
+        self.notifications_summary = summary;
+        self.notifications_silenced = silenced;
+        if summary.count == 0 {
+            self.notifications_seen = 0;
+        }
+        let unread = usize::from(has_unread_toasts(
+            self.notifications_summary,
+            self.notifications_seen,
+        ));
+        self.unread_notifications = unread;
+        let shown = self
+            .look
+            .as_ref()
+            .map(|look| (look.unread_notifications, look.notifications_silenced));
+        if self.widgets.notifications && shown != Some((unread, silenced)) {
+            self.refresh(gfx)?;
+        }
+        Ok(())
+    }
+
+    /// Clears the bell's unread dot once the user opens Notification Center;
+    /// any newer toast notification will light it up again.
+    pub fn mark_notifications_seen(&mut self, gfx: &Gfx) -> Result<()> {
+        self.notifications_seen = self
+            .notifications_seen
+            .max(self.notifications_summary.latest_id);
+        self.unread_notifications = 0;
+        if self.widgets.notifications
+            && self
+                .look
+                .as_ref()
+                .is_some_and(|look| look.unread_notifications > 0)
+        {
+            self.refresh(gfx)?;
+        }
+        Ok(())
     }
 
     /// Whether `x`, `y` (window pixels) are on the arrow of the hidden icons.
@@ -959,9 +1012,7 @@ impl MenuBar {
         if let Some(mirror) = &self.mirror {
             return match mirror.source.clone() {
                 Some(mut look) => {
-                    look.panel = self.panel;
-                    // And its own pressed button.
-                    look.held = self.held;
+                    self.keep_own(&mut look);
                     look.battery_hover = self.battery_hover;
                     look.power_mode =
                         (matches!(self.panel, Some(Island::Battery | Island::ControlCenter)))
@@ -989,7 +1040,6 @@ impl MenuBar {
                         .then_some(self.brightness)
                         .flatten();
                     look.system_light = muelle_shell::system::uses_light_theme();
-                    look.shelf_dropping = self.shelf_dropping;
                     self.apply_look(gfx, look)
                 }
                 None => Ok(()),
@@ -1002,7 +1052,7 @@ impl MenuBar {
         // process and runs on a worker (see `UsageMonitor::active`).
         let active_providers = self
             .usage
-            .as_ref()
+            .as_deref()
             .map_or_else(ActiveProviders::default, UsageMonitor::active_providers);
         let track = self.current_track();
         let battery = system::battery();
@@ -1014,12 +1064,12 @@ impl MenuBar {
             battery.is_some(),
         );
         if !active_providers.any() {
-            if let Some(usage) = &mut self.usage {
+            if let Some(usage) = &self.usage {
                 usage.mark_inactive();
             }
         } else if self.visible
             && (!self.auto_hide || self.revealed)
-            && let Some(usage) = &mut self.usage
+            && let Some(usage) = &self.usage
         {
             usage.refresh(false);
         }
@@ -1032,10 +1082,7 @@ impl MenuBar {
             input.is_some() || muelle_shell::keyboard::has_multiple_layouts(),
         );
         let look = Look {
-            tray: self
-                .tray
-                .as_ref()
-                .map_or_else(tray::Snapshot::default, tray::Watch::snapshot),
+            tray: self.tray_snapshot(),
             accessories: self
                 .accessories
                 .as_ref()
@@ -1057,23 +1104,30 @@ impl MenuBar {
                     .active_display
                     .is_some_and(|display| display != monitor.screen),
             clock: super::clock::text(self.widgets.clock_format, self.status.clock_seconds),
+            quote: self
+                .focus
+                .clone()
+                .or_else(|| self.quotes.text().map(str::to_owned)),
             input,
             battery,
             status: self.status,
             widgets: self.widgets,
             usage: self
                 .usage
-                .as_ref()
+                .as_deref()
                 .map_or_else(Snapshot::default, UsageMonitor::snapshot),
             usage_enabled: self.usage.is_some() && active_providers.any(),
             active_providers,
             panel: self.panel,
             notice: self.notice.clone(),
-            usage_refreshing: self.usage.as_ref().is_some_and(UsageMonitor::is_refreshing),
+            usage_refreshing: self
+                .usage
+                .as_deref()
+                .is_some_and(UsageMonitor::is_refreshing),
             track,
             library: self
                 .media
-                .as_ref()
+                .as_deref()
                 .map_or_else(media::LibrarySnapshot::default, media::Watch::library),
             library_open: self.library_open,
             library_search: self.library_search.clone(),
@@ -1113,7 +1167,12 @@ impl MenuBar {
                 Vec::new()
             },
             dnd: self.dnd,
-            unread_notifications: self.unread_notifications,
+            unread_notifications: usize::from(has_unread_toasts(
+                self.notifications_summary,
+                self.notifications_seen,
+            ))
+            .max(self.unread_notifications),
+            notifications_silenced: self.notifications_silenced,
             shelf: if self.widgets.shelf {
                 crate::shelf::snapshot()
             } else {
@@ -1348,7 +1407,7 @@ impl MenuBar {
         let track = self.current_track();
         let library = self
             .media
-            .as_ref()
+            .as_deref()
             .map_or_else(media::LibrarySnapshot::default, media::Watch::library);
         let timeline_only = look.library == library
             && look
@@ -1383,7 +1442,7 @@ impl MenuBar {
     /// The player's track, or the bar's last one while the player is between
     /// tracks for at most `TRACK_GAP`.
     fn current_track(&mut self) -> Option<Track> {
-        let track = self.media.as_ref().and_then(media::Watch::snapshot);
+        let track = self.media.as_deref().and_then(media::Watch::snapshot);
         let last = self.look.as_ref().and_then(|look| look.track.clone());
         if track.is_none()
             && self.media.is_some()
@@ -1622,7 +1681,7 @@ impl MenuBar {
     pub fn widget_media(&self) -> Option<crate::desktop_widgets::render::WidgetMedia> {
         let track = self
             .media
-            .as_ref()
+            .as_deref()
             .and_then(media::Watch::snapshot)
             .or_else(|| self.look.as_ref().and_then(|l| l.track.clone()))?;
         Some(crate::desktop_widgets::render::WidgetMedia {

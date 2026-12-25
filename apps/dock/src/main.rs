@@ -22,14 +22,25 @@ mod claude;
 mod clock;
 mod desktop_corner;
 mod desktop_widgets;
+mod dock_accessories;
+mod dock_media;
+mod dock_monitor;
+mod dock_notice;
+mod dock_popup;
+mod dock_quote;
+mod dock_shelf;
+mod dock_status;
+mod dock_usage;
 mod drop;
 mod edge_watch;
 mod flight;
+mod focus;
 mod folder_menu;
 mod folder_stack_view;
 mod gfx;
 mod group_view;
 mod guard;
+mod holiday;
 mod mascot;
 mod media;
 mod menu;
@@ -39,6 +50,8 @@ mod moments;
 mod multi_window_view;
 mod notification_banners;
 mod overlays;
+mod postcards;
+mod quote;
 mod recovery;
 mod scene;
 mod screen_corners;
@@ -52,6 +65,7 @@ mod tray;
 mod usage;
 mod volume_osd;
 mod weather;
+mod worker_job;
 
 use std::env;
 
@@ -115,7 +129,9 @@ fn main() -> Result<()> {
         }
         ["--restore"] => {
             app::request_quit();
-            if !taskbar::give_back() {
+            let restored = taskbar::give_back();
+            muelle_shell::desktop_icons::finish();
+            if !restored {
                 bail!(
                     "no se confirmó la restauración de la barra de Windows; se conserva el respaldo"
                 );
@@ -137,7 +153,8 @@ fn main() -> Result<()> {
         [guard::LAUNCH_FLAG, pid, recovery::RECOVERED_FLAG] => {
             guard::launch_detached(pid.parse().context("pid no válido")?, true)
         }
-        ["--usage-worker"] => usage::worker_main(),
+        ["--usage-worker"] => usage::worker_main(None),
+        ["--usage-worker", "--scope", scope] => usage::worker_main(Some(scope)),
         [accessories::FLAG] => accessories::worker_main(None),
         [accessories::FLAG, visibility] => accessories::worker_main(Some(visibility)),
         [accessories::USB_FLAG] => accessories::usb_worker_main(),

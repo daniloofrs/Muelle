@@ -7,6 +7,8 @@
   Muelle replaces the Windows taskbar with a customizable dock and an optional
   macOS-style menu bar.
 
+  Linux support is under development. Read [our letter to Linux users](https://github.com/crafter-station/Muelle/blob/linux-port/LINUX.md).
+
   **English** · [Español](README.es.md) · [Français](README.fr.md) · [فارسی](README.fa.md) · [Deutsch](README.de.md)
 
 </div>
@@ -72,6 +74,7 @@
   Liquid Glass; plus a wallpaper gallery with optional automatic changes.
   Previews are bundled; originals download once and Windows handles rotation offline.
 - An optional system monitor in the menu bar: CPU, memory and network speed.
+- An optional Dock card with the battery of your mouse, keyboard and headset.
 - A search window, opened with Win+S or the menu bar's Search button. Win+S
   replaces Windows Search in Spotlight and Both styles; Launchpad-only leaves
   Windows Search available:
@@ -114,7 +117,7 @@
 - A shelf on the island: drop files on the menu bar to keep a copy, then drag
   them into any app. Up to 512 MB per file; it empties when Muelle quits.
 - Separate Settings app with live changes and a configurable Genie animation.
-  Thirteen languages: English, Spanish, French, German, Simplified Chinese, Hindi,
+  Fourteen languages: English, Spanish, French, German, Simplified Chinese, Traditional Chinese, Hindi,
   Arabic, Bengali, Portuguese, Russian, Korean, Persian and Turkish. Pick a language or follow Windows automatically.
 
 The Genie effect is **on by default** and can be turned off in Settings → Windows.

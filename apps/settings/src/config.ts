@@ -7,6 +7,7 @@ export type Language =
   | "fr"
   | "de"
   | "zh"
+  | "zh-TW"
   | "hi"
   | "ar"
   | "bn"
@@ -22,13 +23,15 @@ export type IslandPosition = "left" | "center" | "right";
 export type UsageGrouping = "together" | "capsules";
 /** What the menu bar clock shows. */
 export type ClockFormat = "full" | "day" | "time";
+/** When the bar moves on to the next of the user's phrases. */
+export type QuoteChange = "never" | "hourly" | "daily";
 /** How a quota's percentage is drawn. */
 export type UsageGauge = "classic" | "ring" | "border";
 export type GenieSpeed = "normal" | "fast" | "faster";
 /** Which apps open their window previews while hovered. */
 export type WindowPreviews = "always" | "multiple" | "never";
 /** A card at the Dock's end, after the apps. */
-export type DockWidget = "weather" | "clock";
+export type DockWidget = "weather" | "clock" | "media" | "usage" | "monitor" | "shelf" | "quote" | "accessories" | "status";
 export type MascotCharacter =
   | "crab"
   | "cat"
@@ -234,8 +237,23 @@ export interface Config {
   weatherStyle?: WeatherStyle;
   /** The time and date in the Dock, beside the weather (issue #159). */
   dockClock?: boolean;
+  /** A Now Playing media card in the Dock (issue #314). */
+  dockMusic?: boolean;
+  dockUsage?: boolean;
+  /** Live system monitor card (CPU, RAM, network speed) in the Dock (issue #314). */
+  dockSystemMonitor?: boolean;
+  /** The accessories' charge as a card in the Dock (issue #339). */
+  dockAccessories?: boolean;
+  /** Compact system status controls card in the Dock (issue #314). */
+  dockStatus?: boolean;
+  /** A card that keeps copies of the files dropped on it (issue #314). */
+  dockShelf?: boolean;
+  /** One of the user's own phrases as a card. */
+  dockQuote?: boolean;
   /** The cards' order, as dragged in the Dock. */
   dockWidgetOrder?: string[];
+  /** The menu bar's tray icons, as dragged there. */
+  menuBarTrayOrder?: string[];
   weatherTemperatureUnit?: WeatherTemperatureUnit;
   weatherLocation?: WeatherLocation | null;
   weatherAutoCity?: WeatherCity | null;
@@ -299,6 +317,11 @@ export interface Config {
   menuBarIconSpacing?: number;
   menuBarClockFormat?: ClockFormat;
   menuBarClockSize?: number;
+  /** One of the user's own phrases beside the bar's status icons. */
+  menuBarQuote?: boolean;
+  /** The phrases, for the bar and the Dock's card. */
+  quotes?: string[];
+  quoteChange?: QuoteChange;
   /** The two AI spacings below apply; off, the bar keeps its own. */
   menuBarUsageManualSpacing?: boolean;
   /** Pixels between one AI and the next. */
@@ -325,6 +348,8 @@ export interface Config {
   bounceOnOpen: boolean;
   /** The soft highlight that sweeps across the Dock's glass. */
   dockShimmer?: boolean;
+  /** The Santa hat and the snow on the Dock; the frost on its glass stays. */
+  holidayTheme?: boolean;
   mascot: boolean;
   mascotCharacter?: MascotCharacter;
   mascotAlwaysVisible?: boolean;
@@ -336,7 +361,7 @@ export interface Config {
   appearance: Appearance;
   /** The menu bar's own theme; null (or missing) gives it the dock's. */
   menuBarAppearance: Appearance | null;
-  /** The folder shown at the right of the dock, whose contents open as a menu. */
+  /** A folder to add to the dock, which keeps it with its other folders; reads back as null. */
   shortcutsFolder: string | null;
   search: SearchConfig;
   menuBarCircle?: boolean;

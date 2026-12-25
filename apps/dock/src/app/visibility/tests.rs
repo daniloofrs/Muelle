@@ -99,6 +99,7 @@ impl Fixture {
             attention: Attention::default(),
             attention_enabled: false,
             app_badges: None,
+            quiet: None,
             badge_counts: HashMap::new(),
             assets: HashMap::new(),
             assets_for: None,
@@ -164,6 +165,17 @@ impl Fixture {
             companion: super::super::companion::State::default(),
             weather: super::super::weather::State::default(),
             clock: super::super::clock::State::default(),
+            dock_media: super::super::dock_media::State::default(),
+            dock_usage: super::super::dock_usage::State::default(),
+            dock_monitor: super::super::dock_monitor::State::default(),
+            dock_status: super::super::dock_status::State::default(),
+            dock_shelf: super::super::dock_shelf::State::default(),
+            dock_quote: super::super::dock_quote::State::default(),
+            dock_accessories: super::super::dock_accessories::State::default(),
+            focus: None,
+            dock_moments: super::super::dock_moments::State::default(),
+            postcards: super::super::postcards::State::default(),
+            popup_screen: None,
             // Initial registration notifications establish the baseline after
             // the queue starts, without playing a startup charging/saver act.
             power_seen: None,
@@ -792,14 +804,14 @@ fn native_weather_hover_keeps_the_dock_open_and_disabling_releases_it() -> Resul
         .as_ref()
         .map(Card::hwnd)
         .unwrap_or_default();
-    app.weather_event(app.input, 1)?;
+    app.card_event(app.input, 1)?;
     assert!(
         !app.weather_holds_open(),
         "ignore an event from a stale/foreign input window"
     );
     app.hovering = true;
     app.amount.target = 1.0;
-    app.weather_event(source, 1)?;
+    app.card_event(source, 1)?;
     assert!(!app.hovering);
     assert_eq!(
         app.amount.target, 0.0,
@@ -816,7 +828,7 @@ fn native_weather_hover_keeps_the_dock_open_and_disabling_releases_it() -> Resul
         .as_ref()
         .map(Card::hwnd)
         .unwrap_or_default();
-    app.weather_event(source, 1)?;
+    app.card_event(source, 1)?;
     app.hide_if_unused()?;
     assert!(app.weather_holds_open());
     assert_eq!(app.slide.target, 0.0);
@@ -830,7 +842,7 @@ fn native_weather_hover_keeps_the_dock_open_and_disabling_releases_it() -> Resul
         !app.weather_holds_open(),
         "moving to another window must release the weather hold"
     );
-    app.weather_event(source, 0)?;
+    app.card_event(source, 0)?;
     app.hide_if_unused()?;
     assert!(!app.weather_holds_open());
     assert_eq!(app.slide.target, 1.0);

@@ -67,7 +67,7 @@ use super::{
     events::{on_win_event, wndproc},
     feedback::query_bin_in_background,
     millis,
-    preferences::{load_config, roster_from, save_settings},
+    preferences::{load_config, roster_from},
     with_app, with_app_then,
 };
 
@@ -336,6 +336,7 @@ pub fn run() -> Result<()> {
             attention: Attention::default(),
             attention_enabled: status::taskbar_badges_enabled(),
             app_badges: None,
+            quiet: None,
             badge_counts: HashMap::new(),
             assets: HashMap::new(),
             assets_for: None,
@@ -404,6 +405,17 @@ pub fn run() -> Result<()> {
             companion: super::companion::State::default(),
             weather: super::weather::State::default(),
             clock: super::clock::State::default(),
+            dock_media: super::dock_media::State::default(),
+            dock_usage: super::dock_usage::State::default(),
+            dock_shelf: super::dock_shelf::State::default(),
+            dock_quote: super::dock_quote::State::default(),
+            dock_accessories: super::dock_accessories::State::default(),
+            focus: None,
+            dock_moments: super::dock_moments::State::default(),
+            postcards: super::postcards::State::default(),
+            popup_screen: None,
+            dock_monitor: super::dock_monitor::State::default(),
+            dock_status: super::dock_status::State::default(),
             // Initial registration notifications establish the baseline after
             // the queue starts, without playing a startup charging/saver act.
             power_seen: None,
@@ -427,13 +439,6 @@ pub fn run() -> Result<()> {
         // Replace any broken `shell:AppsFolder\Microsoft.Windows.Explorer` pin
         // imported before File Explorer was excluded from targetless shortcuts.
         app.migrate_legacy_explorer_pin();
-        // Apps uninstalled while Muelle was closed leave the dock.
-        muelle_shell::log::line("inicio: aplicaciones y anclajes");
-        let phase = Instant::now();
-        if app.prune_missing_apps() {
-            save_settings(&app.roster, &app.config);
-        }
-        log_slow_startup("prune_missing_apps", phase);
         // Defer Windows taskbar pin reconciliation until after the first frame:
         // resolving every `.lnk` via COM can block for 20+ s during cold boot,
         // while `config.json` already holds the last known pins.
@@ -522,8 +527,8 @@ pub fn run() -> Result<()> {
         MOVESIZE_HOOK.store(movesize_hook.0 as isize, Ordering::Relaxed);
         // The hidden-icons flyout as soon as Windows creates or shows it,
         // before it draws at the bottom of the screen (see
-        // `launcher::follow_hidden_icons`). The range includes
-        // EVENT_OBJECT_DESTROY, which `on_win_event` ignores. The range
+        // `launcher::follow_hidden_icons`), and EVENT_OBJECT_DESTROY, for
+        // the apps that quit from the notification area. The range
         // runs to EVENT_OBJECT_NAMECHANGE: Explorer reuses its tooltip
         // window across hovers, changing its text (and place) without a
         // fresh SHOW (issue #258).
@@ -560,6 +565,9 @@ pub fn run() -> Result<()> {
         // The day's greeting, or a new version's celebration; and again
         // after an unlock (see `on_session_change`).
         app.arm_welcome();
+        // Pins and unpins made on the Windows taskbar, and apps uninstalled,
+        // while Muelle was closed.
+        app.read_pins();
         let _ = WTSRegisterSessionNotification(input, NOTIFY_FOR_THIS_SESSION);
         APP.set(Some(app));
     }
@@ -592,7 +600,7 @@ pub fn run() -> Result<()> {
         }
     }
     // Out of the other programs before the dock is gone.
-    crate::minimize_hook::set_enabled(false);
+    crate::minimize_hook::stop();
     // Start opened on another display goes back where Windows keeps it.
     muelle_shell::launcher::restore_start_menu();
     let taking_over = APP.with_borrow_mut(|app| {

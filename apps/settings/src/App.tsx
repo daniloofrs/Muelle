@@ -64,7 +64,7 @@ import {
 } from "./config";
 import { Card, FeatureTile, FeatureTiles, Row, Segmented, Select, Slider, SubRow, Toggle, VisualChoices } from "./controls";
 import {
-  AccessoriesTilePreview, DisplaysTilePreview, DockClockPreview, DockDensityPreview, DockIconsPreview, DockItemPreview, DockPreview, dockWidgets, HidingPreview, HoverPreview,
+  AccessoriesTilePreview, DisplaysTilePreview, DockCardIcon, DockCardsPreview, DockDensityPreview, DockIconPreview, DockItemPreview, DockPreview, HidingPreview, HoverPreview,
   IslandPreview, MascotPreview, MenuIconPreview, MonitorTilePreview, MusicTilePreview, MusicVisualizerPreview, NotificationsTilePreview, PlayerStylePreview, SettingIcon,
   SpeedPreview, ThemePreview, UsageGaugePreview, UsageTilePreview, IconStylePreview, TintSwatches,
 } from "./visuals";
@@ -72,6 +72,7 @@ import { type SectionId, SectionIcon } from "./icons";
 import { SearchSection } from "./SearchSection";
 import { UpdateBanner } from "./UpdateBanner";
 import { WallpaperGallery } from "./WallpaperGallery";
+import { DockQuoteRows, QuotesCard } from "./QuotesCard";
 import { WeatherSettings } from "./WeatherSettings";
 import { type Texts, LANGUAGE_OPTIONS, resolveLanguage, textsFor } from "./i18n";
 
@@ -111,6 +112,7 @@ export function App() {
   const animations = windowsPreferences?.animations ?? true;
   const [section, setSection] = useState<SectionId>("dock");
   const [weatherTarget, setWeatherTarget] = useState(0);
+  const [quotesTarget, setQuotesTarget] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const [version, setVersion] = useState("");
   const [updateState, setUpdateState] = useState<UpdateState>({ kind: "checking" });
@@ -204,9 +206,15 @@ export function App() {
       })
       .catch((error) => alive && setFailed(String(error)));
     // The search window's "settings" result opens this app at its page, and
-    // the island's menu at the Island page.
+    // the island's menu at the Island page. The phrases' menus open the menu
+    // bar or the Dock page, at the phrases.
     const openSection = (wanted: string | null) => {
-      if (alive && (wanted === "search" || wanted === "island")) setSection(wanted);
+      if (!alive) return;
+      if (wanted === "search" || wanted === "island") setSection(wanted);
+      if (wanted === "menubar" || wanted === "dock") {
+        setSection(wanted);
+        setQuotesTarget(true);
+      }
     };
     initialSection().then(openSection).catch(() => { });
     const shown = listen<string>("show-section", ({ payload }) => openSection(payload));
@@ -263,6 +271,12 @@ export function App() {
       close.then((unlisten) => unlisten()).catch(() => { });
     };
   }, [flushSettings]);
+
+  useEffect(() => {
+    if (!config || !quotesTarget) return;
+    document.getElementById("quotes-settings")?.scrollIntoView({ block: "center" });
+    setQuotesTarget(false);
+  }, [config, section, quotesTarget]);
 
   useEffect(() => {
     if (config && section === "dock" && weatherTarget) {
@@ -596,7 +610,7 @@ export function App() {
                 </SubRow>
                 {config.menuBar ? (
                   <>
-                    <Row icon={<SettingIcon name="menu" />} label={t.menuBarWindowTint} hint={t.menuBarWindowTintHint}>
+                    <Row icon={<SettingIcon name="tint" />} label={t.menuBarWindowTint} hint={t.menuBarWindowTintHint}>
                       <Toggle
                         label={t.menuBarWindowTint}
                         checked={config.menuBarWindowTint ?? false}
@@ -985,8 +999,8 @@ export function App() {
                   label={t.explorerIcon}
                   value={config.explorerIcon ?? "native"}
                   options={[
-                    { value: "native", label: t.explorerIconNative, preview: <DockIconsPreview start={config.startIcon ?? "logo"} explorer="native" /> },
-                    { value: "finder", label: t.explorerIconFinder, preview: <DockIconsPreview start={config.startIcon ?? "logo"} explorer="finder" /> },
+                    { value: "native", label: t.explorerIconNative, preview: <DockIconPreview item="explorer" /> },
+                    { value: "finder", label: t.explorerIconFinder, preview: <DockIconPreview item="finder" /> },
                   ]}
                   onChange={(explorerIcon) => update({ explorerIcon })}
                 />
@@ -994,8 +1008,8 @@ export function App() {
                   label={t.startIcon}
                   value={config.startIcon ?? "logo"}
                   options={[
-                    { value: "tile", label: t.startIconTile, preview: <DockIconsPreview start="tile" explorer={config.explorerIcon ?? "native"} /> },
-                    { value: "logo", label: t.startIconLogo, preview: <DockIconsPreview start="logo" explorer={config.explorerIcon ?? "native"} /> },
+                    { value: "tile", label: t.startIconTile, preview: <DockIconPreview item="start" /> },
+                    { value: "logo", label: t.startIconLogo, preview: <DockIconPreview item="start-logo" /> },
                   ]}
                   onChange={(startIcon) => update({ startIcon })}
                 />
@@ -1060,6 +1074,13 @@ export function App() {
                     label={t.dockShimmer}
                     checked={config.dockShimmer ?? true}
                     onChange={(dockShimmer) => update({ dockShimmer })}
+                  />
+                </Row>
+                <Row icon={<SettingIcon name="santaHat" />} label={t.holidayTheme} hint={t.holidayThemeHint}>
+                  <Toggle
+                    label={t.holidayTheme}
+                    checked={config.holidayTheme ?? true}
+                    onChange={(holidayTheme) => update({ holidayTheme })}
                   />
                 </Row>
                 <Row icon={<SettingIcon name="mascot" />} label={t.mascot} hint={t.mascotHint}>
@@ -1131,25 +1152,138 @@ export function App() {
                   />
                 </Row>
               </Card>
-              <div id="weather-settings">
-                <WeatherSettings config={config} texts={t} onChange={update} wallpaper={wallpaper} />
-              </div>
-              <Card>
-                <DockClockPreview
-                  on={config.dockClock ?? false}
-                  weather={config.weather ?? true}
-                  weatherStyle={config.weatherStyle ?? "sky"}
-                  order={dockWidgets(config.dockWidgetOrder)}
-                  locale={config.language === "auto" ? navigator.language : config.language}
+              {/* One card for every Dock card, in the order the Dock first shows
+                  them; what each one offers unfolds under it while it is on. */}
+              <Card title={t.dockCards}>
+                <DockCardsPreview
+                  config={config}
                   wallpaper={wallpaper}
                 />
-                <Row label={t.dockClock} hint={t.dockClockHint}>
+                <p className="cards-hint">{t.dockCardsHint}</p>
+                <Row icon={<DockCardIcon widget="clock" config={config} />} label={t.dockClock} hint={t.dockClockHint}>
                   <Toggle
                     label={t.dockClock}
                     checked={config.dockClock ?? false}
                     onChange={(dockClock) => update({ dockClock })}
                   />
                 </Row>
+                <div id="weather-settings">
+                  <WeatherSettings config={config} texts={t} onChange={update} wallpaper={wallpaper} />
+                </div>
+                <Row icon={<DockCardIcon widget="media" config={config} />} label={t.dockMusic} hint={t.dockMusicHint}>
+                  <Toggle
+                    label={t.dockMusic}
+                    checked={config.dockMusic ?? false}
+                    onChange={(dockMusic) => update({ dockMusic })}
+                  />
+                </Row>
+                <SubRow label={t.menuBarPlayerStyle} stacked open={config.dockMusic ?? false}>
+                  <VisualChoices<PlayerStyle>
+                    label={t.menuBarPlayerStyle}
+                    hideLabel
+                    value={config.menuBarPlayerStyle ?? "classic"}
+                    options={[
+                      { value: "classic", label: t.menuBarPlayerStyleClassic, preview: <PlayerStylePreview style="classic" wallpaper={wallpaper} /> },
+                      { value: "card", label: t.menuBarPlayerStyleCard, preview: <PlayerStylePreview style="card" wallpaper={wallpaper} /> },
+                    ]}
+                    onChange={(menuBarPlayerStyle) => update({ menuBarPlayerStyle })}
+                  />
+                </SubRow>
+                <SubRow
+                  label={t.menuBarIslandDarkPopups}
+                  hint={t.menuBarIslandDarkPopupsHint}
+                  open={config.dockMusic ?? false}
+                >
+                  <Toggle
+                    label={t.menuBarIslandDarkPopups}
+                    checked={config.menuBarIslandDarkPopups ?? true}
+                    onChange={(menuBarIslandDarkPopups) => update({ menuBarIslandDarkPopups })}
+                  />
+                </SubRow>
+                <SubRow
+                  label={t.menuBarLocalMusic}
+                  hint={t.menuBarLocalMusicHint}
+                  open={config.dockMusic ?? false}
+                >
+                  <Toggle
+                    label={t.menuBarLocalMusic}
+                    checked={config.menuBarLocalMusic ?? true}
+                    onChange={(menuBarLocalMusic) => update({ menuBarLocalMusic })}
+                  />
+                </SubRow>
+                <SubRow
+                  label={t.menuBarMusicFolder}
+                  hint={config.menuBarMusicFolder ?? t.menuBarMusicFolderDefault}
+                  open={config.dockMusic ?? false}
+                >
+                  <div className="push-group">
+                    {config.menuBarMusicFolder ? (
+                      <button type="button" className="push" onClick={() => update({ menuBarMusicFolder: null })}>
+                        {t.menuBarMusicFolderReset}
+                      </button>
+                    ) : null}
+                    <button type="button" className="push" onClick={chooseMusicFolder}>
+                      {t.menuBarMusicFolderChoose}
+                    </button>
+                  </div>
+                </SubRow>
+                <Row icon={<DockCardIcon widget="usage" config={config} />} label={t.dockUsage} hint={t.dockUsageHint}>
+                  <Toggle
+                    label={t.dockUsage}
+                    checked={config.dockUsage ?? false}
+                    onChange={(dockUsage) => update({ dockUsage })}
+                  />
+                </Row>
+                <SubRow label={t.menuBarIslandAiNotices} hint={t.menuBarIslandAiNoticesHint} open={config.dockUsage ?? false}>
+                  <Toggle
+                    label={t.menuBarIslandAiNotices}
+                    checked={config.menuBarIslandAiNotices ?? true}
+                    onChange={(menuBarIslandAiNotices) => update({ menuBarIslandAiNotices })}
+                  />
+                </SubRow>
+                <Row icon={<DockCardIcon widget="monitor" config={config} />} label={t.dockSystemMonitor} hint={t.dockSystemMonitorHint}>
+                  <Toggle
+                    label={t.dockSystemMonitor}
+                    checked={config.dockSystemMonitor ?? false}
+                    onChange={(dockSystemMonitor) => update({ dockSystemMonitor })}
+                  />
+                </Row>
+                <Row icon={<DockCardIcon widget="shelf" config={config} />} label={t.dockShelf} hint={t.dockShelfHint}>
+                  <Toggle
+                    label={t.dockShelf}
+                    checked={config.dockShelf ?? false}
+                    onChange={(dockShelf) => update({ dockShelf })}
+                  />
+                </Row>
+                <DockQuoteRows t={t} config={config} update={update} />
+                <Row icon={<DockCardIcon widget="accessories" config={config} />} label={t.accessoryBattery} hint={t.dockAccessoriesHint}>
+                  <Toggle
+                    label={t.accessoryBattery}
+                    checked={config.dockAccessories ?? false}
+                    onChange={(dockAccessories) => update({ dockAccessories })}
+                  />
+                </Row>
+                <Row icon={<DockCardIcon widget="status" config={config} />} label={t.dockStatus} hint={t.dockStatusHint}>
+                  <Toggle
+                    label={t.dockStatus}
+                    checked={config.dockStatus ?? false}
+                    onChange={(dockStatus) => update({ dockStatus })}
+                  />
+                </Row>
+                <SubRow label={t.accessoryBattery} hint={t.accessoryBatteryHint} open={(config.dockStatus ?? false) && !config.dockAccessories}>
+                  <Toggle
+                    label={t.accessoryBattery}
+                    checked={config.accessoryBattery ?? false}
+                    onChange={(accessoryBattery) => update({ accessoryBattery })}
+                  />
+                </SubRow>
+                <SubRow label={t.menuBarNotifications} hint={t.menuBarNotificationsHint} open={config.dockStatus ?? false}>
+                  <Toggle
+                    label={t.menuBarNotifications}
+                    checked={config.menuBarNotifications ?? true}
+                    onChange={(menuBarNotifications) => update({ menuBarNotifications })}
+                  />
+                </SubRow>
               </Card>
               <Card>
                 <FeatureTiles
@@ -1164,16 +1298,9 @@ export function App() {
               </Card>
               <Card>
                 <Row icon={<SettingIcon name="folder" />} label={t.shortcutsFolder} hint={config.shortcutsFolder ?? t.shortcutsFolderHint}>
-                  <div className="push-group">
-                    {config.shortcutsFolder ? (
-                      <button type="button" className="push" onClick={() => update({ shortcutsFolder: null })}>
-                        {t.shortcutsFolderRemove}
-                      </button>
-                    ) : null}
-                    <button type="button" className="push" onClick={chooseFolder}>
-                      {t.shortcutsFolderChoose}
-                    </button>
-                  </div>
+                  <button type="button" className="push" onClick={chooseFolder}>
+                    {t.shortcutsFolderChoose}
+                  </button>
                 </Row>
               </Card>
             </>
@@ -1227,14 +1354,14 @@ export function App() {
                 />
               </Card>
               <Card>
-                <Row label={t.clickShowsWindows} hint={t.clickShowsWindowsHint}>
+                <Row icon={<SettingIcon name="click" />} label={t.clickShowsWindows} hint={t.clickShowsWindowsHint}>
                   <Toggle
                     label={t.clickShowsWindows}
                     checked={config.clickShowsWindows ?? true}
                     onChange={(clickShowsWindows) => update({ clickShowsWindows })}
                   />
                 </Row>
-                <Row label={t.showOtherWorkspaces} hint={t.showOtherWorkspacesHint}>
+                <Row icon={<SettingIcon name="spaces" />} label={t.showOtherWorkspaces} hint={t.showOtherWorkspacesHint}>
                   <Toggle
                     label={t.showOtherWorkspaces}
                     checked={config.showOtherWorkspaces ?? false}
@@ -1272,7 +1399,7 @@ export function App() {
                     <FeatureTile key="ai" label={t.aiUsage} hint={t.aiUsageHint} preview={<UsageTilePreview />} checked={config.aiUsage} onChange={(aiUsage) => update({ aiUsage })} />
                     <FeatureTile key="accessories" label={t.accessoryBattery} hint={t.accessoryBatteryHint} preview={<AccessoriesTilePreview />} checked={config.accessoryBattery} onChange={(accessoryBattery) => update({ accessoryBattery })} />
                     <FeatureTile key="monitor" label={t.menuBarSystemMonitor} hint={t.menuBarSystemMonitorHint} preview={<MonitorTilePreview />} checked={config.menuBarSystemMonitor ?? false} onChange={(menuBarSystemMonitor) => update({ menuBarSystemMonitor })} />
-                    <FeatureTile key="notifications" label={t.menuBarNotifications} hint={t.menuBarNotificationsHint} preview={<NotificationsTilePreview />} checked={config.menuBarNotifications ?? false} onChange={(menuBarNotifications) => update({ menuBarNotifications })} />
+                    <FeatureTile key="notifications" label={t.menuBarNotifications} hint={t.menuBarNotificationsHint} preview={<NotificationsTilePreview />} checked={config.menuBarNotifications ?? true} onChange={(menuBarNotifications) => update({ menuBarNotifications })} />
                     <FeatureTile key="displays" label={t.menuBarAllDisplays} hint={t.menuBarAllDisplaysHint} preview={<DisplaysTilePreview />} checked={config.menuBarAllDisplays ?? true} onChange={(menuBarAllDisplays) => update({ menuBarAllDisplays })} />
                   </FeatureTiles>
                 </SubRow>
@@ -1373,6 +1500,7 @@ export function App() {
                       />
                     </Row>
                   </Card>
+                  <QuotesCard t={t} config={config} update={update} />
                   <Card title={t.menuBarExtras}>
                     <Row label={t.menuBarCircle}>
                       <Toggle
@@ -1460,7 +1588,7 @@ export function App() {
                 <SubRow label={t.menuBarIslandAiNotices} hint={t.menuBarIslandAiNoticesHint} open={config.menuBar}>
                   <Toggle
                     label={t.menuBarIslandAiNotices}
-                    checked={config.menuBarIslandAiNotices ?? false}
+                    checked={config.menuBarIslandAiNotices ?? true}
                     onChange={(menuBarIslandAiNotices) => update({ menuBarIslandAiNotices })}
                   />
                 </SubRow>
@@ -1513,15 +1641,15 @@ export function App() {
                   label={t.musicVisualizer}
                   hint={t.musicVisualizerHint}
                   open={playerShown}
-                  preview={
-                    <MusicVisualizerPreview on={config.menuBarMusicVisualizer ?? false} />
-                  }
                 >
-                  <Toggle
-                    label={t.musicVisualizer}
-                    checked={config.menuBarMusicVisualizer ?? false}
-                    onChange={(menuBarMusicVisualizer) => update({ menuBarMusicVisualizer })}
-                  />
+                  <div className="toggle-with-preview">
+                    <MusicVisualizerPreview on={config.menuBarMusicVisualizer ?? false} />
+                    <Toggle
+                      label={t.musicVisualizer}
+                      checked={config.menuBarMusicVisualizer ?? false}
+                      onChange={(menuBarMusicVisualizer) => update({ menuBarMusicVisualizer })}
+                    />
+                  </div>
                 </SubRow>
               </Card>
               {islandShown || usageSeparate ? (
@@ -1711,7 +1839,7 @@ export function App() {
                     onChange={(autoUpdate) => update({ autoUpdate })}
                   />
                 </SubRow>
-                <Row icon={<SettingIcon name="updates" />} label={t.updatesNow} hint={updateHint(t, updateState, version)}>
+                <Row icon={<SettingIcon name="info" />} label={t.updatesNow} hint={updateHint(t, updateState, version)}>
                   {waiting && updateState.kind !== "installing" ? (
                     <button type="button" className="push push-primary" onClick={() => install(waiting)}>
                       {t.updatesInstall}
@@ -1740,7 +1868,7 @@ export function App() {
                   </button>
                 </Row>
                 <Row
-                  icon={<SettingIcon name="clipboard" />}
+                  icon={<SettingIcon name="import" />}
                   label={t.importSettings}
                   hint={importState === "done" ? t.importSettingsDone
                     : importState === "empty" ? t.importSettingsEmpty

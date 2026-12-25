@@ -24,7 +24,7 @@ use windows::{
     Devices::HumanInterfaceDevice::HidDevice,
     Win32::{
         Foundation::{HANDLE, WAIT_OBJECT_0},
-        System::{JobObjects::AssignProcessToJobObject, Threading::WaitForSingleObject},
+        System::Threading::WaitForSingleObject,
     },
 };
 
@@ -115,12 +115,7 @@ fn probe(paths: &[String]) -> Result<Vec<Reading>> {
         .stderr(Stdio::null())
         .spawn()?;
     // The non-inherited job also cleans up if the watcher process crashes.
-    unsafe {
-        if let Err(error) = AssignProcessToJobObject(job.0, HANDLE(child.as_raw_handle())) {
-            let _ = child.kill();
-            return Err(error.into());
-        }
-    }
+    job.assign(&mut child)?;
     query_child(&mut child, paths, 4000)
 }
 
@@ -238,7 +233,7 @@ impl Sources {
                 id,
                 paths: BTreeSet::from([path]),
                 generation: self.generation,
-                next: Instant::now(),
+                next: Instant::now() + profile.settle(),
                 failures: 0,
                 devices: Vec::new(),
             },
@@ -536,6 +531,22 @@ mod tests {
     }
 
     #[test]
+    fn blackshark_dongle_settles_before_its_first_query() {
+        let path = r"\\?\hid#vid_1532&pid_0577&mi_05&col03#7&1&0&0002#{hid}";
+        let other = r"\\?\hid#vid_1532&pid_0577&mi_03#7&1&0&0000#{hid}";
+        let mut sources = Sources::default();
+        sources.add(other.into(), "audio".into());
+        assert!(sources.entries.is_empty(), "only interface 5 is asked");
+        let start = Instant::now();
+        sources.add(path.into(), "headset".into());
+        assert!(
+            sources
+                .deadline()
+                .is_some_and(|next| next >= start + Duration::from_secs(10))
+        );
+    }
+
+    #[test]
     fn watcher_recovery_rejects_old_results_and_keeps_one_probe_in_flight() {
         let path = r"\\?\hid#vid_046d&pid_c53f&mi_02#instance";
         let mut sources = Sources::default();
@@ -761,9 +772,7 @@ mod tests {
             .stderr(Stdio::null())
             .spawn()?;
         let handle = HANDLE(child.as_raw_handle());
-        unsafe {
-            AssignProcessToJobObject(job.0, handle)?;
-        }
+        job.assign(&mut child)?;
         let start = Instant::now();
         assert!(query_child(&mut child, &["fixture".into()], 100).is_err());
         drop(job);

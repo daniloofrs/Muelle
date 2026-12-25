@@ -92,8 +92,8 @@ impl AppBar {
     }
 
     /// Clears the cached reservation so the next `reserve` call re-applies
-    /// `ABM_QUERYPOS` / `ABM_SETPOS` (e.g. after a display hotplug or taskbar
-    /// hide resets the monitor's work area).
+    /// `ABM_QUERYPOS` / `ABM_SETPOS` (e.g. after a display hotplug, taskbar
+    /// hide, or session unlock resets the monitor's work area).
     pub fn invalidate(&mut self) {
         self.reserved = None;
     }

@@ -27,7 +27,7 @@ use super::{
     MUSIC_FOCUS_LOST, MUSIC_LEVELS_CHANGED, MirrorEvent, NOTICE_TIMER, PANEL_CLOSE_DONE,
     PANEL_CLOSE_TIMER, POINTER_TIMER, PROGRESS_TIMER, REGISTRY_CHANGED, SECONDS_TIMER, SHELF_DRAG,
     SHRINK_WINDOW, SPI_SETWORKAREA, STATUS_CHANGED, TICK, TICK_PENDING, TRACK_GAP_TIMER,
-    TRAY_CHANGED, TRAY_REGISTRY_CHANGED, USAGE_CHANGED, VOLUME_CAPTURE_LOST, VOLUME_TIMER,
+    TRAY_CHANGED, TRAY_REGISTRY_CHANGED, VOLUME_CAPTURE_LOST, VOLUME_TIMER,
     WM_MOUSELEAVE, WM_POWERBROADCAST,
 };
 
@@ -105,8 +105,7 @@ pub(super) fn hit_test(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
 pub(super) static ISLAND_HOOK_WINDOW: AtomicIsize = AtomicIsize::new(0);
 
 /// The window of a copy of the bar on another display: the bar's gestures,
-/// popups and hiding, as on the primary bar. No keyboard: the music popup's
-/// Space shortcut is the primary bar's.
+/// popups, hiding and music keys, as on the primary bar.
 pub(super) unsafe extern "system" fn mirror_proc(
     hwnd: HWND,
     msg: u32,
@@ -120,6 +119,16 @@ pub(super) unsafe extern "system" fn mirror_proc(
         // never let `DefWindowProcW` run GDI background erasure on resize.
         WM_ERASEBKGND => return LRESULT(1),
         WM_CLOSE => MirrorEvent::Dismiss,
+        WM_KEYDOWN => MirrorEvent::Key(w.0 as u16, l.0 as usize & (1 << 30) != 0),
+        WM_CHAR => MirrorEvent::Char(w.0 as u16),
+        // As on the primary bar: look again once the focus has settled.
+        WM_ACTIVATE if w.0 & 0xffff == 0 => {
+            unsafe {
+                let _ = PostMessageW(Some(hwnd), MUSIC_FOCUS_LOST, WPARAM(0), LPARAM(0));
+            }
+            return LRESULT(0);
+        }
+        MUSIC_FOCUS_LOST => MirrorEvent::FocusLost,
         WM_LBUTTONDOWN => {
             launcher::note_menu_bar_press();
             let (x, y) = at();
@@ -327,8 +336,8 @@ pub(super) unsafe extern "system" fn bar_proc(
         // updating then was dropped. From the message loop the dock is never
         // busy, and a burst of them makes a single update.
         // WM_TIMECHANGE: the clock or time zone was changed.
-        WM_TIMER | WM_POWERBROADCAST | WM_TIMECHANGE | STATUS_CHANGED | USAGE_CHANGED
-        | WM_SETTINGCHANGE | WM_DPICHANGED => {
+        WM_TIMER | WM_POWERBROADCAST | WM_TIMECHANGE | STATUS_CHANGED | WM_SETTINGCHANGE
+        | WM_DPICHANGED => {
             if msg == WM_POWERBROADCAST && matches!(w.0, 7 | 18) {
                 app::menu_bar_accessories_reset();
             }
