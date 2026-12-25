@@ -6,8 +6,8 @@
 //! wakes for them. They stop with the Dock out of sight, with Windows'
 //! animations off and on energy saver, and the rest stays, still.
 //!
-//! Settings can take away the hat and the snow (`Config::holiday_theme`); the
-//! frost and its mist stay.
+//! Settings can take away all holiday decoration including frost and mist
+//! (`Config::holiday_theme`).
 
 use std::{cell::Cell, sync::OnceLock};
 
@@ -245,9 +245,9 @@ pub struct Holiday {
 }
 
 impl Holiday {
-    /// For a Dock `(length, height)` along `edge`; `None` while it is
-    /// switched off. The frost goes in the `glass`, whose shape cuts it.
-    /// Without the `theme` there is only the frost and its mist.
+    /// For a Dock `(length, height)` along `edge`; `None` while the season
+    /// or `theme` is switched off. The frost goes in the `glass`, whose shape
+    /// cuts it.
     pub fn new(
         gfx: &Gfx,
         layers: &VisualCollection,
@@ -260,7 +260,7 @@ impl Holiday {
         let (Some(hat), Some(snow), Some(frost)) = (hat(), snow(), frost()) else {
             return Ok(None);
         };
-        if !HOLIDAY_DECORATION {
+        if !HOLIDAY_DECORATION || !theme {
             return Ok(None);
         }
         let side = (height * HAT).min(HAT_LARGEST * scale).round();
@@ -416,8 +416,8 @@ mod tests {
                 holiday.set_visible(true)?;
                 self.drifters.set(holiday.drifters.len());
             }
-            // Only the frost lies in the glass, with the theme and without.
-            assert_eq!(glass.Children()?.Count()?, 1);
+            // Frost lies in the glass only while the holiday theme is enabled.
+            assert_eq!(glass.Children()?.Count()?, i32::from(self.theme));
             Ok(())
         }
 
