@@ -237,7 +237,7 @@ fn puff(
 }
 
 pub struct Holiday {
-    /// Everything but the frost, from the glass's corner on.
+    /// What may stand out of the glass, from its corner on.
     group: ContainerVisual,
     drifters: Vec<Drifter>,
     running: Cell<bool>,
@@ -277,7 +277,8 @@ impl Holiday {
             Ok(())
         };
         let frost_area = (0.0, 0.0, FROST.0 * side, FROST.1 * side);
-        place(&glass.Children()?, frost, frost_area)?;
+        let inside = glass.Children()?;
+        place(&inside, frost, frost_area)?;
 
         let group = gfx.compositor.CreateContainerVisual()?;
         let children = group.Children()?;
@@ -290,7 +291,8 @@ impl Holiday {
         mist.SetStretch(CompositionStretch::Fill)?;
         for index in 0..PUFFS {
             let puff = puff(gfx, &mist, index, side, long)?;
-            children.InsertAtTop(&puff.visual)?;
+            let layer = if theme { &children } else { &inside };
+            layer.InsertAtTop(&puff.visual)?;
             drifters.push(puff);
         }
         if theme {
@@ -405,6 +407,8 @@ mod tests {
             )?;
             glass.SetSize(Vector2::new(length, height))?;
             glass.SetOffset(Vector3::new(at.0, at.1, 0.0))?;
+            // As the real one, it cuts what it holds.
+            glass.SetClip(&gfx.compositor.CreateInsetClip()?)?;
             let layers = root.Children()?;
             layers.InsertAtTop(&glass)?;
             let edge = DockEdge::Bottom;

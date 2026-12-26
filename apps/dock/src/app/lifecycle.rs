@@ -286,6 +286,7 @@ pub fn run() -> Result<()> {
         muelle_config::migrate_legacy_folder();
         let config = load_config();
         strings::set_language(config.language);
+        crate::mascot::custom::set(config.mascot_design.as_ref());
         crate::appearance::set(config.appearance);
         crate::appearance::set_menu_bar(config.menu_bar_appearance);
         let roster = roster_from(&config);
@@ -393,6 +394,7 @@ pub fn run() -> Result<()> {
             hovered: None,
             preview_candidate: None,
             preview: None,
+            jump_lists: crate::jump_lists::JumpLists::default(),
             group_view: None,
             group_was_open: None,
             folder_stack: None,
@@ -866,8 +868,13 @@ impl App {
 
     /// Forces the primary dock and all display mirrors to re-reserve their
     /// AppBar strips on the next layout pass (for example after an HDMI
-    /// display hotplug or after Explorer hides a newly created taskbar).
+    /// display hotplug, session unlock, or after Explorer hides a newly
+    /// created taskbar). A menu bar can skip layout entirely when its
+    /// appearance hasn't changed.
     pub(super) fn invalidate_appbars(&mut self) {
+        if let Some(bar) = &mut self.menubar {
+            bar.repair_work_areas();
+        }
         if let Some(appbar) = &mut self.appbar {
             appbar.invalidate();
         }

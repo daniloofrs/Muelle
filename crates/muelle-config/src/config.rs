@@ -7,9 +7,9 @@ use crate::{
     DockApps, DockAutoHideSpeed, DockDensity, DockGroup, DockPosition, DockWidget, ExplorerIcon,
     FolderSort, FolderView, GenieSpeed, ICON_SIZE_RANGE, ICON_TILE_SCALE_RANGE, IconPlate,
     IconTileStyle, IslandPosition, IslandStyle, MAX_ICON_TILE_COLORS, MAX_MAGNIFIED_SIZE,
-    MAX_QUOTE_CHARS, MAX_QUOTES, MascotCharacter, MenuBarIcon, PinnedFolder, PlayerStyle,
-    QuoteChange, SearchConfig, StartIcon, UsageGauge, UsageGrouping, WeatherCity, WeatherLocation,
-    WeatherLocationMode, WeatherStyle, WeatherTemperatureUnit, WindowPreviews,
+    MAX_QUOTE_CHARS, MAX_QUOTES, MascotCharacter, MascotDesign, MenuBarIcon, PinnedFolder,
+    PlayerStyle, QuoteChange, SearchConfig, StartIcon, UsageGauge, UsageGrouping, WeatherCity,
+    WeatherLocation, WeatherLocationMode, WeatherStyle, WeatherTemperatureUnit, WindowPreviews,
 };
 
 pub const CURRENT_VERSION: u32 = 1;
@@ -501,6 +501,9 @@ pub struct Config {
     /// Which one: Claude's crab by default, the cat, the fox, the capybara,
     /// the mochi or the girl.
     pub mascot_character: MascotCharacter,
+    /// The mascot the user made with an AI, kept while another one is chosen.
+    #[serde(deserialize_with = "crate::mascot_design::saved")]
+    pub mascot_design: Option<MascotDesign>,
     /// Keep a lively companion on the visible Dock between events, visiting
     /// the menu bar now and then. On by default; does not prevent automatic
     /// hiding or animate in energy saver.
@@ -711,36 +714,29 @@ impl Config {
             .take(MAX_ICON_TILE_COLORS)
             .collect();
         // First, where it was, and as the menu it opened.
-        if let Some(path) = self.shortcuts_folder.take() {
-            let plain = |path: &str| path.trim().trim_end_matches(['\\', '/']).to_lowercase();
-            if self
+        if let Some(path) = self.shortcuts_folder.take()
+            && self
                 .pinned_folders
                 .iter()
-                .all(|folder| plain(&folder.path) != plain(&path))
-            {
-                let folder = PinnedFolder {
-                    path,
-                    view: FolderView::List,
-                    sort: FolderSort::Name,
-                };
-                self.pinned_folders.insert(0, folder);
-            }
+                .all(|folder| folder_key(&folder.path) != folder_key(&path))
+        {
+            let folder = PinnedFolder {
+                path,
+                view: FolderView::List,
+                sort: FolderSort::Name,
+            };
+            self.pinned_folders.insert(0, folder);
         }
         let mut seen_folders = std::collections::HashSet::new();
         self.pinned_folders = self
             .pinned_folders
             .into_iter()
             .filter_map(|mut folder| {
-                let trimmed = folder.path.trim().trim_end_matches(['\\', '/']);
-                let normalized = if trimmed.len() == 2 && trimmed.ends_with(':') {
-                    format!("{trimmed}\\")
-                } else {
-                    trimmed.to_owned()
-                };
+                let normalized = folder_path(&folder.path);
                 if normalized.is_empty() || normalized.chars().any(char::is_control) {
                     return None;
                 }
-                if !seen_folders.insert(normalized.to_lowercase()) {
+                if !seen_folders.insert(folder_key(&normalized)) {
                     return None;
                 }
                 folder.path = normalized;
@@ -850,6 +846,36 @@ impl Config {
         } else {
             1.0
         }
+    }
+}
+
+/// Whether `path` follows the rules of Unix: `/` is a folder, only `/` parts
+/// names, and upper and lower case differ. Never on Windows.
+fn is_unix_path(path: &str) -> bool {
+    cfg!(unix) && path.starts_with('/')
+}
+
+/// `path` without what is too much at its ends; empty if nothing is left.
+fn folder_path(path: &str) -> String {
+    if is_unix_path(path) {
+        let trimmed = path.trim_end_matches('/');
+        return if trimmed.is_empty() { "/" } else { trimmed }.to_owned();
+    }
+    let trimmed = path.trim().trim_end_matches(['\\', '/']);
+    if trimmed.len() == 2 && trimmed.ends_with(':') {
+        format!("{trimmed}\\")
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+/// The same for two paths of one folder.
+fn folder_key(path: &str) -> String {
+    let path = folder_path(path);
+    if is_unix_path(&path) {
+        path
+    } else {
+        path.to_lowercase()
     }
 }
 
@@ -980,6 +1006,7 @@ impl Default for Config {
             holiday_theme: true,
             mascot: true,
             mascot_character: MascotCharacter::Santa,
+            mascot_design: None,
             mascot_always_visible: true,
             mascot_break_reminder: false,
             check_updates: true,

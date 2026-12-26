@@ -49,3 +49,4 @@ pub mod volume_keys;
 pub mod watch;
 pub mod wifi;
 pub mod winkey;
+pub mod worker_job;

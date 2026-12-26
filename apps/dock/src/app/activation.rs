@@ -1140,6 +1140,15 @@ impl App {
             is_desktop_focused(foreground),
             crate::strings::text(),
         );
+        // A maximized app relies on the shell's work area for its title bar.
+        if let Some(bar) = &mut self.menubar
+            && tracker::screen_rect(foreground).is_some_and(|(_, maximized)| maximized)
+            && let Some(display) = window_screen(foreground)
+            && let Some(hwnd) = bar.window_on(display)
+            && let Some(active) = bar.bar_mut(hwnd.0 as isize)
+        {
+            active.repair_work_area();
+        }
         self.schedule_stand_in();
         if attention_changed {
             self.sync_badge_visuals()?;

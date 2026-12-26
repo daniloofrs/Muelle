@@ -41,6 +41,7 @@ mod gfx;
 mod group_view;
 mod guard;
 mod holiday;
+mod jump_lists;
 mod mascot;
 mod media;
 mod menu;
@@ -65,7 +66,6 @@ mod tray;
 mod usage;
 mod volume_osd;
 mod weather;
-mod worker_job;
 
 use std::env;
 
