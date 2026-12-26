@@ -2806,3 +2806,63 @@ fn native_quote_keeps_clear_of_the_island_and_the_icons() -> Result<()> {
     assert!(bar.zones.iter().all(|zone| zone.2 != Action::Quote));
     Ok(())
 }
+
+#[test]
+fn monitor_in_place_updates_text_without_rebuilding_bar_and_falls_back_when_wider() -> Result<()> {
+    use anyhow::Context;
+    use windows::Win32::System::WinRT::{
+        CreateDispatcherQueueController, DQTAT_COM_STA, DQTYPE_THREAD_CURRENT,
+        DispatcherQueueOptions,
+    };
+    let _queue = unsafe {
+        CreateDispatcherQueueController(DispatcherQueueOptions {
+            dwSize: size_of::<DispatcherQueueOptions>() as u32,
+            threadType: DQTYPE_THREAD_CURRENT,
+            apartmentType: DQTAT_COM_STA,
+        })?
+    };
+    let gfx = Gfx::new()?;
+    let mut widgets = MenuBarWidgets::default();
+    widgets.system_monitor = true;
+    let mut bar = MenuBar::create(&gfx, false, true, widgets)?;
+    bar.set_visible(false)?;
+
+    let initial = vec![
+        ["CPU 88%".to_owned(), "RAM 88%".to_owned()],
+        ["↑ 88 KB/s".to_owned(), "↓ 88 KB/s".to_owned()],
+    ];
+    let mut look = bar.look.clone().context("initial look")?;
+    look.monitor = Some(initial);
+    bar.apply_look(&gfx, look)?;
+
+    let container_before = bar
+        .monitor_layer
+        .as_ref()
+        .map(|l| l.container.clone())
+        .context("monitor container")?;
+
+    // Narrower/equal reading updates in place without rebuilding `bar.surface`.
+    let smaller = vec![
+        ["CPU 4%".to_owned(), "RAM 52%".to_owned()],
+        ["↑ 0 KB/s".to_owned(), "↓ 3 KB/s".to_owned()],
+    ];
+    assert!(bar.try_update_monitor_in_place(&gfx, &smaller)?);
+    let container_after = bar
+        .monitor_layer
+        .as_ref()
+        .map(|l| l.container.clone())
+        .context("monitor container after")?;
+    assert_eq!(container_before, container_after);
+    assert_eq!(
+        bar.look.as_ref().and_then(|l| l.monitor.as_ref()),
+        Some(&smaller)
+    );
+
+    // Wider text must return `false` so `monitor_tick` falls back to full `build()`.
+    let wider = vec![
+        ["CPU 100%".to_owned(), "RAM 100%".to_owned()],
+        ["↑ 999.9 MB/s".to_owned(), "↓ 999.9 MB/s".to_owned()],
+    ];
+    assert!(!bar.try_update_monitor_in_place(&gfx, &wider)?);
+    Ok(())
+}

@@ -339,6 +339,7 @@ impl MenuBar {
             notifications_summary: ToastSummary::default(),
             notifications_seen: 0,
             notifications_silenced: false,
+            monitor_layer: None,
         };
         // A copy draws once the primary bar gives it something to draw.
         if primary {

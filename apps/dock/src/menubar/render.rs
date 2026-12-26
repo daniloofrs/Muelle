@@ -170,6 +170,135 @@ fn sync_gradient_layer(
 }
 
 impl MenuBar {
+    fn brush_monitor_columns(
+        gfx: &Gfx,
+        columns: &[[String; 2]],
+        scale: f32,
+        ink: Ink,
+    ) -> Result<Vec<[Option<LabelBrush>; 2]>> {
+        let mut out = Vec::with_capacity(columns.len());
+        for [top, bottom] in columns {
+            let brush_line = |line: &str| -> Result<Option<LabelBrush>> {
+                if line.is_empty() {
+                    Ok(None)
+                } else {
+                    Ok(Some(
+                        gfx.text_brush_sized(line, scale, MONITOR_FONT, false, ink)?,
+                    ))
+                }
+            };
+            out.push([brush_line(top)?, brush_line(bottom)?]);
+        }
+        Ok(out)
+    }
+
+    fn paint_monitor_sprites(
+        c: &Compositor,
+        container: &ContainerVisual,
+        brushed_columns: &[[Option<LabelBrush>; 2]],
+        widths: [f32; 3],
+        zone_left: f32,
+        height: f32,
+        scale: f32,
+    ) -> Result<f32> {
+        let px = |logical: f32| (logical * scale).round();
+        let children = container.Children()?;
+        children.RemoveAll()?;
+        let mut left = zone_left;
+        let col_count = brushed_columns.len();
+        for (column, pair) in brushed_columns.iter().enumerate() {
+            for (row, entry) in pair.iter().enumerate() {
+                let Some(brush) = entry else {
+                    continue;
+                };
+                let top = if row == 0 {
+                    height / 2.0 - brush.height + px(MONITOR_TUCK)
+                } else {
+                    height / 2.0 - px(MONITOR_TUCK)
+                };
+                let visual = c.CreateSpriteVisual()?;
+                visual.SetSize(Vector2 {
+                    X: brush.width,
+                    Y: brush.height,
+                })?;
+                visual.SetOffset(Vector3 {
+                    X: left.round(),
+                    Y: top.round(),
+                    Z: 0.0,
+                })?;
+                visual.SetBrush(&brush.brush)?;
+                children.InsertAtTop(&visual)?;
+            }
+            left += widths.get(column).copied().unwrap_or(0.0);
+            if column + 1 < col_count {
+                left += px(MONITOR_COLUMN_GAP);
+            }
+        }
+        Ok(left)
+    }
+
+    /// Swaps only the system monitor text sprites when column count, theme,
+    /// scale, and ratcheted column widths still fit, avoiding a full bar rebuild.
+    pub(super) fn try_update_monitor_in_place(
+        &mut self,
+        gfx: &Gfx,
+        columns: &[[String; 2]],
+    ) -> Result<bool> {
+        let (Some(layer), Some(old_look)) = (&self.monitor_layer, &self.look) else {
+            return Ok(false);
+        };
+        if old_look.monitor.as_deref() == Some(columns) {
+            return Ok(true);
+        }
+        if layer.col_count != columns.len()
+            || (layer.scale - old_look.scale).abs() > f32::EPSILON
+            || layer.light != old_look.light
+            || (self.monitor_widths.0 - layer.scale).abs() > f32::EPSILON
+            || columns.len() > self.monitor_widths.1.len()
+        {
+            return Ok(false);
+        }
+        let ink = if layer.light { Ink::Dark } else { Ink::Light };
+        let brushed = Self::brush_monitor_columns(gfx, columns, layer.scale, ink)?;
+        for (column, pair) in brushed.iter().enumerate() {
+            let widest = pair
+                .iter()
+                .flatten()
+                .map(|brush| brush.width)
+                .fold(0.0, f32::max);
+            if widest > self.monitor_widths.1[column] {
+                return Ok(false);
+            }
+        }
+        Self::paint_monitor_sprites(
+            &gfx.compositor,
+            &layer.container,
+            &brushed,
+            self.monitor_widths.1,
+            layer.zone_left,
+            layer.height,
+            layer.scale,
+        )?;
+        if let Some(look) = &mut self.look {
+            look.monitor = Some(columns.to_vec());
+        }
+        let mut fallback_mirrors = false;
+        for mirror in &mut self.mirrors {
+            if let Some(m) = &mut mirror.mirror
+                && let Some(src) = &mut m.source
+            {
+                src.monitor = Some(columns.to_vec());
+            }
+            if !mirror.try_update_monitor_in_place(gfx, columns)? {
+                fallback_mirrors = true;
+            }
+        }
+        if fallback_mirrors {
+            self.sync_mirrors(gfx);
+        }
+        Ok(true)
+    }
+
     /// The icon before the app's name, `side` pixels square, as it is while
     /// its menu is `open` or closed; if it `moves`, it gets there from the
     /// other state. The ring fills, Windows' squares turn, and all dip.
@@ -312,6 +441,7 @@ impl MenuBar {
 
     pub(super) fn build(&mut self, gfx: &Gfx, look: &Look) -> Result<()> {
         self.music_bars.clear();
+        self.monitor_layer = None;
         let c = &gfx.compositor;
         let scale = look.scale;
         let px = |logical: f32| (logical * scale).round();
@@ -470,25 +600,7 @@ impl MenuBar {
         }
 
         if let Some(columns) = &look.monitor {
-            let mut brushed_columns: Vec<Vec<Option<LabelBrush>>> =
-                Vec::with_capacity(columns.len());
-            for pair in columns {
-                let mut col = Vec::with_capacity(2);
-                for line in pair {
-                    if line.is_empty() {
-                        col.push(None);
-                    } else {
-                        col.push(Some(gfx.text_brush_sized(
-                            line,
-                            scale,
-                            MONITOR_FONT,
-                            false,
-                            ink,
-                        )?));
-                    }
-                }
-                brushed_columns.push(col);
-            }
+            let brushed_columns = Self::brush_monitor_columns(gfx, columns, scale, ink)?;
             if self.monitor_widths.0 != scale {
                 self.monitor_widths = (scale, [0.0; 3]);
             }
@@ -505,36 +617,25 @@ impl MenuBar {
             }
             let widths = self.monitor_widths.1;
             let zone_left = left_end + px(ITEM_GAP);
-            let mut left = zone_left;
-            let col_count = brushed_columns.len();
-            for (column, pair) in brushed_columns.iter().enumerate() {
-                for (row, entry) in pair.iter().enumerate() {
-                    let Some(brush) = entry else {
-                        continue;
-                    };
-                    let top = if row == 0 {
-                        height / 2.0 - brush.height + px(MONITOR_TUCK)
-                    } else {
-                        height / 2.0 - px(MONITOR_TUCK)
-                    };
-                    let visual = c.CreateSpriteVisual()?;
-                    visual.SetSize(Vector2 {
-                        X: brush.width,
-                        Y: brush.height,
-                    })?;
-                    visual.SetOffset(Vector3 {
-                        X: left.round(),
-                        Y: top.round(),
-                        Z: 0.0,
-                    })?;
-                    visual.SetBrush(&brush.brush)?;
-                    layers.InsertAtTop(&visual)?;
-                }
-                left += widths.get(column).copied().unwrap_or(0.0);
-                if column + 1 < col_count {
-                    left += px(MONITOR_COLUMN_GAP);
-                }
-            }
+            let monitor_container = c.CreateContainerVisual()?;
+            layers.InsertAtTop(&monitor_container)?;
+            let left = Self::paint_monitor_sprites(
+                c,
+                &monitor_container,
+                &brushed_columns,
+                widths,
+                zone_left,
+                height,
+                scale,
+            )?;
+            self.monitor_layer = Some(super::MonitorLayer {
+                container: monitor_container,
+                zone_left,
+                height,
+                scale,
+                light: look.light,
+                col_count: brushed_columns.len(),
+            });
             self.zones
                 .push((zone_left - slop, left + slop, Action::SystemMonitor));
             left_end = left + px(ITEM_GAP);

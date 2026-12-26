@@ -1048,6 +1048,9 @@ pub struct MenuBar {
     /// Widest each monitor column has been at this scale: digits changing
     /// width must not shift the rest of the bar every two seconds.
     monitor_widths: (f32, [f32; 3]),
+    /// Retained container for the system monitor text sprites so `monitor_tick`
+    /// can swap them in place without rebuilding the rest of the bar.
+    monitor_layer: Option<MonitorLayer>,
     hwnd: HWND,
     _target: DesktopWindowTarget,
     /// Stable parent: content refreshes must not restart reveal animations.
@@ -1249,6 +1252,16 @@ pub struct MenuBar {
     notifications_max_scroll: f32,
     pending_open_notification: Option<String>,
     pending_dnd_change: Option<bool>,
+}
+
+/// Retained container and geometry for in-place system monitor text updates.
+struct MonitorLayer {
+    container: ContainerVisual,
+    zone_left: f32,
+    height: f32,
+    scale: f32,
+    light: bool,
+    col_count: usize,
 }
 
 /// What a copy of the bar on another display needs of its own.

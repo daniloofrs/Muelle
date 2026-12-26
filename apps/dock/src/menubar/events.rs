@@ -1312,10 +1312,16 @@ impl MenuBar {
         unsafe {
             SetTimer(Some(self.hwnd), MONITOR_TIMER, MONITOR_EVERY_MS, None);
         }
+        let lines = self.monitor_lines();
+        if let Some(columns) = &lines
+            && self.try_update_monitor_in_place(gfx, columns)?
+        {
+            return Ok(());
+        }
         let Some(mut look) = self.look.clone() else {
             return self.refresh(gfx);
         };
-        look.monitor = self.monitor_lines();
+        look.monitor = lines;
         self.apply_look(gfx, look)
     }
 
