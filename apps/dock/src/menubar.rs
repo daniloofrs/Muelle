@@ -472,7 +472,7 @@ struct Look {
     bluetooth_devices: Vec<bluetooth::PairedDevice>,
     brightness: Option<u8>,
     system_light: bool,
-    notifications: Vec<ToastNotification>,
+    notifications: Arc<[ToastNotification]>,
     dnd: bool,
     /// Unread Windows toast notifications are waiting in Notification Center.
     unread_notifications: usize,
@@ -1242,6 +1242,7 @@ pub struct MenuBar {
     bluetooth_devices_shared: Arc<Mutex<Vec<bluetooth::PairedDevice>>>,
     brightness: Option<u8>,
     notifications: Vec<ToastNotification>,
+    notifications_arc: Arc<[ToastNotification]>,
     notifications_summary: ToastSummary,
     notifications_seen: i64,
     notifications_silenced: bool,

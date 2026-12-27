@@ -9,7 +9,10 @@ use muelle_shell::{
     status::{self, AudioWatch, Network, Volume},
     system,
 };
-use std::time::{Duration, Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use windows::Win32::{
     Foundation::{HWND, POINT, RECT, SYSTEMTIME},
     System::SystemInformation::GetLocalTime,
@@ -663,6 +666,7 @@ impl MenuBar {
                         self.dismissed_ids.insert(item.id);
                     }
                     self.notifications.clear();
+                    self.notifications_arc = Arc::from([]);
                     self.unread_notifications = 0;
                     self.notifications_scroll = 0.0;
                     return self.refresh(gfx);
@@ -670,6 +674,7 @@ impl MenuBar {
                 IslandAction::DismissNotification(id) => {
                     self.dismissed_ids.insert(id);
                     self.notifications.retain(|n| n.id != id);
+                    self.notifications_arc = Arc::from(self.notifications.as_slice());
                     return self.refresh(gfx);
                 }
                 IslandAction::OpenNotification(id) => {
@@ -683,6 +688,7 @@ impl MenuBar {
                     }
                     self.dismissed_ids.insert(id);
                     self.notifications.retain(|n| n.id != id);
+                    self.notifications_arc = Arc::from(self.notifications.as_slice());
                     self.dismiss_island(gfx)?;
                     return Ok(());
                 }
@@ -1162,9 +1168,9 @@ impl MenuBar {
                 .flatten(),
             system_light: muelle_shell::system::uses_light_theme(),
             notifications: if self.panel == Some(Island::Notifications) {
-                self.notifications.clone()
+                Arc::clone(&self.notifications_arc)
             } else {
-                Vec::new()
+                Arc::from([])
             },
             dnd: self.dnd,
             unread_notifications: usize::from(has_unread_toasts(

@@ -1649,6 +1649,15 @@ pub(super) unsafe extern "system" fn wndproc(
             if let Some(quiet) = &mut app.quiet {
                 quiet.update();
             }
+            if app.config.menu_bar_custom_notifications {
+                let dnd = app.notifications_silenced();
+                if let Some(bar) = &mut app.menubar {
+                    bar.set_dnd(&app.gfx, dnd)?;
+                }
+                if dnd && let Some(banners) = &mut app.notification_banners {
+                    banners.clear();
+                }
+            }
             app.sync_bells()
         }),
         NOTIFICATIONS_CHANGED => with_app("notificações", notifications_changed),

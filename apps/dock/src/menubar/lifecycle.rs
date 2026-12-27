@@ -284,6 +284,7 @@ impl MenuBar {
             icon_center: None,
             network_name: None,
             notifications: Vec::new(),
+            notifications_arc: Arc::from([]),
             dismissed_ids: std::collections::HashSet::new(),
             unread_notifications: 0,
             dnd: false,
@@ -673,9 +674,9 @@ impl MenuBar {
             Vec::new()
         };
         look.notifications = if self.panel == Some(Island::Notifications) {
-            self.notifications.clone()
+            Arc::clone(&self.notifications_arc)
         } else {
-            Vec::new()
+            Arc::from([])
         };
         look.dnd = self.dnd;
         look.unread_notifications = self.unread_notifications;
@@ -1013,6 +1014,7 @@ impl MenuBar {
             .filter(|n| !self.dismissed_ids.contains(&n.id))
             .collect();
         self.notifications = filtered;
+        self.notifications_arc = Arc::from(self.notifications.as_slice());
         if newly_arrived > 0 && self.panel != Some(Island::Notifications) {
             self.unread_notifications = self.unread_notifications.saturating_add(newly_arrived);
         }

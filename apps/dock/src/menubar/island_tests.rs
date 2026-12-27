@@ -2822,8 +2822,10 @@ fn monitor_in_place_updates_text_without_rebuilding_bar_and_falls_back_when_wide
         })?
     };
     let gfx = Gfx::new()?;
-    let mut widgets = MenuBarWidgets::default();
-    widgets.system_monitor = true;
+    let widgets = MenuBarWidgets {
+        system_monitor: true,
+        ..MenuBarWidgets::default()
+    };
     let mut bar = MenuBar::create(&gfx, false, true, widgets)?;
     bar.set_visible(false)?;
 

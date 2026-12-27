@@ -58,7 +58,7 @@ static SHELL_HOST_CACHE_PID: AtomicU32 = AtomicU32::new(0);
 static NON_SHELL_HOST_CACHE_PID: AtomicU32 = AtomicU32::new(0);
 static SHELL_HOST_CACHE_AT_MS: AtomicU64 = AtomicU64::new(0);
 
-const CHECK_EVERY: Duration = Duration::from_millis(300);
+const CHECK_EVERY: Duration = Duration::from_millis(750);
 const MAX_HISTORY: usize = 60;
 const FILETIME_UNIX_EPOCH_SECS: i64 = 11_644_473_600;
 
@@ -137,21 +137,30 @@ pub fn parse_toast_payload(xml: &str, app_id: &str) -> Option<ParsedToast> {
     })
 }
 
+fn contains_ascii_ignore_case(haystack: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    haystack
+        .windows(needle.len())
+        .any(|w| w.eq_ignore_ascii_case(needle))
+}
+
 fn is_chat_app(app_id: &str) -> bool {
-    let lower = app_id.to_ascii_lowercase();
+    let bytes = app_id.as_bytes();
     [
-        "whatsapp",
-        "telegram",
-        "discord",
-        "signal",
-        "messenger",
-        "teams",
-        "slack",
-        "element",
-        "viber",
+        b"whatsapp".as_slice(),
+        b"telegram",
+        b"discord",
+        b"signal",
+        b"messenger",
+        b"teams",
+        b"slack",
+        b"element",
+        b"viber",
     ]
     .iter()
-    .any(|needle| lower.contains(needle))
+    .any(|needle| contains_ascii_ignore_case(bytes, needle))
 }
 
 fn extract_toast_images(xml: &str, app_id: &str) -> (Option<String>, bool, Option<String>) {
@@ -191,15 +200,27 @@ fn extract_toast_images(xml: &str, app_id: &str) -> (Option<String>, bool, Optio
 }
 
 fn xml_attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
-    let needle_dq = format!("{name}=\"");
-    if let Some(pos) = tag.find(&needle_dq) {
-        let val = &tag[pos + needle_dq.len()..];
-        return val.find('"').map(|end| &val[..end]);
-    }
-    let needle_sq = format!("{name}='");
-    if let Some(pos) = tag.find(&needle_sq) {
-        let val = &tag[pos + needle_sq.len()..];
-        return val.find('\'').map(|end| &val[..end]);
+    let tag_bytes = tag.as_bytes();
+    let name_bytes = name.as_bytes();
+    let mut i = 0;
+    while i + name_bytes.len() + 2 <= tag_bytes.len() {
+        if let Some(rel) = tag[i..].find(name) {
+            let start = i + rel;
+            let after_name = start + name_bytes.len();
+            let boundary_ok =
+                start == 0 || matches!(tag_bytes[start - 1], b' ' | b'\t' | b'\r' | b'\n');
+            if boundary_ok
+                && tag_bytes.get(after_name) == Some(&b'=')
+                && let Some(&quote @ (b'"' | b'\'')) = tag_bytes.get(after_name + 1)
+            {
+                let val_start = after_name + 2;
+                let val = &tag[val_start..];
+                return val.find(quote as char).map(|end| &val[..end]);
+            }
+            i = after_name.max(start + 1);
+        } else {
+            break;
+        }
     }
     None
 }
@@ -379,11 +400,11 @@ impl NotificationWatch {
                     return;
                 };
                 let mut last_seen_id = initial.iter().map(|n| n.id).max().unwrap_or(0);
-                let mut last_dnd = query_windows_dnd().unwrap_or(false);
+                let initial_dnd = query_windows_dnd().unwrap_or(false);
                 {
                     let mut guard = worker_shared.lock().unwrap_or_else(PoisonError::into_inner);
                     guard.history = initial;
-                    guard.dnd = last_dnd;
+                    guard.dnd = initial_dnd;
                 }
                 let _ = ready.send(true);
                 // Post initial snapshot so the bell has history and DND state immediately.
@@ -403,7 +424,6 @@ impl NotificationWatch {
                         Ok(WatchCmd::SetDnd(enabled)) => {
                             let _ = set_windows_dnd(enabled);
                             let confirmed = query_windows_dnd().unwrap_or(enabled);
-                            last_dnd = confirmed;
                             {
                                 let mut guard =
                                     worker_shared.lock().unwrap_or_else(PoisonError::into_inner);
@@ -424,15 +444,8 @@ impl NotificationWatch {
                     }
 
                     let mut should_notify = false;
-                    if let Some(win_dnd) = query_windows_dnd()
-                        && win_dnd != last_dnd
-                    {
-                        last_dnd = win_dnd;
-                        let mut guard =
-                            worker_shared.lock().unwrap_or_else(PoisonError::into_inner);
-                        guard.dnd = win_dnd;
-                        should_notify = true;
-                    }
+                    // DND changes arrive via event-driven `quiet::Watch` (`QUIET_CHANGED`),
+                    // so this loop only checks SQLite's `data_version()`.
 
                     let now = database.data_version();
                     if now.is_some() && now != version {
