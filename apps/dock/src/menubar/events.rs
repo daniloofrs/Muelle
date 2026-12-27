@@ -129,6 +129,7 @@ impl MenuBar {
             self.audio_outputs =
                 muelle_shell::audio_devices::devices(muelle_shell::audio_devices::Flow::Output);
             self.audio_sessions = muelle_shell::audio_sessions::active_sessions();
+            self.request_app_sessions_refresh();
         }
         self.apply_volume_reading(gfx, volume)
     }
@@ -169,6 +170,20 @@ impl MenuBar {
         }));
         self.apply_volume_reading(gfx, updated)?;
         Ok(updated)
+    }
+
+    pub fn app_sessions_loaded(&mut self, gfx: &Gfx) -> Result<()> {
+        let Some(sessions) = self.app_volume_worker.take_ready() else {
+            return Ok(());
+        };
+        if self.panel != Some(Island::Volume) || self.app_volume_drag.is_some() {
+            return Ok(());
+        }
+        self.app_sessions = sessions;
+        if self.app_sessions.is_empty() {
+            self.volume_mixer_expanded = false;
+        }
+        self.refresh(gfx)
     }
 
     pub(super) fn apply_volume_reading(&mut self, gfx: &Gfx, volume: Option<Volume>) -> Result<()> {
@@ -373,7 +388,10 @@ impl MenuBar {
             .map(|hit| hit.action)
         {
             match action {
-                IslandAction::Notice(button) => return self.press_notice(gfx, button),
+                IslandAction::Notice(button) => {
+                    self.press_notice(button);
+                    return Ok(());
+                }
                 // The shelf tells the primary bar of the change, which
                 // redraws itself and its copies.
                 IslandAction::ShelfRemove(id) => {
@@ -455,7 +473,34 @@ impl MenuBar {
                     }
                     return Ok(());
                 }
-                IslandAction::Volume(_) | IslandAction::Seek(_) => return Ok(()), // Handled on press/drag.
+                IslandAction::Volume(_) | IslandAction::AppVolume(_, _) | IslandAction::Seek(_) => {
+                    return Ok(());
+                } // Handled on press/drag.
+                IslandAction::ToggleVerticalMixer => {
+                    if !self.volume_mixer_expanded {
+                        self.volume_mixer_expanded = !self.app_sessions.is_empty();
+                        if self.volume_mixer_expanded {
+                            self.request_app_sessions_refresh();
+                        }
+                    } else {
+                        self.volume_mixer_expanded = false;
+                    }
+                }
+                IslandAction::ToggleAppMute(idx) => {
+                    if let Some(entry) = self.app_sessions.get_mut(idx) {
+                        if entry.session.percent == 0 {
+                            entry.session.muted = false;
+                            entry.session.percent = 50;
+                            self.app_volume_worker
+                                .set_volume(entry.session.pids.clone(), 50);
+                        } else {
+                            let next = !entry.session.muted;
+                            self.app_volume_worker
+                                .set_mute(entry.session.pids.clone(), next);
+                            entry.session.muted = next;
+                        }
+                    }
+                }
                 IslandAction::Mute => {
                     if let Some(audio) = &mut self.audio {
                         audio.toggle_mute()?;
@@ -526,7 +571,7 @@ impl MenuBar {
                     self.audio_sessions = muelle_shell::audio_sessions::active_sessions();
                     return self.refresh(gfx);
                 }
-                IslandAction::ToggleAppMute(pid) => {
+                IslandAction::ToggleSessionMute(pid) => {
                     let _ = muelle_shell::audio_sessions::toggle_session_mute(pid);
                     self.audio_sessions = muelle_shell::audio_sessions::active_sessions();
                     return self.refresh(gfx);
@@ -804,7 +849,7 @@ impl MenuBar {
             }
             Some(Action::HiddenIcons) => launcher::toggle_hidden_icons(anchor),
             // Opened outside the app borrow.
-            Some(Action::InputLanguage | Action::Quote) => {}
+            Some(Action::InputLanguage | Action::Quote | Action::Weather) => {}
             // Windows' own pages list which apps use each device.
             Some(Action::Microphone) => {
                 let _ = launcher::open_from("ms-settings:privacy-microphone", origin);
@@ -864,6 +909,25 @@ impl MenuBar {
     /// Shows the active app name pressed while its menu is open.
     pub fn set_active_app_held(&mut self, gfx: &Gfx, open: bool) -> Result<()> {
         self.hold(gfx, Action::ActiveApp, open)
+    }
+
+    /// The weather, on screen, if `x`, `y` (window pixels) are on it.
+    pub fn weather_at(&self, x: f32, y: f32) -> Option<RECT> {
+        self.button_at(Action::Weather, x, y)
+    }
+
+    /// Where the weather is on screen, while the bar shows it.
+    pub fn weather_button(&self) -> Option<RECT> {
+        let (left, ..) = self
+            .zones
+            .iter()
+            .find(|(_, _, action)| *action == Action::Weather)?;
+        self.weather_at(*left, 0.0)
+    }
+
+    /// Keeps the bar on screen while the forecast hangs from it.
+    pub fn set_weather_open(&mut self, gfx: &Gfx, open: bool) -> Result<()> {
+        self.hold(gfx, Action::Weather, open)
     }
 
     /// Whether `x`, `y` (window pixels) are on the notification bell button.
@@ -1096,6 +1160,7 @@ impl MenuBar {
                     accessory_readings(&monitor.snapshot())
                 }),
             monitor: self.monitor_lines(),
+            weather: self.weather.as_ref().map(|(_, weather)| weather.clone()),
             language: strings::language(),
             screen: monitor.screen,
             scale: monitor.scale,
@@ -1185,6 +1250,12 @@ impl MenuBar {
                 crate::shelf::Snapshot::default()
             },
             shelf_dropping: self.shelf_dropping,
+            volume_mixer_expanded: self.volume_mixer_expanded && !self.app_sessions.is_empty(),
+            app_sessions: self
+                .app_sessions
+                .iter()
+                .map(super::volume_mixer::AppSessionView::from)
+                .collect(),
         };
         self.apply_look(gfx, look)
     }
@@ -1495,7 +1566,7 @@ impl MenuBar {
             look.battery.is_some(),
         );
         // The notice takes the popup's place while it is up.
-        if self.notice.is_some() && self.mirror.is_none() {
+        if self.notice.is_some() {
             self.panel = Some(Island::Notice);
         }
         look.notice = self.notice.clone();

@@ -45,8 +45,9 @@ use crate::{
 
 use super::{
     ACCESSORIES_CHANGED, APPBAR_CALLBACK, AUDIO_CHANGED, AUDIO_TICK_PENDING, BLUETOOTH_CHANGED,
-    HEIGHT, Island, Look, MEDIA_CHANGED, MenuBar, MenuBarWidgets, Mirror, REGISTRY_CHANGED,
-    STATUS_CHANGED, Span, Status, TRAY_CHANGED, TRAY_REGISTRY_CHANGED, keyboard, shelf_panel,
+    BarWeather, HEIGHT, Island, Look, MEDIA_CHANGED, MenuBar, MenuBarWidgets, Mirror,
+    REGISTRY_CHANGED, STATUS_CHANGED, Span, Status, TRAY_CHANGED, TRAY_REGISTRY_CHANGED,
+    WeatherKey, keyboard, shelf_panel,
     window::{ISLAND_HOOK_WINDOW, bar_proc, mirror_proc, set_hit_zones},
 };
 
@@ -157,6 +158,7 @@ impl MenuBar {
             monitor: None,
             thermals: None,
             monitor_reading: muelle_shell::monitor::Reading::default(),
+            weather: None,
             monitor_widths: (0.0, [0.0; 3]),
             hwnd,
             _target: target,
@@ -341,6 +343,14 @@ impl MenuBar {
             notifications_seen: 0,
             notifications_silenced: false,
             monitor_layer: None,
+            app_volume_worker: super::volume_mixer::AppVolumeWorker::new(hwnd),
+            app_sessions: Vec::new(),
+            volume_mixer_expanded: false,
+            app_volume_drag: None,
+            suppress_app_volume_release: false,
+            app_volume_controls: Vec::new(),
+            pending_app_volume: None,
+            app_tip_zones: Vec::new(),
         };
         // A copy draws once the primary bar gives it something to draw.
         if primary {
@@ -423,6 +433,10 @@ impl MenuBar {
             self.keyboard = None;
             self.cancel_progress();
             self.release_volume(None)?;
+            self.release_app_volume(None);
+            self.app_volume_worker.invalidate();
+            self.volume_mixer_expanded = false;
+            self.app_sessions.clear();
         }
         if self.visible == visible {
             return Ok(());
@@ -432,6 +446,8 @@ impl MenuBar {
         // Let place() make the single reservation as the bar returns.
         if visible {
             self.invalidate_missing_strip();
+            // One may have come while a full-screen app hid the bar.
+            crate::claude::recheck();
         }
         if !visible && self.auto_hide {
             self.revealed = false;
@@ -501,6 +517,17 @@ impl MenuBar {
     /// Where the bar is on screen, shown or not.
     pub fn bounds(&self) -> RECT {
         self.bounds
+    }
+
+    /// The strips where the bar and its copies show over the desktop without
+    /// reserving them (Intelligent hiding). The same while they are hidden, so
+    /// the icons never move with them.
+    pub fn open_strips(&self) -> Vec<RECT> {
+        std::iter::once(self)
+            .chain(&self.mirrors)
+            .filter(|bar| bar.smart && !bar.hide_setting)
+            .map(|bar| bar.bounds)
+            .collect()
     }
 
     /// Window handle of the bar covering `screen`, if currently visible.
@@ -583,6 +610,14 @@ impl MenuBar {
             .find(|bar| bar.hwnd.0 as isize == hwnd)
     }
 
+    /// Where the weather is on the bar whose window is `hwnd`, this or a copy.
+    pub fn weather_button_of(&self, hwnd: isize) -> Option<RECT> {
+        std::iter::once(self)
+            .chain(&self.mirrors)
+            .find(|bar| bar.hwnd.0 as isize == hwnd)?
+            .weather_button()
+    }
+
     /// This bar, or the copy that `button`, on screen, belongs to.
     pub fn bar_at(&mut self, button: RECT) -> &mut MenuBar {
         let x = (button.left + button.right) / 2;
@@ -629,6 +664,12 @@ impl MenuBar {
         look.library_search = self.library_search.clone();
         look.library_search_focused = self.library_search_focused;
         look.library_selected = self.library_selected;
+        look.volume_mixer_expanded = self.volume_mixer_expanded && !self.app_sessions.is_empty();
+        look.app_sessions = self
+            .app_sessions
+            .iter()
+            .map(super::volume_mixer::AppSessionView::from)
+            .collect();
     }
 
     /// Draws the primary bar's `look` on this copy's display.
@@ -686,11 +727,6 @@ impl MenuBar {
         look.system_light = muelle_shell::system::uses_light_theme();
         look.picture = self.picture.as_ref().map(|(file, _)| file.clone());
         look.dim_app = active.is_some_and(|active| active != display);
-        // Only the primary bar shows the notices.
-        look.notice = None;
-        if look.panel == Some(Island::Notice) {
-            look.panel = None;
-        }
         if let Some(mirror) = &mut self.mirror {
             mirror.source = Some(look.clone());
         }
@@ -894,6 +930,27 @@ impl MenuBar {
         self.refresh(gfx)
     }
 
+    /// What the weather shown was made from; none while it is off.
+    pub fn weather_key(&self) -> Option<WeatherKey> {
+        self.weather.as_ref().map(|(key, _)| *key)
+    }
+
+    pub fn set_weather(
+        &mut self,
+        gfx: &Gfx,
+        weather: Option<(WeatherKey, BarWeather)>,
+    ) -> Result<()> {
+        let same = self.weather.as_ref().map(|(_, shown)| shown)
+            == weather.as_ref().map(|(_, shown)| shown);
+        self.weather = weather;
+        if same { Ok(()) } else { self.refresh(gfx) }
+    }
+
+    /// Whether a bar is there to be read, not hidden for a full-screen app.
+    pub fn is_present(&self) -> bool {
+        self.visible || self.mirrors.iter().any(|bar| bar.visible)
+    }
+
     pub fn set_accessories_enabled(&mut self, gfx: &Gfx, enabled: bool) -> Result<()> {
         if self.accessories_enabled == enabled {
             return Ok(());
@@ -961,11 +1018,19 @@ impl MenuBar {
         self.refresh(gfx)
     }
 
+    pub(super) fn request_app_sessions_refresh(&mut self) {
+        let icon_side = (18.0 * self.scale.max(1.0)).round().max(1.0) as u32;
+        self.app_volume_worker.request_refresh(icon_side);
+    }
+
     /// The volume slider, output selector and per-app mixer under the speaker icon.
     pub(super) fn open_volume_panel(&mut self, gfx: &Gfx) -> Result<()> {
         self.audio_outputs =
             muelle_shell::audio_devices::devices(muelle_shell::audio_devices::Flow::Output);
         self.audio_sessions = muelle_shell::audio_sessions::active_sessions();
+        self.volume_mixer_expanded = false;
+        self.app_sessions.clear();
+        self.request_app_sessions_refresh();
         self.open_icon_panel(gfx, Island::Volume)
     }
 

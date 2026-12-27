@@ -21,6 +21,7 @@ mod bluetooth;
 mod claude;
 mod clock;
 mod desktop_corner;
+mod desktop_date;
 mod desktop_widgets;
 mod dock_accessories;
 mod dock_media;
@@ -130,6 +131,7 @@ fn main() -> Result<()> {
         ["--restore"] => {
             app::request_quit();
             let restored = taskbar::give_back();
+            muelle_shell::desktop_icons::release();
             muelle_shell::desktop_icons::finish();
             if !restored {
                 bail!(
@@ -225,6 +227,8 @@ fn run_dock(recovered: bool) -> Result<()> {
     }
     // Keep the recovery channel alive through startup errors and final cleanup.
     let _recovery_event = guard::spawn(recovered)?;
+    // Before anything reads or changes the work area.
+    muelle_shell::desktop_icons::recover();
     let result = initialize_dock();
     if let Err(error) = &result {
         recovery::graphics_error(error);
@@ -234,6 +238,7 @@ fn run_dock(recovered: bool) -> Result<()> {
         ));
     }
     taskbar::give_back_on_exit();
+    muelle_shell::desktop_icons::release();
     // Icons the work-area changes moved to another display go back before
     // the process, and the thread putting them back, end.
     muelle_shell::desktop_icons::finish();

@@ -6,6 +6,7 @@ import {
 import { Segmented } from "./controls";
 import type { Texts } from "./i18n";
 import { MascotPreview } from "./MascotPreview";
+import { SettingIcon } from "./visuals";
 
 /** Where something was asked: its answer is shown there. */
 type Spot = "make" | "gallery" | "paste";
@@ -92,15 +93,19 @@ export function MascotMaker({ t, saved, link, enabled, onUse }: {
     publishedMascot(saved).then((found) => { if (current) setPlace(found); }, () => {});
     return () => { current = false; };
   }, [saved]);
+  // An answer can come when another mascot is already in use: it is not about that one.
+  const inUse = useRef("");
+  inUse.current = JSON.stringify(saved);
   const send = async (change: Promise<MascotPlace | void>) => {
+    const about = inUse.current;
     setProblem(null);
     setRemoving(false);
     setSending(true);
     try {
       const next = await change;
-      if (mounted.current) setPlace(next ?? null);
+      if (mounted.current && inUse.current === about) setPlace(next ?? null);
     } catch (error) {
-      if (mounted.current) fail("gallery", error, "gallery");
+      if (mounted.current && inUse.current === about) fail("gallery", error, "gallery");
     }
     if (mounted.current) setSending(false);
   };
@@ -131,8 +136,8 @@ export function MascotMaker({ t, saved, link, enabled, onUse }: {
       <span aria-live="polite">{said ? said.done ? t.mascotMakeCopied : t.mascotCopyFailed : label}</span></button>;
   };
   const problems: Record<Exclude<MascotProblem, "cancelled">, string> = {
-    signin: t.mascotMakeSignIn, limit: t.mascotMakeLimit, failed: t.mascotMakeFailed, drawing: t.mascotMakeDrawing,
-    gallery: t.mascotGalleryFailed, missing: t.mascotGalleryMissing, refused: t.mascotGalleryRefused, busy: t.mascotGalleryBusy,
+    signin: t.mascotMakeSignIn, limit: t.mascotMakeLimit, failed: t.mascotMakeFailed, drawing: t.mascotMakeDrawing, reference: t.mascotMakeReference,
+    gallery: t.mascotGalleryFailed, missing: t.mascotGalleryMissing, refused: t.mascotGalleryRefused, busy: t.mascotGalleryBusy, key: t.mascotGalleryKey,
   };
 
   const problemAt = (spot: Spot) => problem?.spot === spot && problem.what !== "cancelled"
@@ -172,11 +177,10 @@ export function MascotMaker({ t, saved, link, enabled, onUse }: {
       {saved && !place ? <button type="button" className="push" disabled={sending || working} data-busy={sending || undefined} onClick={() => void send(publishMascot(saved))}>
         {sending ? t.mascotWait : t.mascotPublish.replace("{name}", saved.name)}</button> : null}
       {placed ? <span role="status" data-status={place?.status}>{placed.replace("{name}", saved?.name ?? "")}</span> : null}
-      {place?.status === "approved" ? <button type="button" className="push" onClick={() => void openMascotGallery(place.id)}>{t.mascotPublishedView}</button> : null}
+      {place?.status === "approved" ? <button type="button" className="push push-web" onClick={() => void openMascotGallery(place.id)}>{t.mascotPublishedView}<SettingIcon name="external" size={12} /></button> : null}
       {place?.mine && place.status !== "rejected" ? <button type="button" className={removing ? "push push-danger" : "push"} disabled={sending} data-busy={sending || undefined}
         onClick={() => { if (removing) void send(unpublishMascot(place.id)); else setRemoving(true); }}>
         <span aria-live="polite">{sending ? t.mascotWait : removing ? t.mascotRemoveSure : t.mascotPublishedRemove}</span></button> : null}
-      {place?.status === "approved" ? null : <button type="button" className="push" onClick={() => void openMascotGallery()}>{t.mascotGallery}</button>}
     </div>
     {problemAt("gallery")}
     {saved && !place ? <p>{t.mascotPublishHint}</p> : null}

@@ -101,7 +101,10 @@ pub(super) unsafe extern "system" fn on_win_event(
         // Restored from outside the dock (Alt+Tab, the app itself): no shell
         // hook reports it, and a window the dock still thought minimized kept
         // its thumbnail and skipped the genie on its next minimize.
-        with_app("restaurar", App::sync);
+        with_app("restaurar", |app| {
+            app.schedule_stand_in();
+            app.sync()
+        });
     } else if event == EVENT_SYSTEM_FOREGROUND {
         if taskbar::is_exposed(hwnd) {
             // Windows gives the taskbar the focus at sign-in, which raises an
@@ -319,6 +322,13 @@ fn press_menu_bar(app: &mut App, window: isize, x: f32, y: f32) -> Result<Option
     if let Some(button) = on(app, window, |bar| bar.active_app_button(x, y)) {
         return app.active_app_menu(button);
     }
+    if let Some(button) = on(app, window, |bar| bar.weather_at(x, y)) {
+        let gfx = app.gfx.clone();
+        if let Some(bar) = &mut app.menubar {
+            bar.with_bar(&gfx, window, |bar| bar.dismiss_island(&gfx))?;
+        }
+        return app.press_bar_weather(window, button);
+    }
     let gfx = app.gfx.clone();
     let Some(primary) = &mut app.menubar else {
         return Ok(None);
@@ -449,6 +459,7 @@ pub fn menu_bar_mirror_event(hwnd: HWND, event: crate::menubar::MirrorEvent) -> 
                     if !bar.press_progress(&gfx, x, y)?
                         && !bar.press_library_search(&gfx, x, y)?
                         && !bar.press_library_scroll(&gfx, x, y)?
+                        && !bar.press_app_volume(&gfx, x, y)?
                     {
                         bar.press_volume(&gfx, x, y)?;
                     }
@@ -458,11 +469,12 @@ pub fn menu_bar_mirror_event(hwnd: HWND, event: crate::menubar::MirrorEvent) -> 
                     let seek = bar.release_progress(Some(x));
                     let search = bar.release_library_search(&gfx, Some(x))?;
                     let library = bar.release_library_scroll(&gfx, Some(y))?;
+                    let app_volume = bar.release_app_volume(Some((x, y)));
                     let volume = bar.release_volume(Some((x, y)))?;
                     if seek {
                         bar.progress_tick(&gfx)?;
                     }
-                    if !tray && !seek && !search && !library && !volume {
+                    if !tray && !seek && !search && !library && !app_volume && !volume {
                         click = Some((x, y));
                     }
                 }
@@ -471,6 +483,7 @@ pub fn menu_bar_mirror_event(hwnd: HWND, event: crate::menubar::MirrorEvent) -> 
                     bar.release_progress(None);
                     bar.release_library_search(&gfx, None)?;
                     bar.release_library_scroll(&gfx, None)?;
+                    bar.release_app_volume(None);
                     bar.release_volume(None)?;
                 }
                 MirrorEvent::PointerMoved(x, y) => bar.pointer_moved(&gfx, x, y)?,
@@ -485,6 +498,8 @@ pub fn menu_bar_mirror_event(hwnd: HWND, event: crate::menubar::MirrorEvent) -> 
                     used = bar.scroll_usage_at(&gfx, point, delta)?
                 }
                 MirrorEvent::VolumeFlush => bar.flush_volume()?,
+                MirrorEvent::AppVolumeFlush => bar.flush_app_volume(),
+                MirrorEvent::AppSessionsLoaded => bar.app_sessions_loaded(&gfx)?,
                 MirrorEvent::ProgressTick => bar.progress_tick(&gfx)?,
                 MirrorEvent::BluetoothDevicesChanged => bar.bluetooth_devices_changed(&gfx)?,
                 MirrorEvent::Dismiss => bar.dismiss_island(&gfx)?,
@@ -516,6 +531,7 @@ pub fn menu_bar_slider_press(x: f32, y: f32) {
             && !bar.press_progress(&app.gfx, x, y)?
             && !bar.press_library_search(&app.gfx, x, y)?
             && !bar.press_library_scroll(&app.gfx, x, y)?
+            && !bar.press_app_volume(&app.gfx, x, y)?
         {
             bar.press_volume(&app.gfx, x, y)?;
         }
@@ -538,12 +554,13 @@ pub fn menu_bar_slider_release(point: Option<(f32, f32)>) -> bool {
             let seek = bar.release_progress(point.map(|point| point.0));
             let search = bar.release_library_search(&app.gfx, point.map(|point| point.0))?;
             let library = bar.release_library_scroll(&app.gfx, point.map(|point| point.1))?;
+            let app_volume = bar.release_app_volume(point);
             let volume = bar.release_volume(point)?;
             if seek {
                 bar.progress_tick(&app.gfx)?;
             }
             sync_tray_order(app, window)?;
-            Ok(tray || seek || search || library || volume)
+            Ok(tray || seek || search || library || app_volume || volume)
         }
         None => Ok(false),
     })
@@ -553,6 +570,24 @@ pub fn menu_bar_volume_flush() {
     with_app("volumen", |app| match &mut app.menubar {
         Some(bar) => bar.flush_volume(),
         None => Ok(()),
+    });
+}
+
+pub fn menu_bar_app_volume_flush() {
+    with_app("volumen por app", |app| {
+        if let Some(bar) = &mut app.menubar {
+            bar.flush_app_volume();
+        }
+        Ok(())
+    });
+}
+
+pub fn menu_bar_app_sessions_loaded() {
+    with_app("sesiones de audio por app", |app| {
+        if let Some(bar) = &mut app.menubar {
+            bar.app_sessions_loaded(&app.gfx)?;
+        }
+        Ok(())
     });
 }
 
@@ -1256,7 +1291,9 @@ pub(super) unsafe extern "system" fn wndproc(
             // SAFETY: `hwnd` is this live window on its owning UI thread.
             unsafe { SetTimer(Some(hwnd), BIN_TIMER, BIN_DELAY_MS, None) };
         }
-        WM_SETTINGCHANGE if w.0 == SPI_SETWORKAREA => {}
+        WM_SETTINGCHANGE if w.0 == SPI_SETWORKAREA => {
+            muelle_shell::desktop_icons::work_area_changed()
+        }
         WM_SETTINGCHANGE if w.0 == SPI_SETDESKWALLPAPER.0 as usize => {
             // FindWindow can return either dock HWND. Both must accept Settings'
             // notification; broadcast duplicates share one queued brush update.

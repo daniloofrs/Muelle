@@ -20,6 +20,7 @@ mod assets;
 mod backdrops;
 mod clock;
 mod companion;
+mod desktop_date;
 pub(crate) use companion::companion_poke;
 mod display_apps;
 mod dock_accessories;
@@ -115,14 +116,18 @@ use crate::{
 
 use menus::run_outside;
 
+pub(crate) use clock::minute_now;
+pub(crate) use desktop_date::desktop_date_event;
+
 pub use events::{
     dock_media_popup_event, dock_notice_event, dock_shelf_popup_event, dock_status_volume_event,
     dock_usage_popup_event, drag_enter, drag_leave, drag_over, drop_files, folder_stack_menu,
     folder_stack_moved, folder_stack_press, folder_stack_press_lost, folder_stack_release,
     folder_stack_scroll, folder_stack_tick, group_view_menu, group_view_moved, group_view_press,
     group_view_press_lost, group_view_release, group_view_tick, menu_bar_accessories_changed,
-    menu_bar_accessories_reset, menu_bar_audio_changed, menu_bar_battery_tick,
-    menu_bar_bluetooth_changed, menu_bar_bluetooth_devices_changed, menu_bar_check_pointer,
+    menu_bar_accessories_reset, menu_bar_app_sessions_loaded, menu_bar_app_volume_flush,
+    menu_bar_audio_changed, menu_bar_battery_tick, menu_bar_bluetooth_changed,
+    menu_bar_bluetooth_devices_changed, menu_bar_check_pointer,
     menu_bar_claude_changed, menu_bar_clicked, menu_bar_dismiss_island, menu_bar_finish_hide,
     menu_bar_finish_panel_close, menu_bar_finish_window_shrink, menu_bar_input_tick,
     menu_bar_island_hover_tick, menu_bar_media_changed, menu_bar_mirror_event,
@@ -692,6 +697,8 @@ enum MenuTarget {
         jump: Vec<jumplist::Target>,
     },
     Dock,
+    /// The date on the desktop.
+    DesktopDate,
     /// The colors of a Dock item's tile (#195).
     IconColor {
         id: String,
@@ -831,9 +838,30 @@ struct Stage {
     edge_zone: RECT,
     /// How far the dock slides toward its screen edge to hide completely.
     slide_distance: f32,
+    /// How deep the strip at its edge is that it takes up, gaps included.
+    depth: i32,
 }
 
 impl Stage {
+    /// The strip along its whole screen edge that the dock takes up.
+    fn strip(&self) -> RECT {
+        let screen = self.key.screen;
+        match self.key.edge {
+            DockEdge::Bottom => RECT {
+                top: screen.bottom - self.depth,
+                ..screen
+            },
+            DockEdge::Left => RECT {
+                right: screen.left + self.depth,
+                ..screen
+            },
+            DockEdge::Right => RECT {
+                left: screen.right - self.depth,
+                ..screen
+            },
+        }
+    }
+
     /// Dock coordinates (along, across) of a screen point. Across is
     /// negative away from the screen edge.
     fn to_dock(&self, point: POINT) -> (f32, f32) {
@@ -949,6 +977,10 @@ pub(crate) struct App {
     /// at sign-in it can cover the desktop for the whole startup, while the
     /// menu bar's glass was sampled, which then stayed a flat dark colour.
     behind_lock_screen: bool,
+    desktop_date: Option<crate::desktop_date::Widget>,
+    /// The menu bar's window was made behind the lock screen, as at sign-in:
+    /// its glass stays black until it is made again on the desktop.
+    bar_behind_lock_screen: bool,
     smart_hidden: bool,
     /// Until when a hidden dock stays out to show an app asking for
     /// attention (see `App::peek_for_attention`).
@@ -1064,6 +1096,9 @@ pub(crate) struct App {
     names: HashMap<String, String>,
     /// Windows whose system transitions are turned off (see `calm_windows`).
     calmed: Vec<isize>,
+    /// Windows that were not "always on top" when they minimized (see
+    /// `App::settle_restored`).
+    ordinary: Vec<isize>,
     /// Windows already minimized when the dock starts get no animation.
     started: bool,
     stage: Option<Stage>,

@@ -700,6 +700,29 @@ impl App {
         Ok(())
     }
 
+    /// Desktop icons stay clear of an Intelligent menu bar and Dock, which show
+    /// over the desktop without reserving their strips.
+    pub(super) fn sync_desktop_icons(&self) {
+        // Never from tests: it moves the icons of the real desktop.
+        if cfg!(test) {
+            return;
+        }
+        let mut strips = self
+            .menubar
+            .as_ref()
+            .map_or_else(Vec::new, MenuBar::open_strips);
+        if self.config.smart_hide && !self.config.auto_hide {
+            let mirrors = self.dock_mirrors.iter().map(|mirror| &mirror.stage);
+            strips.extend(
+                std::iter::once(&self.stage)
+                    .chain(mirrors)
+                    .flatten()
+                    .map(super::Stage::strip),
+            );
+        }
+        muelle_shell::desktop_icons::keep_clear(strips);
+    }
+
     pub(super) fn update_fullscreen(&mut self) -> Result<()> {
         if self.flush_display_apps() {
             self.refresh()?;
@@ -783,6 +806,7 @@ impl App {
             bar.sync_music_meter();
             bar.sync_monitor_state();
         }
+        self.sync_desktop_icons();
         let needs_recheck = fullscreen_recheck_needed(
             fullscreen,
             mirror_fullscreen,

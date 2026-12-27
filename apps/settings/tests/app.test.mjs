@@ -60,6 +60,7 @@ function fixture(section = "menubar", config = {}, save = async () => { }, galle
   const loaded = { ...base, ...config };
   const gallery = section === "gallery";
   const weather = section === "weather";
+  const making = section === "mascotMaker";
   const weatherCalls = [];
   const wallpaperCalls = [], wallpaperPreviews = [], slideshowCalls = [], clockPicks = [], mascotPreviews = [], iconPicks = [];
   const browser = {
@@ -73,7 +74,7 @@ function fixture(section = "menubar", config = {}, save = async () => { }, galle
     ...React,
     useState(initial) {
       const index = stateIndex++;
-      if (!(index in states)) states[index] = !gallery && !weather && index === 0 ? { ...loaded } : !gallery && !weather && initial === "dock" ? section : initial;
+      if (!(index in states)) states[index] = !gallery && !weather && !making && index === 0 ? { ...loaded } : !gallery && !weather && !making && initial === "dock" ? section : initial;
       return [states[index], (value) => { states[index] = typeof value === "function" ? value(states[index]) : value; }];
     },
     useRef(initial) { const index = refIndex++; return refs[index] ??= { current: initial }; },
@@ -112,8 +113,13 @@ function fixture(section = "menubar", config = {}, save = async () => { }, galle
           case "wallpaper_preview": return galleryNative.preview?.() ?? null;
           case "initial_section": return galleryNative.section ?? null;
           case "menu_icon_preview": return null;
+          case "date_fonts": return { display: "data:font/woff2;base64,AA", text: "data:font/woff2;base64,AA", own: null };
+          case "desktop_date_preview": return { words: { day: "SATURDAY", date: "14 NOVEMBER, 2026.", time: "- 12:53 PM -" }, color: "#ffffff", light: true };
           case "linked_mascot": { const link = galleryNative.mascotLink ?? null; galleryNative.mascotLink = null; return link; }
           case "read_mascot": return { design: args.text.startsWith("muelle:") ? { name: "Linked" } : JSON.parse(args.text), art: { src: "data:,", width: 26, height: 19 } };
+          case "mascot_makers": return [];
+          case "published_mascot": return null;
+          case "publish_mascot": return galleryNative.publish(args.design);
           case "pick_menu_icon": iconPicks.push({ ...args }); if (galleryNative.iconProblem) throw galleryNative.iconProblem; return galleryNative.icon ?? null;
           case "wallpaper_selection": return typeof galleryNative.selection === "function" ? galleryNative.selection() : galleryNative.selection ?? null;
           case "apply_wallpaper": wallpaperCalls.push({ ...args }); return galleryNative.apply?.(args.id);
@@ -141,7 +147,7 @@ function fixture(section = "menubar", config = {}, save = async () => { }, galle
     const module = { exports: {} };
     modules.set(filename, module);
     compiled.get(filename)((id) => {
-      if (id === "react" && (filename === path.join(source, "App.tsx") || gallery && filename === path.join(source, "WallpaperGallery.tsx") || weather && filename === path.join(source, "WeatherSettings.tsx") || section === "searchSection" && filename === path.join(source, "SearchSection.tsx"))) return hooks;
+      if (id === "react" && (filename === path.join(source, "App.tsx") || making && filename === path.join(source, "MascotMaker.tsx") || gallery && filename === path.join(source, "WallpaperGallery.tsx") || weather && filename === path.join(source, "WeatherSettings.tsx") || section === "searchSection" && filename === path.join(source, "SearchSection.tsx"))) return hooks;
       if (id in mocks) return mocks[id];
       if (!id.startsWith(".")) return require(id);
       const resolved = path.resolve(path.dirname(filename), id);
@@ -153,10 +159,12 @@ function fixture(section = "menubar", config = {}, save = async () => { }, galle
   const { WallpaperGallery } = load(path.join(source, "WallpaperGallery.tsx"));
   const { WeatherSettings } = load(path.join(source, "WeatherSettings.tsx"));
   const { SearchSection } = load(path.join(source, "SearchSection.tsx"));
+  const { MascotMaker } = load(path.join(source, "MascotMaker.tsx"));
   function render() {
     stateIndex = refIndex = 0; effects.length = 0;
     return gallery ? WallpaperGallery({ texts: texts[loaded.language], onApplied: (preview) => wallpaperPreviews.push(preview) })
       : weather ? WeatherSettings({ config: loaded, texts: texts[loaded.language], onChange: (patch) => { Object.assign(loaded, patch); calls.push(patch); } })
+      : making ? MascotMaker({ t: texts[loaded.language], saved: loaded.mascotDesign, link: null, enabled: false, onUse: () => { } })
       : section === "searchSection" ? SearchSection({
           t: texts[loaded.language],
           search: loaded.search,
@@ -508,7 +516,7 @@ test("retired Windows status-item overrides expose no controls and create no sav
       const controls = [...elements(view.body())].filter((node) => "checked" in node.props);
       assert.deepEqual(controls.map((node) => node.props.label), [texts[language].menuBarShow,
       texts[language].menuBarMusic, texts[language].aiUsage,
-      texts[language].accessoryBattery, texts[language].menuBarSystemMonitor,
+      texts[language].accessoryBattery, texts[language].menuBarSystemMonitor, texts[language].weatherShow,
       texts[language].menuBarNotifications, texts[language].menuBarAllDisplays,
       texts[language].menuBarDimInactive,
       texts[language].menuBarSystemMonitorTemps,
@@ -1068,6 +1076,25 @@ test("menu bar visibility is one choice of three, like the dock's", async () => 
   } finally { unmount(); }
 });
 
+test("the menu bar's weather saves its own choice, and keeps the place when the Dock's card goes", async () => {
+  const bar = fixture("menubar", { weather: false });
+  const close = await bar.mount();
+  try {
+    bar.change(texts.en.weatherShow, true);
+    bar.fire(32);
+    await settle();
+    assert.deepEqual(bar.calls, [{ menuBarWeather: true }]);
+  } finally { close(); }
+  const view = fixture("weather", { menuBar: true, menuBarWeather: true, weather: true, weatherLocationMode: "city" });
+  const unmount = await view.mount();
+  try {
+    view.change(texts.en.weatherShow, false);
+    assert.deepEqual(view.calls, [{ weather: false }]);
+    const location = [...elements(view.body())].find((node) => node.props.label === texts.en.weatherLocation && "open" in node.props);
+    assert.equal(location.props.open, true);
+  } finally { unmount(); }
+});
+
 test("continuous slider movement reaches the Dock before dragging stops", async () => {
   const view = fixture("dock");
   const unmount = await view.mount();
@@ -1231,6 +1258,27 @@ test("the holiday theme can be turned off without changing other dock choices", 
     view.fire(32);
     await settle();
     assert.deepEqual(view.calls, [{ holidayTheme: false }]);
+  } finally { unmount(); }
+});
+
+test("the date on the desktop is off by default, and its choices are saved apart from its place", async () => {
+  const view = fixture("desktop");
+  const unmount = await view.mount();
+  try {
+    const { DesktopDateSettings } = view.module("DesktopDateSettings.tsx");
+    const { DESKTOP_DATE } = view.module("config.ts");
+    globalThis.window.screen = { width: 1920, height: 1080 };
+    const shown = () => [...elements(view.body())].find((node) => node.type === DesktopDateSettings);
+    const html = () => renderToStaticMarkup(React.createElement(DesktopDateSettings, shown().props));
+    assert.ok(html().includes(texts.en.dateShow) && !html().includes(texts.en.dateSize));
+
+    const desktopDate = { ...DESKTOP_DATE, enabled: true, size: 180 };
+    shown().props.onChange({ desktopDate });
+    view.fire(32);
+    await settle();
+    assert.deepEqual(view.calls, [{ desktopDate }]);
+    const on = html();
+    for (const key of ["dateSize", "dateSpacing", "dateShadow", "dateLocked", "dateColorWallpaper"]) assert.ok(on.includes(texts.en[key]), key);
   } finally { unmount(); }
 });
 
@@ -2223,4 +2271,22 @@ test("every Dock card is drawn beside its switch, even while all are off", () =>
   assert.deepEqual(rows.map((row) => row.match(/class="mini-([a-z]+)"/)[1]),
     ["clock", "weather", "media", "usage", "monitor", "shelf", "quote", "accessories", "status"]);
   assert.ok(html.includes(texts.en.quotesSample.split("\n")[0]), "a sample phrase stands in until there is one");
+});
+
+test("the answer of a publish is only shown for the mascot it was about", async () => {
+  const t = texts.en;
+  const [first, second] = [{ name: "First" }, { name: "Second" }];
+  for (const other of [false, true]) {
+    let answer;
+    const view = fixture("mascotMaker", { mascotDesign: first }, undefined, { publish: () => new Promise((done) => { answer = done; }) });
+    await view.mount();
+    const button = (text) => [...elements(view.render())].find((node) => node.type === "button" && renderToStaticMarkup(node).includes(text));
+    button(t.mascotPublish.replace("{name}", "First")).props.onClick();
+    if (other) view.external({ mascotDesign: second });
+    view.render();
+    answer({ id: "1", mine: true, status: "pending", feedback: null });
+    await settle();
+    assert.equal(Boolean(button(t.mascotPublishedRemove)), !other);
+    assert.equal(Boolean(button(t.mascotPublish.replace("{name}", "Second"))), other);
+  }
 });

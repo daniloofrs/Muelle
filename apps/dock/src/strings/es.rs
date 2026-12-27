@@ -32,6 +32,7 @@ pub(super) const TEXT: Strings = Strings {
     sound_apps: "Apps",
     sound_settings: "Configuración de sonido…",
     volume_mixer: "Mezclador de volumen…",
+    volume_muted: "Silenciado",
     edit_quotes: "Editar frases…",
     power_mode: "Modo de energía",
     power_modes: [
@@ -111,6 +112,7 @@ pub(super) const TEXT: Strings = Strings {
     system_force_quit: "Forzar salida…",
     system_no_apps: "No hay aplicaciones abiertas",
     system_sleep: "Suspender",
+    system_hibernate: "Hibernar",
     system_restart: "Reiniciar…",
     system_shut_down: "Apagar…",
     system_lock: "Bloquear pantalla",

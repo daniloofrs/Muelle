@@ -56,6 +56,7 @@ import {
   logError,
   takeSettingsTarget,
   openReleaseNotes,
+  openMascotGallery,
   openRepository,
   openUpstreamRepository,
   diagnostics,
@@ -69,8 +70,9 @@ import { Card, FeatureTile, FeatureTiles, Row, Segmented, Select, Slider, SubRow
 import {
   AccessoriesTilePreview, DisplaysTilePreview, DockCardIcon, DockCardsPreview, DockDensityPreview, DockIconPreview, DockItemPreview, DockPreview, HidingPreview, HoverPreview,
   IslandPreview, MascotPreview, MenuIconPreview, MonitorTilePreview, MusicTilePreview, MusicVisualizerPreview, NotificationsTilePreview, PlayerStylePreview, SettingIcon,
-  SpeedPreview, ThemePreview, UsageGaugePreview, UsageTilePreview, IconStylePreview, TintSwatches,
+  SpeedPreview, ThemePreview, UsageGaugePreview, UsageTilePreview, WeatherTilePreview, IconStylePreview, TintSwatches,
 } from "./visuals";
+import { DesktopDateSettings } from "./DesktopDateSettings";
 import { type SectionId, SectionIcon } from "./icons";
 import { SearchSection } from "./SearchSection";
 import { UpdateBanner } from "./UpdateBanner";
@@ -143,6 +145,9 @@ export function App() {
     return () => { current = false; };
   }, [mascotDesign]);
   const writes = useRef(Promise.resolve(true));
+  const autostartWrites = useRef(Promise.resolve());
+  const autostartConfirmed = useRef(false);
+  const autostartRevision = useRef(0);
   const timer = useRef<number | undefined>(undefined);
   const resetTimer = useRef<number | undefined>(undefined);
 
@@ -208,6 +213,7 @@ export function App() {
       .then(([loaded, starts]) => {
         if (!alive) return;
         setConfig(loaded);
+        autostartConfirmed.current = starts;
         setAutostartState(starts);
         // The only network access in Muelle, and the user can turn it off.
         if (!loaded.checkUpdates) {
@@ -224,7 +230,7 @@ export function App() {
     // bar or the Dock page, at the phrases.
     const openSection = (wanted: string | null) => {
       if (!alive) return;
-      if (wanted === "search" || wanted === "island") setSection(wanted);
+      if (wanted === "search" || wanted === "island" || wanted === "desktop") setSection(wanted);
       if (wanted === "menubar" || wanted === "dock") {
         setSection(wanted);
         setQuotesTarget(true);
@@ -278,14 +284,17 @@ export function App() {
       closing = true;
       // A change can be buffered or queued while an earlier write finishes.
       let drained: Promise<boolean>;
+      let autostartDrained: Promise<void>;
       do {
         drained = flushSettings();
-        if (!await drained) {
+        autostartDrained = autostartWrites.current;
+        const [saved] = await Promise.all([drained, autostartDrained]);
+        if (!saved) {
           event.preventDefault();
           closing = false;
           return;
         }
-      } while (pending.current || writes.current !== drained);
+      } while (pending.current || writes.current !== drained || autostartWrites.current !== autostartDrained);
     });
     return () => {
       alive = false;
@@ -341,10 +350,18 @@ export function App() {
   };
 
   const changeAutostart = useCallback((enabled: boolean) => {
+    const revision = ++autostartRevision.current;
     setAutostartState(enabled);
-    setAutostart(enabled).catch((error) => {
-      setAutostartState(!enabled);
-      setFailed(String(error));
+    autostartWrites.current = autostartWrites.current.then(async () => {
+      try {
+        await setAutostart(enabled);
+        autostartConfirmed.current = enabled;
+      } catch (error) {
+        if (revision === autostartRevision.current) {
+          setAutostartState(autostartConfirmed.current);
+          setFailed(String(error));
+        }
+      }
     });
   }, []);
 
@@ -1149,6 +1166,7 @@ export function App() {
                     onChange={chooseMascot}
                     onReselect={chooseMascot}
                   />
+                  <button type="button" className="push push-web mascot-gallery" onClick={() => void openMascotGallery()}>{t.mascotGallery}<SettingIcon name="external" size={12} /></button>
                 </SubRow>
                 <SubRow label={t.mascotMake} stacked open={showMascotMaker}>
                   {showMascotMaker ? <MascotMaker t={t} saved={mascotDesign} link={mascotLink} enabled={animations}
@@ -1447,6 +1465,7 @@ export function App() {
                     <FeatureTile key="ai" label={t.aiUsage} hint={t.aiUsageHint} preview={<UsageTilePreview />} checked={config.aiUsage} onChange={(aiUsage) => update({ aiUsage })} />
                     <FeatureTile key="accessories" label={t.accessoryBattery} hint={t.accessoryBatteryHint} preview={<AccessoriesTilePreview />} checked={config.accessoryBattery} onChange={(accessoryBattery) => update({ accessoryBattery })} />
                     <FeatureTile key="monitor" label={t.menuBarSystemMonitor} hint={t.menuBarSystemMonitorHint} preview={<MonitorTilePreview />} checked={config.menuBarSystemMonitor ?? false} onChange={(menuBarSystemMonitor) => update({ menuBarSystemMonitor })} />
+                    <FeatureTile key="weather" label={t.weatherShow} hint={t.weatherHint} preview={<WeatherTilePreview />} checked={config.menuBarWeather ?? false} onChange={(menuBarWeather) => update({ menuBarWeather })} />
                     <FeatureTile key="notifications" label={t.menuBarNotifications} hint={t.menuBarNotificationsHint} preview={<NotificationsTilePreview />} checked={config.menuBarNotifications ?? true} onChange={(menuBarNotifications) => update({ menuBarNotifications })} />
                     <FeatureTile key="displays" label={t.menuBarAllDisplays} hint={t.menuBarAllDisplaysHint} preview={<DisplaysTilePreview />} checked={config.menuBarAllDisplays ?? true} onChange={(menuBarAllDisplays) => update({ menuBarAllDisplays })} />
                   </FeatureTiles>
@@ -1610,6 +1629,8 @@ export function App() {
                 </>
               ) : null}
             </>
+          ) : section === "desktop" ? (
+            <DesktopDateSettings config={config} texts={t} onChange={update} wallpaper={wallpaper} />
           ) : section === "island" ? (
             <>
               <Card title={t.groupBehavior}>
@@ -2004,7 +2025,7 @@ function updateHint(t: Texts, state: UpdateState, version: string): string {
   }
 }
 
-const SECTIONS: readonly SectionId[] = ["appearance", "dock", "windows", "menubar", "island", "search", "system"];
+const SECTIONS: readonly SectionId[] = ["appearance", "dock", "desktop", "windows", "menubar", "island", "search", "system"];
 
 const ICON_PROBLEMS: readonly IconProblem[] = ["format", "size", "square", "dimensions", "save"];
 /** What each refusal says. */
@@ -2082,6 +2103,8 @@ function sectionTitle(t: Texts, section: SectionId): string {
       return t.appearance;
     case "dock":
       return t.dock;
+    case "desktop":
+      return t.desktop;
     case "windows":
       return t.windows;
     case "menubar":

@@ -517,6 +517,7 @@ impl MenuBar {
                 fill,
                 value: None,
                 geometry,
+                center_x: None,
                 length: track_len,
                 horizontal: true,
                 position_percent: None,

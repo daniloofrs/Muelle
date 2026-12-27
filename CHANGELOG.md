@@ -10,12 +10,90 @@ copia la sección de la versión que se publica a la release de GitHub.
 
 ### English
 
+- The desktop date takes its new place, color and letters at once when another
+  setting changes with it, instead of up to a minute later.
+
+### Español
+
+- La fecha del escritorio cambia de sitio, color y letra al momento cuando se
+  cambia junto con otro ajuste, y no hasta un minuto después.
+
+## [0.1.55]
+
+### English
+
+- **The date on your desktop**: the day, the date and the time over your wallpaper, under every window. Drag it anywhere, on any display. A new Desktop section in Settings has its letters (or a font of your own), size, spacing, alignment, opacity and shadow, and a color that follows your wallpaper. Off by default.
+- Your own mascot can be made from a logo: write a link in its description and
+  Muelle shows that site's logo to the AI. An AI that cannot see the logo asks
+  for its picture instead of making one up.
+- Mascots made with an AI look better, also with the simpler ones: they start
+  from a ready figure, a head split in two is sent back to be corrected, and
+  well-known people no longer need a photo.
+- After Show Desktop, a window no longer stays above all the others, which made
+  whatever you opened next appear behind it. Thanks to @contactAbdullahAamir for
+  tracking it down (#374, #332).
+- Steam is in the Dock as Steam, not as "Steam Client WebHelper", whose icon did
+  nothing with Steam in the notification area (#370).
+- What lets you remove a mascot you published is no longer lost if its file is
+  damaged or two requests cross, and a mascot is not sent if it cannot be saved
+  (#376). The answer about one mascot no longer shows on another (#377).
+- In Intelligent mode the menu bar and the Dock no longer cover desktop icons:
+  Windows arranges them in the space between the two, and in the whole screen
+  again when Muelle quits. Maximized windows still use the whole screen. With
+  Windows' *Auto arrange icons* off, yours stay exactly where you put them.
+- The menu bar can show the weather: the sky and the temperature, with the
+  forecast on click. Turn it on in Settings → Menu bar; it uses the place and
+  unit chosen in Settings → Dock, and works with the Dock's card off.
+- The menu bar and its popups no longer stay black, without the glass, when
+  Muelle starts behind the lock screen as you turn the PC on.
+- Claude Code's notices show on every display with a menu bar, and opening one
+  closes it on all of them. One that arrives while a full-screen app hides the
+  bar waits up to ten minutes for it to come back, instead of being lost (#379).
+
+### Español
+
+- **La fecha en tu escritorio**: el día, la fecha y la hora sobre tu fondo, debajo de todas las ventanas. Arrástrala a cualquier lugar, en cualquier pantalla. La nueva sección Escritorio de Ajustes permite elegir su letra (o una fuente tuya), tamaño, espacio, alineación, opacidad y sombra, y un color que sigue a tu fondo. Desactivada por defecto.
+- Tu propia mascota puede salir de un logo: escribe un enlace en su descripción
+  y Muelle le enseña a la IA el logo de esa web. Si la IA no puede ver el logo,
+  pide la imagen en vez de inventarse otra cosa.
+- Las mascotas hechas con una IA salen mejor, también con las más sencillas:
+  parten de una figura ya hecha, si la cabeza sale partida en dos se devuelve
+  para corregirla, y para los famosos ya no hace falta una foto.
+- Después de «Mostrar escritorio», una ventana ya no se queda por encima de
+  todas las demás, lo que hacía que lo que abrías después saliera detrás.
+  Gracias a @contactAbdullahAamir por encontrarlo (#374, #332).
+- Steam sale en el Dock como Steam, no como «Steam Client WebHelper», cuyo icono
+  no hacía nada con Steam en el área de notificación (#370).
+- Lo que te permite quitar una mascota que publicaste ya no se pierde si su
+  archivo se daña o se cruzan dos peticiones, y no se envía ninguna si no se
+  puede guardar (#376). La respuesta de una mascota ya no sale en otra (#377).
+- En el modo Inteligente, la barra superior y el Dock ya no tapan los iconos del
+  escritorio: Windows los coloca en el espacio entre ambos, y de nuevo en toda
+  la pantalla al cerrar Muelle. Las ventanas maximizadas siguen usando toda la
+  pantalla. Si *Organizar iconos automáticamente* está desactivado en Windows,
+  los tuyos se quedan justo donde los pusiste.
+- La barra superior puede mostrar el clima: el cielo y la temperatura, con el
+  pronóstico al hacer clic. Se activa en Ajustes → Barra superior; usa el lugar
+  y la unidad elegidos en Ajustes → Dock, y funciona sin la tarjeta del Dock.
+- La barra superior y sus popups ya no se quedan en negro, sin el cristal,
+  cuando Muelle arranca detrás de la pantalla de bloqueo al encender el PC.
+- Los avisos de Claude Code salen en todas las pantallas con barra superior, y
+  al abrir uno se cierra en todas. El que llega mientras una app a pantalla
+  completa oculta la barra la espera hasta diez minutos, en vez de perderse
+  (#379).
+
+## [0.1.54]
+
+### English
+
 - The Open and Save dialogs that Windows runs on their own (File Picker UI
   Host) no longer appear in the Dock as an app (#360).
 - With the Christmas theme off, the cold mist stays within the Dock's glass. It
   floated over its top edge, as a pale band on light wallpapers (#344).
 - Launchpad's right-click menu knows at once what is pinned to the Dock, and
   unpins a browser from it while it is open too (#369).
+- Hibernate, in the menu bar's system menu and in Launchpad's power menu, when
+  it is turned on in Windows' power options, as in Start (#368).
 - Make your own mascot: in Settings → Dock → Character, describe it and Claude
   Code or Codex draws it with the plan you already have. It moves, reacts and
   brings postcards like the built-in ones. With any other AI, copy the
@@ -33,6 +111,9 @@ copia la sección de la versión que se publica a la release de GitHub.
   claros (#344).
 - El clic derecho de Launchpad sabe al momento qué está anclado al Dock, y
   también desancla de él un navegador que está abierto (#369).
+- Hibernar, en el menú del sistema de la barra superior y en el de apagado de
+  Launchpad, si está activado en las opciones de energía de Windows, como en
+  Inicio (#368).
 - Crea tu propia mascota: en Ajustes → Dock → Personaje, descríbela y Claude
   Code o Codex la dibuja con el plan que ya tienes. Se mueve, reacciona y trae
   postales como las demás. Con cualquier otra IA, copia las instrucciones en su

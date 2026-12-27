@@ -242,6 +242,11 @@ impl App {
                 return Ok(());
             }
         }
+        if super::desktop_date::only_date_changed(&self.config, &config) {
+            self.config = config;
+            self.desktop_date_changed();
+            return Ok(());
+        }
         if config.start_icon != self.config.start_icon {
             self.redraw_start();
         }
@@ -284,6 +289,8 @@ impl App {
             || config.appearance != self.config.appearance
             || config.language != self.config.language;
         let follow_changed = config.menu_bar_dim_inactive != self.config.menu_bar_dim_inactive;
+        let date_changed = config.desktop_date != self.config.desktop_date
+            || config.desktop_date_place != self.config.desktop_date_place;
         let moved = config.dock_position != self.config.dock_position
             || config.dock_position_by_display != self.config.dock_position_by_display
             || config.dock_monitor != self.config.dock_monitor
@@ -314,6 +321,9 @@ impl App {
             self.sync()?;
         }
         self.apply_menu_bar_setting();
+        if date_changed {
+            self.desktop_date_changed();
+        }
         self.watch_win_key();
         self.update_menu_bar_app()?;
         self.calm_windows();
@@ -528,6 +538,8 @@ impl App {
         self.sync_dock_moments();
         self.sync_menu_bar_displays();
         self.apply_edge_settings();
+        self.sync_desktop_icons();
+        self.sync_weather();
         self.sync_volume_osd_hook();
         self.sync_notifications_setting();
         self.sync_desktop_widgets_setting();

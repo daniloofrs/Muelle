@@ -52,6 +52,7 @@ pub(super) fn volume_panel_height(outputs: usize, sessions: usize) -> f32 {
     HEADER_SLIDER_HEIGHT + outputs_height + sessions_height + FOOTER_HEIGHT
 }
 
+#[expect(dead_code, reason = "kept alongside upstream volume_mixer during v0.1.55 sync")]
 fn truncate_name(name: &str, max_chars: usize) -> String {
     let mut chars = name.chars();
     let head: String = chars.by_ref().take(max_chars).collect();
@@ -63,6 +64,7 @@ fn truncate_name(name: &str, max_chars: usize) -> String {
 }
 
 impl MenuBar {
+    #[expect(dead_code, reason = "kept alongside upstream volume_mixer during v0.1.55 sync")]
     pub(super) fn draw_volume_panel(
         &mut self,
         gfx: &Gfx,
@@ -177,6 +179,7 @@ impl MenuBar {
             fill,
             value: Some(pct_visual),
             geometry,
+            center_x: None,
             length: track_len,
             horizontal: true,
             position_percent: None,
@@ -371,7 +374,7 @@ impl MenuBar {
                     app_bar_y - px(4.0),
                     px(22.0),
                     px(18.0),
-                    IslandAction::ToggleAppMute(app.pid),
+                    IslandAction::ToggleSessionMute(app.pid),
                 ));
 
                 let app_track_left = pad + px(22.0);

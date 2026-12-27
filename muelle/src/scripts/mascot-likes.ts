@@ -11,6 +11,41 @@ function liked(): Set<string> {
   }
 }
 
+/** The list is kept for a minute before it reaches the page (`api/mascots.ts`),
+ *  so a reload may bring a count from before the press: until that copy
+ *  expires, the one the gallery answered then is the good one. */
+const RECENT = "muelle-likes-recent";
+const RECENT_FOR = 90_000;
+
+function recent(): Record<string, { likes: number; at: number }> {
+  try {
+    const all: unknown = JSON.parse(localStorage.getItem(RECENT) ?? "{}");
+    if (typeof all !== "object" || all === null) return {};
+    return Object.fromEntries(
+      Object.entries(all).filter(
+        ([, one]) => Number.isInteger(one?.likes) && Math.abs(Date.now() - one.at) < RECENT_FOR,
+      ),
+    );
+  } catch {
+    return {};
+  }
+}
+
+/** A random number of this browser's own, so that two devices on the same
+ *  connection count as two. Without storage, the connection counts as one. */
+function device(): string | undefined {
+  const STORED = "muelle-device";
+  try {
+    const known = localStorage.getItem(STORED);
+    if (known) return known;
+    const made = crypto.randomUUID();
+    localStorage.setItem(STORED, made);
+    return made;
+  } catch {
+    return undefined;
+  }
+}
+
 const people = new Intl.NumberFormat("en", { notation: "compact" });
 
 export interface Likes {
@@ -61,9 +96,16 @@ export function initLikes(root: HTMLElement): Likes {
       button.addEventListener("animationend", () => delete button.dataset.pop, { once: true });
     }
     try {
-      const { likes: now } = await tell({ action: "like", id, on });
-      set(on, Number(now) || 0);
-      localStorage.setItem(STORE, JSON.stringify([...mine]));
+      const answer = await tell({ action: "like", id, device: device(), on });
+      const now = Number(answer.likes) || 0;
+      set(on, now);
+      try {
+        localStorage.setItem(STORE, JSON.stringify([...mine]));
+        const counts = { ...recent(), [id]: { likes: now, at: Date.now() } };
+        localStorage.setItem(RECENT, JSON.stringify(counts));
+      } catch {
+        // The gallery has it; only this browser will not remember.
+      }
     } catch {
       set(!on, likes);
     }
@@ -73,13 +115,15 @@ export function initLikes(root: HTMLElement): Likes {
   root.addEventListener("click", (event) => {
     const use = (event.target as Element).closest<HTMLAnchorElement>('a[href^="muelle://mascot/"]');
     // Counting is not worth an error in the way.
-    if (use) tell({ action: "use", id: use.href.split("/").pop() }).catch(() => undefined);
+    const id = use?.href.split("/").pop();
+    if (id) tell({ action: "use", id, device: device() }).catch(() => undefined);
   });
 
   return {
     bind(button, mascot) {
       // Before the database counts them there is nothing to press.
       button.hidden = mascot.likes === undefined;
+      if (!button.hidden) mascot.likes = recent()[mascot.id]?.likes ?? mascot.likes;
       shown.set(button, mascot);
       show(button, mascot);
     },
