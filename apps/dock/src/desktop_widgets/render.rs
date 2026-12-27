@@ -9,7 +9,7 @@ use muelle_shell::icons::IconImage;
 use windows::{
     UI::{
         Color,
-        Composition::{CompositionSurfaceBrush, ContainerVisual},
+        Composition::{CompositionSurfaceBrush, ContainerVisual, SpriteVisual},
     },
     Win32::{
         Foundation::RECT,
@@ -402,11 +402,100 @@ pub fn format_net_rate(bytes_per_sec: u64) -> String {
     }
 }
 
-/// Rebuilds the composition tree inside `root` for one desktop widget.
+impl WidgetDataSnapshot {
+    /// Returns `true` when the fields rendered by `kind` match between `self`
+    /// and `other`, allowing callers to skip redundant Direct2D redraws.
+    #[must_use]
+    pub fn same_for_kind(&self, other: &Self, kind: DesktopWidgetKind) -> bool {
+        if self.dark != other.dark || self.dimmed != other.dimmed {
+            return false;
+        }
+        match kind {
+            DesktopWidgetKind::Clock => {
+                self.hour == other.hour
+                    && self.minute == other.minute
+                    && self.time_str == other.time_str
+                    && self.full_date_str == other.full_date_str
+            }
+            DesktopWidgetKind::Calendar => {
+                self.year == other.year
+                    && self.month == other.month
+                    && self.day == other.day
+                    && self.weekday_str == other.weekday_str
+                    && self.weekday_month_str == other.weekday_month_str
+                    && self.month_upper_str == other.month_upper_str
+            }
+            DesktopWidgetKind::Weather => self.weather == other.weather,
+            DesktopWidgetKind::Battery => {
+                self.battery_percent == other.battery_percent
+                    && self.battery_charging == other.battery_charging
+                    && self.battery_saver == other.battery_saver
+                    && self.battery_remaining == other.battery_remaining
+                    && self.accessories == other.accessories
+            }
+            DesktopWidgetKind::System => {
+                self.cpu_percent == other.cpu_percent
+                    && self.ram_percent == other.ram_percent
+                    && format_net_rate(self.net_up) == format_net_rate(other.net_up)
+                    && format_net_rate(self.net_down) == format_net_rate(other.net_down)
+            }
+            DesktopWidgetKind::Media => match (&self.media, &other.media) {
+                (None, None) => true,
+                (Some(a), Some(b)) => {
+                    a.title == b.title
+                        && a.artist == b.artist
+                        && a.playing == b.playing
+                        && match (&a.cover, &b.cover) {
+                            (None, None) => true,
+                            (Some(ca), Some(cb)) => {
+                                ca.width == cb.width
+                                    && ca.height == cb.height
+                                    && ca.bgra == cb.bgra
+                            }
+                            _ => false,
+                        }
+                }
+                _ => false,
+            },
+        }
+    }
+}
+
+/// Retained composition layers for a live desktop widget so data updates
+/// swap only the Direct2D foreground brush without recreating the DWM
+/// `HostBackdropBrush` pipeline.
+pub struct WidgetLayers {
+    pub backdrop: SpriteVisual,
+    fg: SpriteVisual,
+    overlay: ContainerVisual,
+    backdrop_key: Option<(u32, u32, u32, bool, bool)>,
+}
+
+impl WidgetLayers {
+    pub fn new(gfx: &Gfx, root: &ContainerVisual) -> Result<Self> {
+        let backdrop = gfx.compositor.CreateSpriteVisual()?;
+        let fg = gfx.compositor.CreateSpriteVisual()?;
+        let overlay = gfx.compositor.CreateContainerVisual()?;
+        let children = root.Children()?;
+        children.InsertAtTop(&backdrop)?;
+        children.InsertAtTop(&fg)?;
+        children.InsertAtTop(&overlay)?;
+        Ok(Self {
+            backdrop,
+            fg,
+            overlay,
+            backdrop_key: None,
+        })
+    }
+}
+
+/// Repaints a desktop widget's retained layers, recreating the clip and Liquid
+/// Glass backdrop brush only when size, DPI scale, theme, or dim state change.
 #[allow(clippy::too_many_arguments)]
 pub fn paint_widget(
     gfx: &Gfx,
     root: &ContainerVisual,
+    layers: &mut WidgetLayers,
     kind: DesktopWidgetKind,
     size: DesktopWidgetSize,
     width_px: u32,
@@ -415,45 +504,49 @@ pub fn paint_widget(
     data: &WidgetDataSnapshot,
     strings: &Strings,
 ) -> Result<()> {
-    let children = root.Children()?;
-    children.RemoveAll()?;
-
-    let w = width_px.max(1) as f32;
-    let h = height_px.max(1) as f32;
+    let width_px = width_px.max(1);
+    let height_px = height_px.max(1);
+    let w = width_px as f32;
+    let h = height_px as f32;
     let s = scale.max(0.5);
     let radius = CORNER_RADIUS_DP * s;
 
-    root.SetSize(Vector2::new(w, h))?;
-    let round = gfx.compositor.CreateRoundedRectangleGeometry()?;
-    round.SetSize(Vector2::new(w, h))?;
-    round.SetCornerRadius(Vector2::new(radius, radius))?;
-    let clip = gfx.compositor.CreateGeometricClipWithGeometry(&round)?;
-    root.SetClip(&clip)?;
+    let key = (width_px, height_px, s.to_bits(), data.dark, data.dimmed);
+    if layers.backdrop_key != Some(key) {
+        root.SetSize(Vector2::new(w, h))?;
+        let round = gfx.compositor.CreateRoundedRectangleGeometry()?;
+        round.SetSize(Vector2::new(w, h))?;
+        round.SetCornerRadius(Vector2::new(radius, radius))?;
+        let clip = gfx.compositor.CreateGeometricClipWithGeometry(&round)?;
+        root.SetClip(&clip)?;
 
-    // 1. Liquid Glass backdrop layer
-    let (blur, sat, tint) = if data.dimmed {
-        if data.dark {
-            (22.0 * s, 0.25, rgba(32, 36, 44, 108))
+        let (blur, sat, tint) = if data.dimmed {
+            if data.dark {
+                (22.0 * s, 0.25, rgba(32, 36, 44, 108))
+            } else {
+                (22.0 * s, 0.25, rgba(242, 245, 250, 124))
+            }
+        } else if data.dark {
+            (24.0 * s, 1.35, rgba(28, 32, 42, 118))
         } else {
-            (22.0 * s, 0.25, rgba(242, 245, 250, 124))
-        }
-    } else if data.dark {
-        (24.0 * s, 1.35, rgba(28, 32, 42, 118))
-    } else {
-        (24.0 * s, 1.35, rgba(246, 248, 252, 136))
-    };
+            (24.0 * s, 1.35, rgba(246, 248, 252, 136))
+        };
 
-    let backdrop_visual = gfx.compositor.CreateSpriteVisual()?;
-    backdrop_visual.SetSize(Vector2::new(w, h))?;
-    if let Ok(glass) = gfx.liquid_glass_brush(blur, sat, tint) {
-        backdrop_visual.SetBrush(&glass)?;
-    } else {
-        backdrop_visual.SetBrush(&gfx.compositor.CreateColorBrushWithColor(tint)?)?;
+        layers.backdrop.SetSize(Vector2::new(w, h))?;
+        if let Ok(glass) = gfx.liquid_glass_brush(blur, sat, tint) {
+            layers.backdrop.SetBrush(&glass)?;
+        } else {
+            layers
+                .backdrop
+                .SetBrush(&gfx.compositor.CreateColorBrushWithColor(tint)?)?;
+        }
+        layers.fg.SetSize(Vector2::new(w, h))?;
+        layers.overlay.SetSize(Vector2::new(w, h))?;
+        layers.backdrop_key = Some(key);
     }
-    children.InsertAtTop(&backdrop_visual)?;
 
     // 2. Foreground Direct2D vector + text layer
-    let fg_brush: CompositionSurfaceBrush = gfx.draw(width_px.max(1), height_px.max(1), |dc| {
+    let fg_brush: CompositionSurfaceBrush = gfx.draw(width_px, height_px, |dc| {
         paint_card_chrome(dc, w, h, s, radius, kind, data)?;
         match kind {
             DesktopWidgetKind::Clock => paint_clock(gfx, dc, size, w, h, s, data),
@@ -464,14 +557,13 @@ pub fn paint_widget(
             DesktopWidgetKind::Media => paint_media(gfx, dc, size, w, h, s, data, strings),
         }
     })?;
-    let fg_visual = gfx.compositor.CreateSpriteVisual()?;
-    fg_visual.SetSize(Vector2::new(w, h))?;
-    fg_visual.SetBrush(&fg_brush)?;
-    children.InsertAtTop(&fg_visual)?;
+    layers.fg.SetBrush(&fg_brush)?;
 
     // 3. Optional Composition weather icon sprite(s) on top for Weather widget
+    let overlay_children = layers.overlay.Children()?;
+    overlay_children.RemoveAll()?;
     if kind == DesktopWidgetKind::Weather {
-        paint_weather_glyphs(gfx, &children, size, w, h, s, data)?;
+        paint_weather_glyphs(gfx, &overlay_children, size, w, h, s, data)?;
     }
 
     Ok(())
@@ -1816,5 +1908,77 @@ fn condition_label(cond: muelle_weather::Condition) -> &'static str {
         Condition::Showers => "Showers",
         Condition::Thunderstorm => "Storm",
         Condition::Unknown => "Weather",
+    }
+}
+
+#[cfg(test)]
+mod perf_tests {
+    use super::*;
+
+    #[test]
+    fn desktop_widget_layers_and_diff_skip_unchanged_and_preserve_backdrop() -> Result<()> {
+        use windows::Win32::System::WinRT::{
+            CreateDispatcherQueueController, DQTAT_COM_STA, DQTYPE_THREAD_CURRENT,
+            DispatcherQueueOptions,
+        };
+        let a = WidgetDataSnapshot {
+            cpu_percent: 15,
+            ram_percent: 60,
+            net_up: 1_500,
+            net_down: 2_048,
+            ..WidgetDataSnapshot::default()
+        };
+        let mut b = a.clone();
+        // Sub-KB jitter that formats to the same "1 KB/s" string should not trigger a System redraw.
+        b.net_up = 1_600;
+        b.minute = 42; // unrelated Clock field change
+        assert!(a.same_for_kind(&b, DesktopWidgetKind::System));
+        assert!(!a.same_for_kind(&b, DesktopWidgetKind::Clock));
+
+        let _queue = unsafe {
+            CreateDispatcherQueueController(DispatcherQueueOptions {
+                dwSize: size_of::<DispatcherQueueOptions>() as u32,
+                threadType: DQTYPE_THREAD_CURRENT,
+                apartmentType: DQTAT_COM_STA,
+            })?
+        };
+        let gfx = Gfx::new()?;
+        let root = gfx.compositor.CreateContainerVisual()?;
+        let mut layers = WidgetLayers::new(&gfx, &root)?;
+        let text = crate::strings::text();
+
+        paint_widget(
+            &gfx,
+            &root,
+            &mut layers,
+            DesktopWidgetKind::System,
+            DesktopWidgetSize::Small,
+            160,
+            160,
+            1.0,
+            &a,
+            text,
+        )?;
+        let brush_before = layers.backdrop.Brush()?;
+
+        let mut c_snap = a.clone();
+        c_snap.cpu_percent = 45;
+        paint_widget(
+            &gfx,
+            &root,
+            &mut layers,
+            DesktopWidgetKind::System,
+            DesktopWidgetSize::Small,
+            160,
+            160,
+            1.0,
+            &c_snap,
+            text,
+        )?;
+        // Data changed, but backdrop parameters (size, scale, dark, dimmed) did not:
+        // the exact same backdrop brush instance must remain bound.
+        let brush_after = layers.backdrop.Brush()?;
+        assert_eq!(brush_before, brush_after);
+        Ok(())
     }
 }

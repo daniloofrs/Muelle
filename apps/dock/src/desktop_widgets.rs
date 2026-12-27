@@ -41,7 +41,7 @@ use windows::{
 
 use self::{
     grid::{ResolvedWidget, resolve_layout},
-    render::{MediaHit, WidgetDataSnapshot, media_hit_rects, paint_widget},
+    render::{MediaHit, WidgetDataSnapshot, WidgetLayers, media_hit_rects, paint_widget},
 };
 use crate::{gfx::Gfx, strings::Strings};
 
@@ -100,6 +100,7 @@ struct LiveWidget {
     hwnd: HWND,
     target: DesktopWindowTarget,
     root: ContainerVisual,
+    layers: WidgetLayers,
     state: Rc<RefCell<WidgetWinState>>,
 }
 
@@ -153,6 +154,11 @@ impl DesktopWidgets {
     #[must_use]
     pub fn is_enabled(&self) -> bool {
         self.enabled
+    }
+
+    #[must_use]
+    pub fn has_any_kind(&self, kinds: &[DesktopWidgetKind]) -> bool {
+        self.enabled && self.live.iter().any(|w| kinds.contains(&w.kind))
     }
 
     #[must_use]
@@ -294,7 +300,16 @@ impl DesktopWidgets {
             let w = (item.rect.right - item.rect.left).max(1) as u32;
             let h = (item.rect.bottom - item.rect.top).max(1) as u32;
             let _ = paint_widget(
-                gfx, &live.root, live.kind, live.size, w, h, live.scale, &self.data, strings,
+                gfx,
+                &live.root,
+                &mut live.layers,
+                live.kind,
+                live.size,
+                w,
+                h,
+                live.scale,
+                &self.data,
+                strings,
             );
         }
     }
@@ -323,28 +338,49 @@ impl DesktopWidgets {
             return;
         }
         data.dimmed = self.style == DesktopWidgetStyle::Auto && !self.desktop_focused;
-        self.data = data;
-        for live in &self.live {
+        for live in &mut self.live {
             if kinds_filter.is_some_and(|kinds| !kinds.contains(&live.kind)) {
+                continue;
+            }
+            if self.data.same_for_kind(&data, live.kind) {
                 continue;
             }
             let w = (live.rect.right - live.rect.left).max(1) as u32;
             let h = (live.rect.bottom - live.rect.top).max(1) as u32;
             let _ = paint_widget(
-                gfx, &live.root, live.kind, live.size, w, h, live.scale, &self.data, strings,
+                gfx,
+                &live.root,
+                &mut live.layers,
+                live.kind,
+                live.size,
+                w,
+                h,
+                live.scale,
+                &data,
+                strings,
             );
         }
+        self.data = data;
     }
 
-    pub fn repaint_all(&self, gfx: &Gfx, strings: &Strings) {
+    pub fn repaint_all(&mut self, gfx: &Gfx, strings: &Strings) {
         if !self.enabled {
             return;
         }
-        for live in &self.live {
+        for live in &mut self.live {
             let w = (live.rect.right - live.rect.left).max(1) as u32;
             let h = (live.rect.bottom - live.rect.top).max(1) as u32;
             let _ = paint_widget(
-                gfx, &live.root, live.kind, live.size, w, h, live.scale, &self.data, strings,
+                gfx,
+                &live.root,
+                &mut live.layers,
+                live.kind,
+                live.size,
+                w,
+                h,
+                live.scale,
+                &self.data,
+                strings,
             );
         }
     }
@@ -436,9 +472,11 @@ fn create_live_widget(
     };
     let root = gfx.compositor.CreateContainerVisual()?;
     target.SetRoot(&root)?;
+    let mut layers = WidgetLayers::new(gfx, &root)?;
     paint_widget(
         gfx,
         &root,
+        &mut layers,
         item.kind,
         item.size,
         width as u32,
@@ -473,6 +511,7 @@ fn create_live_widget(
         hwnd,
         target,
         root,
+        layers,
         state,
     })
 }

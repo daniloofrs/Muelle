@@ -737,6 +737,11 @@ impl App {
         if cfg!(test) || !self.desktop_widgets.is_enabled() {
             return;
         }
+        if let Some(ks) = kinds
+            && !self.desktop_widgets.has_any_kind(ks)
+        {
+            return;
+        }
         let sample_sys =
             kinds.is_none_or(|ks| ks.contains(&muelle_config::DesktopWidgetKind::System));
         let data = self.build_widget_data_snapshot(sample_sys);
