@@ -2,8 +2,10 @@
 //! native toast-banner suppressor (`ShellExperienceHost.exe`).
 
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     ffi::{CString, c_char, c_int, c_void},
+    io::Read,
+    path::PathBuf,
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
@@ -61,6 +63,8 @@ static SHELL_HOST_CACHE_AT_MS: AtomicU64 = AtomicU64::new(0);
 const CHECK_EVERY: Duration = Duration::from_millis(750);
 const MAX_HISTORY: usize = 60;
 const FILETIME_UNIX_EPOCH_SECS: i64 = 11_644_473_600;
+const MAX_AVATAR_BYTES: usize = 512 * 1024;
+const AVATAR_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// A toast notification read from Windows' notification database.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -161,6 +165,118 @@ fn is_chat_app(app_id: &str) -> bool {
     ]
     .iter()
     .any(|needle| contains_ascii_ignore_case(bytes, needle))
+}
+
+fn extract_remote_avatar_url(xml: &str, app_id: &str) -> Option<(String, bool)> {
+    if !is_chat_app(app_id) {
+        return None;
+    }
+    let mut rest = xml;
+    while let Some(open) = rest.find("<image") {
+        let after_tag = &rest[open..];
+        let Some(gt) = after_tag.find('>') else {
+            break;
+        };
+        let tag = &after_tag[..gt];
+        let placement = xml_attr(tag, "placement").unwrap_or("");
+        if placement.eq_ignore_ascii_case("appLogoOverride")
+            && let Some(src) = xml_attr(tag, "src")
+        {
+            let url = unescape_xml(src).trim().to_owned();
+            if url.len() > 8 && url.as_bytes()[..8].eq_ignore_ascii_case(b"https://") {
+                return Some((url, true));
+            }
+        }
+        rest = &after_tag[gt + 1..];
+    }
+    None
+}
+
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for &b in bytes {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
+}
+
+struct AvatarCache {
+    dir: Option<PathBuf>,
+    client: Option<reqwest::blocking::Client>,
+    resolved: HashMap<String, Option<String>>,
+}
+
+impl AvatarCache {
+    fn new() -> Self {
+        let dir = std::env::var_os("LOCALAPPDATA")
+            .map(|local| PathBuf::from(local).join("Muelle").join("notif-avatars"));
+        let client = reqwest::blocking::Client::builder()
+            .timeout(AVATAR_TIMEOUT)
+            .connect_timeout(AVATAR_TIMEOUT)
+            .build()
+            .ok();
+        Self {
+            dir,
+            client,
+            resolved: HashMap::new(),
+        }
+    }
+
+    fn resolve(&mut self, url: &str) -> Option<String> {
+        if let Some(cached) = self.resolved.get(url) {
+            return cached.clone();
+        }
+        let result = self.fetch_or_load(url);
+        if self.resolved.len() >= 256 {
+            self.resolved.clear();
+        }
+        self.resolved.insert(url.to_owned(), result.clone());
+        result
+    }
+
+    fn fetch_or_load(&self, url: &str) -> Option<String> {
+        let dir = self.dir.as_ref()?;
+        let hash = fnv1a_64(url.as_bytes());
+        let file_path = dir.join(format!("{hash:016x}.img"));
+        if file_path
+            .metadata()
+            .is_ok_and(|meta| meta.is_file() && meta.len() > 0)
+        {
+            return Some(file_path.to_string_lossy().into_owned());
+        }
+        let client = self.client.as_ref()?;
+        let response = client.get(url).send().ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        let is_image = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|ct| ct.to_ascii_lowercase().starts_with("image/"));
+        if !is_image {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        response
+            .take((MAX_AVATAR_BYTES + 1) as u64)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        if bytes.is_empty() || bytes.len() > MAX_AVATAR_BYTES {
+            return None;
+        }
+        std::fs::create_dir_all(dir).ok()?;
+        let tmp_path = dir.join(format!("{hash:016x}.tmp"));
+        std::fs::write(&tmp_path, &bytes).ok()?;
+        if std::fs::rename(&tmp_path, &file_path).is_err() {
+            let _ = std::fs::remove_file(&tmp_path);
+            if !file_path.is_file() {
+                return None;
+            }
+        }
+        Some(file_path.to_string_lossy().into_owned())
+    }
 }
 
 fn extract_toast_images(xml: &str, app_id: &str) -> (Option<String>, bool, Option<String>) {
@@ -395,7 +511,8 @@ impl NotificationWatch {
                     let _ = ready.send(false);
                     return;
                 };
-                let Some(initial) = database.toasts() else {
+                let mut avatars = AvatarCache::new();
+                let Some(initial) = database.toasts(&mut avatars) else {
                     let _ = ready.send(false);
                     return;
                 };
@@ -450,7 +567,7 @@ impl NotificationWatch {
                     let now = database.data_version();
                     if now.is_some() && now != version {
                         version = now;
-                        if let Some(read) = database.toasts() {
+                        if let Some(read) = database.toasts(&mut avatars) {
                             let mut guard =
                                 worker_shared.lock().unwrap_or_else(PoisonError::into_inner);
                             let mut max_id = last_seen_id;
@@ -974,7 +1091,7 @@ impl Database {
         }
         // SAFETY: Live connection.
         unsafe { (database.sqlite.busy_timeout)(database.connection, 200) };
-        database.toasts()?;
+        database.toasts_raw()?;
         Some(database)
     }
 
@@ -1027,7 +1144,18 @@ impl Database {
         version
     }
 
-    fn toasts(&self) -> Option<Vec<ToastNotification>> {
+    fn toasts_raw(&self) -> Option<()> {
+        let sql = format!(
+            "SELECT n.Id, h.PrimaryId, n.Payload, n.ArrivalTime \
+             FROM Notification n \
+             JOIN NotificationHandler h ON h.RecordId = n.HandlerId \
+             WHERE n.Type = 'toast' \
+             ORDER BY n.ArrivalTime DESC LIMIT {MAX_HISTORY}"
+        );
+        self.query(&sql, |_, _| {})
+    }
+
+    fn toasts(&self, avatars: &mut AvatarCache) -> Option<Vec<ToastNotification>> {
         let mut items = Vec::new();
         let sql = format!(
             "SELECT n.Id, h.PrimaryId, n.Payload, n.ArrivalTime \
@@ -1044,13 +1172,20 @@ impl Database {
             if !app_id.is_empty()
                 && let Some(parsed) = parse_toast_payload(&payload, &app_id)
             {
+                let (avatar_path, avatar_circle) = if parsed.avatar_path.is_some() {
+                    (parsed.avatar_path, parsed.avatar_circle)
+                } else if let Some((url, circle)) = extract_remote_avatar_url(&payload, &app_id) {
+                    (avatars.resolve(&url), circle)
+                } else {
+                    (None, parsed.avatar_circle)
+                };
                 items.push(ToastNotification {
                     id,
                     app_id,
                     title: parsed.title,
                     body: parsed.body,
-                    avatar_path: parsed.avatar_path,
-                    avatar_circle: parsed.avatar_circle,
+                    avatar_path,
+                    avatar_circle,
                     image_path: parsed.image_path,
                     arrival_unix_secs: arrival,
                 });
@@ -1256,6 +1391,34 @@ mod tests {
         assert!(path_ends_with_shell_experience_host(&exact));
         assert!(path_ends_with_shell_experience_host(&lower));
         assert!(!path_ends_with_shell_experience_host(&other));
+        assert!(!path_ends_with_shell_experience_host(&exact[..0]));
         assert!(!path_ends_with_shell_experience_host(&prefix_spoof));
+    }
+
+    #[test]
+    fn extracts_https_avatar_url_only_for_chat_apps() {
+        let xml = r#"<toast><visual><binding template="ToastGeneric"><text>Grupo</text><text>Oi</text><image src="https://media-for2-1.cdn.whatsapp.net/pic.jpg?a=1&amp;b=2" placement="appLogoOverride" hint-crop="circle" /></binding></visual></toast>"#;
+        assert_eq!(
+            extract_remote_avatar_url(xml, "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App"),
+            Some((
+                "https://media-for2-1.cdn.whatsapp.net/pic.jpg?a=1&b=2".to_owned(),
+                true
+            ))
+        );
+        assert_eq!(extract_remote_avatar_url(xml, "com.example.OtherApp"), None);
+
+        let http_xml = r#"<toast><visual><binding><image src="http://example.com/a.jpg" placement="appLogoOverride" /></binding></visual></toast>"#;
+        assert_eq!(
+            extract_remote_avatar_url(http_xml, "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App"),
+            None
+        );
+        assert_eq!(
+            fnv1a_64(b"https://example.com/a.jpg"),
+            fnv1a_64(b"https://example.com/a.jpg")
+        );
+        assert_ne!(
+            fnv1a_64(b"https://example.com/a.jpg"),
+            fnv1a_64(b"https://example.com/b.jpg")
+        );
     }
 }

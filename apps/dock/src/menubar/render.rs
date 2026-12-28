@@ -1009,9 +1009,13 @@ impl MenuBar {
                     self.draw_notifications_panel(gfx, &content, geometry, look)?;
                 }
                 layers.InsertAtTop(&panel_group)?;
+                self.panel_visual = Some(panel_group);
                 self.panel_span = span;
-                return Ok(());
-            }
+                self.icon_row_span = Span {
+                    left: span.left.min(left),
+                    right: span.right.max(right),
+                };
+            } else {
             let layout = volume_mixer::vertical_volume_layout(
                 center,
                 width,
@@ -1133,6 +1137,7 @@ impl MenuBar {
                 left: bounding_span.left.min(left),
                 right: bounding_span.right.max(right),
             };
+            }
         }
         // While the slider is open, a click on the speaker reaches the bar
         // (to close it) instead of dismissing it first from the hook.
