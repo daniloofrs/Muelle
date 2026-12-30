@@ -32,16 +32,31 @@ pub(crate) enum NoticeButton {
 
 impl MenuBar {
     /// Shows, replaces or closes the notice after the files changed, on the
-    /// primary bar and its copies.
-    pub fn claude_changed(&mut self, gfx: &Gfx) -> Result<()> {
-        let outlet = if !self.widgets.claude_notices {
+    /// primary bar and its copies. Returns the one now on screen.
+    pub fn claude_changed(&mut self, gfx: &Gfx) -> Result<Option<Notice>> {
+        let any_on = self.widgets.claude_notices || self.widgets.antigravity_notices;
+        let outlet = if !any_on {
             Outlet::Nowhere
+        } else if self.browsing() || self.mirrors.iter().any(Self::browsing) {
+            // It waits for the popup the user has open to close.
+            Outlet::Hidden
         } else if self.visible || self.mirrors.iter().any(|bar| bar.visible) {
             Outlet::Shown
         } else {
             Outlet::Hidden
         };
-        let notice = claude::next(outlet);
+        let mut notice = claude::next(outlet);
+        while let Some(item) = &notice {
+            let source_on = match item.source {
+                Source::Claude => self.widgets.claude_notices,
+                Source::Antigravity => self.widgets.antigravity_notices,
+            };
+            if source_on {
+                break;
+            }
+            claude::dismiss(item);
+            notice = claude::next(outlet);
+        }
         // One timer, the primary bar's, for all of them.
         // SAFETY: A timer of our own live window.
         unsafe {
@@ -51,27 +66,8 @@ impl MenuBar {
                 let _ = KillTimer(Some(self.hwnd), NOTICE_TIMER);
             }
         }
-        let any_on = self.widgets.claude_notices || self.widgets.antigravity_notices;
-        let outlet = if !any_on {
-            Outlet::Nowhere
-        } else if self.visible || self.mirrors.iter().any(|bar| bar.visible) {
-            Outlet::Shown
-        } else {
-            Outlet::Hidden
-        };
-        let mut next = claude::next(outlet);
-        while let Some(notice) = &next {
-            let source_on = match notice.source {
-                Source::Claude => self.widgets.claude_notices,
-                Source::Antigravity => self.widgets.antigravity_notices,
-            };
-            if source_on {
-                break;
-            }
-            claude::dismiss(notice);
-            next = claude::next(outlet);
-        }
-        self.spread_notice(gfx, next.as_ref())
+        self.spread_notice(gfx, notice.as_ref())?;
+        Ok(notice)
     }
 
     /// The same notice, or none, on every bar.
@@ -126,6 +122,25 @@ impl MenuBar {
             self.notice = None;
             self.notice_closing = false;
         }
+    }
+
+    /// Whether the user has a popup of this bar open.
+    fn browsing(&self) -> bool {
+        self.visible && self.panel.is_some_and(|panel| panel != Island::Notice)
+    }
+
+    /// The user asks for something else in the bar: the notice makes room at
+    /// once, here and, once the primary bar rereads them, on the other bars.
+    pub(super) fn yield_notice(&mut self) {
+        let Some(notice) = self.notice.take() else {
+            return;
+        };
+        self.notice_closing = false;
+        if self.panel == Some(Island::Notice) {
+            self.panel = None;
+        }
+        claude::dismiss(&notice);
+        claude::recheck();
     }
 
     /// Whether a notice is up, so pointer movements must not close the popup.

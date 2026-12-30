@@ -32,6 +32,7 @@ pub enum Language {
     Ko,
     Fa,
     Tr,
+    It,
     /// Follow the Windows display language. Also what a language added by a
     /// newer version reads as, so the file stays valid for older versions
     /// (serde requires this fallback to be the last variant).
@@ -425,6 +426,8 @@ pub struct Config {
     /// Antigravity notices (finished, question, error) in the menu bar;
     /// installs hooks in `~/.gemini/config/hooks.json`.
     pub menu_bar_island_antigravity_notices: bool,
+    /// A short sound with each of those notices.
+    pub menu_bar_island_ai_notices_sound: bool,
     /// The island's shelf: files dropped on the island are copied there, to
     /// be dragged into another app later. Emptied when the dock quits. Off by
     /// default: it shows nothing until it is enabled and a file is dropped.
@@ -496,7 +499,7 @@ pub struct Config {
     /// The soft highlight that sweeps across the Dock's glass. On by default.
     pub dock_shimmer: bool,
     /// The Santa hat and the snow on the Dock. Without them the frost on its
-    /// glass and the cold mist stay. On by default.
+    /// glass and the cold mist stay. Off by default.
     pub holiday_theme: bool,
     /// The day, the date and the time on the desktop.
     pub desktop_date: crate::DesktopDate,
@@ -507,9 +510,13 @@ pub struct Config {
     /// Which one: Claude's crab by default, the cat, the fox, the capybara,
     /// the mochi or the girl.
     pub mascot_character: MascotCharacter,
-    /// The mascot the user made with an AI, kept while another one is chosen.
+    /// The active mascot the user made with an AI, kept while another one is chosen.
     #[serde(deserialize_with = "crate::mascot_design::saved")]
     pub mascot_design: Option<MascotDesign>,
+    /// Saved custom mascots so creating or importing another does not overwrite
+    /// earlier ones (issue #441), bounded by `MAX_CUSTOM_MASCOTS`.
+    #[serde(default, deserialize_with = "crate::mascot_design::saved_list")]
+    pub mascot_designs: Vec<MascotDesign>,
     /// Keep a lively companion on the visible Dock between events, visiting
     /// the menu bar now and then. On by default; does not prevent automatic
     /// hiding or animate in energy saver.
@@ -561,6 +568,11 @@ impl Config {
     #[must_use]
     pub fn claude_notices(&self) -> bool {
         self.menu_bar_island_ai_notices && (self.menu_bar || self.dock_usage)
+    }
+
+    #[must_use]
+    pub fn claude_notice_sound(&self) -> bool {
+        self.menu_bar_island_ai_notices_sound && self.claude_notices()
     }
 
     /// Whether anything takes files for the shelf.
@@ -782,6 +794,8 @@ impl Config {
             .map(|file| file.trim().to_owned())
             .filter(|file| !file.is_empty());
         self.search = self.search.sanitized();
+        self.mascot_designs =
+            crate::mascot_design::sanitize_list(self.mascot_designs, self.mascot_design.as_ref());
         self.desktop_date = self.desktop_date.sanitized();
         self.desktop_date_place = self.desktop_date_place.sanitized();
         self.weather_location = self.weather_location.filter(|location| location.valid());
@@ -985,11 +999,12 @@ impl Default for Config {
             quotes: Vec::new(),
             quote_change: QuoteChange::Never,
             quote_offset: 0,
-            menu_bar_island_merged: false,
+            menu_bar_island_merged: true,
             menu_bar_island_cover_tint: false,
             menu_bar_island_dark_popups: true,
             menu_bar_island_ai_notices: true,
             menu_bar_island_antigravity_notices: false,
+            menu_bar_island_ai_notices_sound: false,
             menu_bar_shelf: false,
             menu_bar_clock_target: None,
             menu_bar_circle: true,
@@ -1021,12 +1036,13 @@ impl Default for Config {
             separate_pinned: true,
             bounce_on_open: true,
             dock_shimmer: true,
-            holiday_theme: true,
+            holiday_theme: false,
             desktop_date: crate::DesktopDate::default(),
             desktop_date_place: crate::DesktopDatePlace::default(),
             mascot: true,
             mascot_character: MascotCharacter::Santa,
             mascot_design: None,
+            mascot_designs: Vec::new(),
             mascot_always_visible: true,
             mascot_break_reminder: false,
             check_updates: true,

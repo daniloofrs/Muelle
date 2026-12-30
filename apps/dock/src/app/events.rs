@@ -12,15 +12,15 @@ use windows::Win32::{
         Input::KeyboardAndMouse::GetCapture,
         WindowsAndMessaging::{
             DefWindowProcW, EVENT_OBJECT_CLOAKED, EVENT_OBJECT_CREATE, EVENT_OBJECT_DESTROY,
-            EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_SHOW,
-            EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
-            EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND, HMENU, KillTimer, MA_ACTIVATE,
-            MA_NOACTIVATE, OBJID_WINDOW, PostMessageW, PostQuitMessage, ReplyMessage,
-            SPI_SETDESKWALLPAPER, SetTimer, WM_CAPTURECHANGED, WM_COPYDATA, WM_DESTROY,
-            WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DWMCOLORIZATIONCOLORCHANGED, WM_INITMENUPOPUP,
-            WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE,
-            WM_MOUSEMOVE, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_THEMECHANGED, WM_TIMER,
-            WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+            EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_NAMECHANGE,
+            EVENT_OBJECT_SHOW, EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_FOREGROUND,
+            EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND, HMENU,
+            KillTimer, MA_ACTIVATE, MA_NOACTIVATE, OBJID_WINDOW, PostMessageW, PostQuitMessage,
+            ReplyMessage, SPI_SETDESKWALLPAPER, SetTimer, WM_CAPTURECHANGED, WM_COPYDATA,
+            WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DWMCOLORIZATIONCOLORCHANGED,
+            WM_INITMENUPOPUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
+            WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_THEMECHANGED,
+            WM_TIMER, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
         },
     },
 };
@@ -30,20 +30,20 @@ use crate::{edge_watch, folder_menu, multi_window_view::MultiWindowAction};
 
 use super::{
     APP_BADGES_CHANGED, APPBAR_CALLBACK, ASSETS_DELAY_MS, ASSETS_READY, ASSETS_TIMER, App,
-    BIN_CHANGED, BIN_DELAY_MS, BIN_STATE, BIN_TIMER, BREAK_TIMER, CONFIG_CHANGED, DOCK_MOVED,
-    DRAG_CANCELLED, DRAG_TIMER, DROP_RUN, EDGE_TIMER, FULLSCREEN_TIMER, HEALTH_CHECK, HIDE_TIMER,
-    HSHELL_FLASH, HSHELL_LANGUAGE, HSHELL_REDRAW, HSHELL_RUDEAPPACTIVATED, HSHELL_WINDOWACTIVATED,
-    HSHELL_WINDOWCREATED, HSHELL_WINDOWDESTROYED, LAST_FRONT, LEAVE_TIMER, MASCOT_TIMER,
-    MEDIA_CHANGED, MEDIA_GAP_TIMER, MEDIA_PROGRESS_TIMER, MENU_BAR_START, NOTIF_BANNER_CLICK,
-    NOTIFICATIONS_CHANGED, Outside, PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMEAUTOMATIC,
-    PBT_POWERSETTINGCHANGE, PINS_CHANGED, PINS_DELAY_MS, PINS_READ, PINS_TIMER, PREVIEW_TIMER,
-    QUIET_CHANGED, REFRESH_DELAY_MS, REFRESH_TIMER, RETAKE_TASKBAR, SHELL_HOOK, SPI_SETWORKAREA,
-    SPRING_TIMER, STAND_IN_TIMER, START_FROM_KEY, STATUS_AUDIO_CHANGED, STATUS_BLUETOOTH_CHANGED,
-    STATUS_NETWORK_CHANGED, STATUS_REGISTRY_CHANGED, SWITCHER_TIMER, SYNC_DELAY_MS, SYNC_TIMER,
-    TASKBAR_CREATED, TASKBAR_DELAY_MS, TASKBAR_PREFS_CHANGED, TASKBAR_TAKEN, TASKBAR_TIMER,
-    TRIM_TIMER, UPDATE_TIMER, USAGE_CHANGED, USAGE_TIMER, VOLUME_KEY_EVENT, WELCOME_TIMER,
-    WM_MOUSELEAVE, WM_POWERBROADCAST,
-    app_busy,
+    BIN_CHANGED, BIN_DELAY_MS, BIN_STATE, BIN_TIMER, BIN_WATCH_DELAY_MS, BIN_WATCH_TIMER,
+    BREAK_TIMER, CONFIG_CHANGED, DOCK_MOVED, DRAG_CANCELLED, DRAG_TIMER, DROP_RUN, EDGE_TIMER,
+    FULLSCREEN_TIMER, HEALTH_CHECK, HIDE_TIMER, HSHELL_FLASH, HSHELL_LANGUAGE, HSHELL_REDRAW,
+    HSHELL_RUDEAPPACTIVATED, HSHELL_WINDOWACTIVATED, HSHELL_WINDOWCREATED, HSHELL_WINDOWDESTROYED,
+    LAST_FRONT, LEAVE_TIMER, MASCOT_TIMER, MEDIA_CHANGED, MEDIA_GAP_TIMER, MEDIA_PROGRESS_TIMER,
+    MENU_BAR_START, NOTIF_BANNER_CLICK, NOTIFICATIONS_CHANGED, Outside, PBT_APMPOWERSTATUSCHANGE,
+    PBT_APMRESUMEAUTOMATIC, PBT_POWERSETTINGCHANGE, PINS_CHANGED, PINS_DELAY_MS, PINS_READ,
+    PINS_TIMER, PREVIEW_TIMER, QUIET_CHANGED, REFRESH_DELAY_MS, REFRESH_TIMER, RETAKE_TASKBAR,
+    SHELL_HOOK, SPI_SETWORKAREA, SPRING_TIMER, STAND_IN_TIMER, START_FROM_KEY,
+    STATUS_AUDIO_CHANGED, STATUS_BLUETOOTH_CHANGED, STATUS_NETWORK_CHANGED,
+    STATUS_REGISTRY_CHANGED, STRIP_DELAY_MS, STRIP_HELD, STRIP_TIMER, SWITCHER_TIMER,
+    SYNC_DELAY_MS, SYNC_TIMER, TASKBAR_CREATED, TASKBAR_DELAY_MS, TASKBAR_PREFS_CHANGED,
+    TASKBAR_TAKEN, TASKBAR_TIMER, TRIM_TIMER, UPDATE_TIMER, USAGE_CHANGED, USAGE_TIMER,
+    VOLUME_KEY_EVENT, WELCOME_TIMER, WM_MOUSELEAVE, WM_POWERBROADCAST, app_busy,
     feedback::query_bin_in_background,
     lifecycle::{is_tracked, main_window},
     with_app, with_app_then,
@@ -173,6 +173,8 @@ pub(super) unsafe extern "system" fn on_win_event(
                 with_app("barra de Windows visible", App::repair_taskbar);
             }
         }
+    } else if event == EVENT_OBJECT_HIDE && child == 0 {
+        launcher::panel_hidden(hwnd);
     } else if event == EVENT_OBJECT_DESTROY {
         // An app in the notification area that quits: the shell hook only
         // reports windows that were on screen.
@@ -211,7 +213,10 @@ pub(super) unsafe extern "system" fn on_win_event(
                 if !shown {
                     launcher::start_hidden(hwnd);
                 }
-                with_app("Inicio", |app| app.start_shown(shown));
+                let clear_anchor = with_app_value("Inicio", |app| app.start_shown(shown));
+                if let Some(anchor) = clear_anchor {
+                    launcher::position_open_start(hwnd, anchor);
+                }
             }
         }
         if child == 0 && event == EVENT_OBJECT_CLOAKED {
@@ -229,7 +234,7 @@ pub(super) unsafe extern "system" fn on_win_event(
 
 /// Like `with_app`, for callers that need a value back (OLE callbacks).
 pub(super) fn with_app_value<T: Default>(
-    what: &str,
+    what: &'static str,
     action: impl FnOnce(&mut App) -> Result<T>,
 ) -> T {
     let mut value = T::default();
@@ -1099,7 +1104,12 @@ pub fn menu_bar_island_hover_tick() {
 
 pub fn menu_bar_claude_changed() {
     with_app("avisos de Claude Code", |app| match &mut app.menubar {
-        Some(bar) => bar.claude_changed(&app.gfx),
+        Some(bar) => {
+            if let Some(notice) = bar.claude_changed(&app.gfx)? {
+                app.sound_claude_notice(&notice);
+            }
+            Ok(())
+        }
         None => {
             app.show_claude_notice();
             Ok(())
@@ -1209,10 +1219,10 @@ pub(super) unsafe extern "system" fn wndproc(
             BACKDROP_PENDING.store(false, Ordering::Relaxed);
             with_app("cristal del fondo de pantalla", App::refresh_backdrops);
         }
-        // The guard's probe can land while the dock answers another call
-        // (it is sent, not posted): the dock is evidently alive, and the
-        // device is checked at the next probe.
-        HEALTH_CHECK if app_busy() => {}
+        // The guard's probe can land while the dock waits in another call
+        // (it is sent, not posted). Say which one: always the same means the
+        // dock is stuck in it. The device is checked at the next probe.
+        HEALTH_CHECK if app_busy() => return LRESULT(super::busy_with() as isize),
         HEALTH_CHECK => with_app("estado del dispositivo gráfico", |app| {
             app.gfx.check_device()
         }),
@@ -1292,8 +1302,20 @@ pub(super) unsafe extern "system" fn wndproc(
             unsafe { SetTimer(Some(hwnd), BIN_TIMER, BIN_DELAY_MS, None) };
         }
         WM_SETTINGCHANGE if w.0 == SPI_SETWORKAREA => {
-            muelle_shell::desktop_icons::work_area_changed()
+            muelle_shell::desktop_icons::work_area_changed();
+            if hwnd == main_window() {
+                // SAFETY: Our own live window; the same timer starts over.
+                unsafe { SetTimer(Some(hwnd), STRIP_TIMER, STRIP_DELAY_MS, None) };
+            }
         }
+        WM_TIMER if w.0 == STRIP_TIMER => {
+            // SAFETY: Our own timer.
+            unsafe {
+                let _ = KillTimer(Some(hwnd), STRIP_TIMER);
+            }
+            with_app("franja de la barra de Windows", App::check_strip);
+        }
+        STRIP_HELD => with_app("franja de la barra de Windows", App::repair_strip),
         WM_SETTINGCHANGE if w.0 == SPI_SETDESKWALLPAPER.0 as usize => {
             // FindWindow can return either dock HWND. Both must accept Settings'
             // notification; broadcast duplicates share one queued brush update.
@@ -1318,6 +1340,10 @@ pub(super) unsafe extern "system" fn wndproc(
         // belonged to the old one. Nothing is dropped (issue #120).
         WM_DPICHANGED if app_busy() => {}
         WM_SETTINGCHANGE | WM_DISPLAYCHANGE | WM_DPICHANGED => {
+            // Before the dock reserves its space on the new displays.
+            if msg == WM_DISPLAYCHANGE && hwnd == main_window() {
+                muelle_shell::desktop_icons::displays_changed();
+            }
             with_app("entorno del popup del clima", |app| {
                 app.weather_environment_changed(matches!(msg, WM_DISPLAYCHANGE | WM_DPICHANGED));
                 Ok(())
@@ -1395,6 +1421,38 @@ pub(super) unsafe extern "system" fn wndproc(
                 let _ = KillTimer(Some(hwnd), w.0);
             }
             query_bin_in_background();
+        }
+        WM_TIMER if w.0 == BIN_WATCH_TIMER => with_app("aviso de la Papelera", |app| {
+            // The timer repeats until Explorer takes the request.
+            if app.renew_bin_watch() {
+                // SAFETY: `hwnd` is this live window on its owning UI thread.
+                unsafe {
+                    let _ = KillTimer(Some(hwnd), BIN_WATCH_TIMER);
+                }
+            }
+            Ok(())
+        }),
+        super::APPS_CHANGED => {
+            with_app("installed apps", |app| {
+                for watch in &mut app.app_watches {
+                    watch.arm();
+                }
+                Ok(())
+            });
+            // SAFETY: One resettable timer on our own window. Let installers finish.
+            unsafe { SetTimer(Some(hwnd), super::APPS_TIMER, 4000, None) };
+        }
+        WM_TIMER if w.0 == super::APPS_TIMER => {
+            // SAFETY: Cancel our one-shot timer before scheduling the existing worker.
+            unsafe {
+                let _ = KillTimer(Some(hwnd), w.0);
+            }
+            with_app("installed apps", |app| {
+                if super::pin_sync::has_apps_to_check(&app.roster) {
+                    app.read_pins();
+                }
+                Ok(())
+            });
         }
         PINS_CHANGED => {
             with_app("apps fijadas", |app| {
@@ -1639,6 +1697,7 @@ pub(super) unsafe extern "system" fn wndproc(
             BACKDROP_HOST_REBUILD.store(true, Ordering::Relaxed);
             with_app("reanudar reserva de espacio", |app| {
                 app.taskbar_attempts = 0;
+                app.strip_repairs = 0;
                 app.weather_suspended(false);
                 app.weather_resumed()?;
                 app.resume_local_music();
@@ -1682,6 +1741,7 @@ pub(super) unsafe extern "system" fn wndproc(
             Ok(())
         }),
         APP_BADGES_CHANGED => with_app("insignias de Windows", |app| app.app_badges_changed()),
+        super::TRAY_APPS_CHANGED => with_app("apps en la bandeja", App::sync),
         QUIET_CHANGED => with_app("no molestar", |app| {
             if let Some(quiet) = &mut app.quiet {
                 quiet.update();
@@ -1785,10 +1845,18 @@ pub(super) unsafe extern "system" fn wndproc(
             crate::overlays::reclaim();
             with_app("Explorer reiniciado", |app| {
                 app.taskbar_attempts = 0;
+                app.strip_repairs = 0;
+                if let Some(bar) = &mut app.menubar {
+                    // Its tray is another one, with every icon added again.
+                    bar.tray_changed(&app.gfx, true)?;
+                }
                 Ok(())
             });
             // SAFETY: `hwnd` is this live window on its owning UI thread.
-            unsafe { SetTimer(Some(hwnd), TASKBAR_TIMER, TASKBAR_DELAY_MS, None) };
+            unsafe {
+                SetTimer(Some(hwnd), TASKBAR_TIMER, TASKBAR_DELAY_MS, None);
+                SetTimer(Some(hwnd), BIN_WATCH_TIMER, BIN_WATCH_DELAY_MS, None);
+            }
         }
         // A folder's submenu in the shortcuts folder's menu is about to open.
         WM_INITMENUPOPUP if folder_menu::init_popup(HMENU(w.0 as *mut _)) => {}
@@ -1808,6 +1876,7 @@ pub(super) unsafe extern "system" fn wndproc(
             });
         }
         WM_DESTROY => {
+            muelle_shell::log::line("cierre: solicitado");
             with_app("cierre del dock", |app| {
                 app.stop_local_music();
                 Ok(())

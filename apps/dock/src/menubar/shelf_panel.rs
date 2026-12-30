@@ -526,7 +526,7 @@ impl MenuBar {
     }
 
     fn shelf_drag_over(&mut self, gfx: &Gfx, point: POINT) -> Result<bool> {
-        if !self.shelf_accepts || self.holds_notice() {
+        if !self.shelf_accepts {
             return Ok(false);
         }
         let inside = self.drop_zone_holds(point);
@@ -557,6 +557,7 @@ impl MenuBar {
     fn open_drop_zone(&mut self, gfx: &Gfx) -> Result<()> {
         self.cancel_island_hover();
         self.cancel_panel_close();
+        self.yield_notice();
         self.shelf_dropping = true;
         self.panel = Some(Island::Shelf);
         if self.auto_hide && !self.revealed {

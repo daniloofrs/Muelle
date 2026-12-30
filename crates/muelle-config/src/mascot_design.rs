@@ -108,6 +108,10 @@ pub struct MascotDesign {
     hand: char,
 }
 
+/// Maximum number of personalized mascots kept in Settings so creating or
+/// importing a new one does not overwrite earlier ones (issue #441).
+pub const MAX_CUSTOM_MASCOTS: usize = 8;
+
 /// What the configuration holds: a damaged design counts as none, without
 /// losing the rest of the settings.
 pub(crate) fn saved<'de, D: Deserializer<'de>>(
@@ -120,6 +124,64 @@ pub(crate) fn saved<'de, D: Deserializer<'de>>(
             .checked()
             .ok()
     }))
+}
+
+/// Saved custom mascots in configuration: damaged entries are skipped without
+/// losing the valid ones or the rest of the settings, duplicates are removed,
+/// and the collection stays bounded by `MAX_CUSTOM_MASCOTS`.
+pub(crate) fn saved_list<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<MascotDesign>, D::Error> {
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    let Some(serde_json::Value::Array(items)) = value else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    for item in items {
+        let Some(design) = serde_json::from_value::<MascotDesign>(item)
+            .ok()
+            .and_then(|design| design.checked().ok())
+        else {
+            continue;
+        };
+        if !out.contains(&design) {
+            out.push(design);
+            if out.len() >= MAX_CUSTOM_MASCOTS {
+                break;
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Keeps `list` valid, deduplicated, bounded by `MAX_CUSTOM_MASCOTS`, and
+/// ensures an active `mascot_design` is represented in it (migrating older
+/// configs that only had a single `mascotDesign`).
+pub(crate) fn sanitize_list(
+    list: Vec<MascotDesign>,
+    active: Option<&MascotDesign>,
+) -> Vec<MascotDesign> {
+    let mut out = Vec::new();
+    for design in list {
+        if let Ok(valid) = design.checked()
+            && !out.contains(&valid)
+        {
+            out.push(valid);
+            if out.len() >= MAX_CUSTOM_MASCOTS {
+                break;
+            }
+        }
+    }
+    if let Some(active) = active
+        && let Ok(valid) = active.clone().checked()
+        && !out.contains(&valid)
+    {
+        if out.len() >= MAX_CUSTOM_MASCOTS {
+            out.remove(0);
+        }
+        out.push(valid);
+    }
+    out
 }
 
 /// An answer as it was before a chat's copy button wrote it as Markdown, with a
@@ -620,6 +682,49 @@ mod tests {
             serde_json::from_str(text).map_err(|error| error.to_string())?;
         assert_eq!(config.icon_size, 70);
         assert_eq!(config.mascot_design, None);
+        Ok(())
+    }
+
+    #[test]
+    fn saved_custom_mascots_migrate_deduplicate_skip_damaged_and_bound() -> Result<(), String> {
+        let mut designs = Vec::new();
+        for i in 0..(MAX_CUSTOM_MASCOTS + 2) {
+            designs.push(edited(|value| {
+                value["name"] = serde_json::Value::String(format!("Pet {i}"));
+            })?);
+        }
+        // Older config with only a single `mascotDesign` migrates into `mascotDesigns`.
+        let legacy = crate::Config {
+            mascot_character: crate::MascotCharacter::Custom,
+            mascot_design: Some(designs[0].clone()),
+            ..Default::default()
+        }
+        .sanitized();
+        assert_eq!(legacy.mascot_designs, vec![designs[0].clone()]);
+
+        // Damaged items are skipped, duplicates removed, and list capped at MAX_CUSTOM_MASCOTS.
+        let mut raw_list: Vec<serde_json::Value> = vec![
+            serde_json::json!({"name": "broken"}),
+            serde_json::to_value(&designs[0]).map_err(|e| e.to_string())?,
+            serde_json::to_value(&designs[0]).map_err(|e| e.to_string())?,
+        ];
+        for design in &designs[1..] {
+            raw_list.push(serde_json::to_value(design).map_err(|e| e.to_string())?);
+        }
+        let json = serde_json::json!({
+            "mascotCharacter": "custom",
+            "mascotDesign": designs[1],
+            "mascotDesigns": raw_list,
+        })
+        .to_string();
+        let parsed: crate::Config = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+        let clean = parsed.sanitized();
+        assert_eq!(clean.mascot_designs.len(), MAX_CUSTOM_MASCOTS);
+        assert_eq!(clean.mascot_designs[0].name(), "Pet 0");
+        assert_eq!(
+            clean.mascot_designs[MAX_CUSTOM_MASCOTS - 1].name(),
+            format!("Pet {}", MAX_CUSTOM_MASCOTS - 1)
+        );
         Ok(())
     }
 

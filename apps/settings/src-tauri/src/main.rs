@@ -523,7 +523,42 @@ fn show_window(app: &AppHandle, point: Option<(i32, i32)>) {
             let _ = window.show();
             let _ = window.set_focus();
         }
-        Err(error) => eprintln!("muelle-settings: {error}"),
+        Err(error) => {
+            muelle_shell::log::line(&format!("settings: create window: {error}"));
+            if app.get_webview_window("main").is_none() {
+                app.exit(1);
+            }
+        }
+    }
+}
+
+// The single-instance plugin invokes us synchronously inside WM_COPYDATA.
+// Hop off that stack before queueing window creation on the UI thread.
+fn defer_launch(dispatch: impl FnOnce() + Send + 'static) {
+    tauri::async_runtime::spawn(async move { dispatch() });
+}
+
+fn handle_launch(app: &AppHandle, args: &[String]) {
+    let section = search::section_from(args.iter().cloned());
+    let weather = args.iter().any(|arg| arg == navigation::WEATHER_ARG);
+    if weather {
+        app.state::<navigation::Navigation>().request_weather();
+    }
+    let linked = mascot_gallery::linked_from(args.iter().cloned());
+    let shows_mascot = linked.is_some();
+    if let Some(id) = linked {
+        app.state::<mascot_gallery::Linked>().set(id);
+    }
+    show_window(app, navigation::display_point(args));
+    if shows_mascot {
+        let _ = app.emit(mascot_gallery::EVENT, ());
+    }
+    // A window just opened reads the section for itself.
+    if let Some(section) = section {
+        let _ = app.emit("show-section", section);
+    }
+    if weather {
+        let _ = app.emit(navigation::EVENT, ());
     }
 }
 
@@ -540,31 +575,17 @@ fn main() {
     let result = tauri::Builder::default()
         // First, so a second launch exits before doing anything else.
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
-            let section = search::section_from(args.iter().cloned());
-            // The open window checks for updates itself; a background update
-            // started meanwhile has nothing to do.
-            if !args.iter().any(|arg| arg == UPDATE_ARG) {
-                let weather = args.iter().any(|arg| arg == navigation::WEATHER_ARG);
-                if weather {
-                    app.state::<navigation::Navigation>().request_weather();
-                }
-                let linked = mascot_gallery::linked_from(args.iter().cloned());
-                let shows_mascot = linked.is_some();
-                if let Some(id) = linked {
-                    app.state::<mascot_gallery::Linked>().set(id);
-                }
-                show_window(app, navigation::display_point(&args));
-                if shows_mascot {
-                    let _ = app.emit(mascot_gallery::EVENT, ());
-                }
-                // A window just opened reads the section for itself.
-                if let Some(section) = section {
-                    let _ = app.emit("show-section", section);
-                }
-                if weather {
-                    let _ = app.emit(navigation::EVENT, ());
-                }
+            if args.iter().any(|arg| arg == UPDATE_ARG) {
+                return;
             }
+            let app = app.clone();
+            defer_launch(move || {
+                let dispatch = app.clone();
+                if let Err(error) = dispatch.run_on_main_thread(move || handle_launch(&app, &args))
+                {
+                    muelle_shell::log::line(&format!("settings: dispatch: {error}"));
+                }
+            });
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(PendingUpdate::default())
@@ -643,5 +664,26 @@ fn main() {
         .run(tauri::generate_context!());
     if let Err(error) = result {
         eprintln!("muelle-settings: {error}");
+    }
+}
+
+#[cfg(test)]
+mod launch_tests {
+    use super::*;
+    #[test]
+    fn second_launch_dispatch_leaves_the_message_thread()
+    -> Result<(), std::sync::mpsc::RecvTimeoutError> {
+        let caller = std::thread::current().id();
+        let (send, receive) = std::sync::mpsc::channel();
+        for _ in 0..20 {
+            let tx = send.clone();
+            defer_launch(move || {
+                let _ = tx.send(std::thread::current().id());
+            });
+        }
+        for _ in 0..20 {
+            assert_ne!(receive.recv_timeout(Duration::from_secs(5))?, caller);
+        }
+        Ok(())
     }
 }

@@ -41,6 +41,7 @@ mod folder_stack_view;
 mod gfx;
 mod group_view;
 mod guard;
+mod hang;
 mod holiday;
 mod jump_lists;
 mod mascot;
@@ -227,9 +228,16 @@ fn run_dock(recovered: bool) -> Result<()> {
     }
     // Keep the recovery channel alive through startup errors and final cleanup.
     let _recovery_event = guard::spawn(recovered)?;
+    if let Err(error) = hang::answer() {
+        muelle_shell::log::line(&format!("sin aviso de bloqueos: {error}"));
+    }
     // Before anything reads or changes the work area.
     muelle_shell::desktop_icons::recover();
+    muelle_shell::desktop_icons::remember();
     let result = initialize_dock();
+    // An update waits for this exit: the log tells what held it up.
+    let closing = std::time::Instant::now();
+    muelle_shell::log::line("cierre: interfaz terminada");
     if let Err(error) = &result {
         recovery::graphics_error(error);
         muelle_shell::log::line(&format!(
@@ -242,6 +250,11 @@ fn run_dock(recovered: bool) -> Result<()> {
     // Icons the work-area changes moved to another display go back before
     // the process, and the thread putting them back, end.
     muelle_shell::desktop_icons::finish();
+    muelle_shell::desktop_icons::forget();
+    muelle_shell::log::line(&format!(
+        "cierre: escritorio devuelto en {} ms",
+        closing.elapsed().as_millis()
+    ));
     muelle_shell::log::flush();
     result
 }

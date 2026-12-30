@@ -60,10 +60,10 @@ use super::{
     APP, APPBAR_CALLBACK, ASSETS_READY, App, BIN_CHANGED, CLOAK_HOOK, CONFIG_CHANGED, DROP_WINDOW,
     FOREGROUND_HOOK, GUARD_READY_WAIT, HOVER_OMEGA, LAST_FRONT, LAUNCH_BOUNCE_LIMIT, LOCATION_HOOK,
     MAIN_WINDOW, MAX_SNAPSHOTS, MENU_BAR_START, MINIMIZE_HOOK, MOVESIZE_HOOK, Outside,
-    PINS_CHANGED, PINS_TIMER, PreviewOrder, SHELL_HOOK, SHOW_HOOK, SYNC_DELAY_MS, SYNC_TIMER, TASKBAR_CREATED,
-    TASKBAR_DELAY_MS, TASKBAR_MAX_ATTEMPTS, TASKBAR_PREFS_CHANGED, TASKBAR_TAKEN, TASKBAR_TIMER,
-    UPDATE_AFTER_START, UPDATE_EVERY, UPDATE_RETRY, UPDATE_TIMER, VISUAL_WINDOW_CLASS,
-    WINDOW_CLASS,
+    PINS_CHANGED, PINS_TIMER, PreviewOrder, SHELL_HOOK, SHOW_HOOK, STRIP_HELD, STRIP_MAX_REPAIRS,
+    SYNC_DELAY_MS, SYNC_TIMER, TASKBAR_CREATED, TASKBAR_DELAY_MS, TASKBAR_MAX_ATTEMPTS,
+    TASKBAR_PREFS_CHANGED, TASKBAR_TAKEN, TASKBAR_TIMER, UPDATE_AFTER_START, UPDATE_EVERY,
+    UPDATE_RETRY, UPDATE_TIMER, VISUAL_WINDOW_CLASS, WINDOW_CLASS,
     events::{on_win_event, wndproc},
     feedback::query_bin_in_background,
     millis,
@@ -314,10 +314,12 @@ pub fn run() -> Result<()> {
             taskbar_retry: None,
             taskbar_attempts: 0,
             taskbar_repaired: None,
+            strip_repairs: 0,
             edge_free: false,
             fullscreen: false,
             behind_lock_screen: false,
             bar_behind_lock_screen: false,
+            bar_win10_recovered: false,
             desktop_date: None,
             smart_hidden: false,
             peek_until: None,
@@ -332,13 +334,15 @@ pub fn run() -> Result<()> {
             icons: Visuals::new(input, ASSETS_READY)?,
             downloads: downloads_folder(),
             bin_full: false,
-            _bin_watch: BinWatch::register(input, BIN_CHANGED),
+            bin_watch: BinWatch::register(input, BIN_CHANGED),
             _saver_watch: power::SaverWatch::new(input.0 as isize),
+            app_watches: super::pin_sync::watch_installs(input.0 as isize),
             pin_watch: muelle_shell::pins::watch(input.0 as isize, PINS_CHANGED),
             badge_watch: status::watch_taskbar_settings(input.0 as isize, TASKBAR_PREFS_CHANGED),
             attention: Attention::default(),
             attention_enabled: status::taskbar_badges_enabled(),
             app_badges: None,
+            tray_apps: None,
             quiet: None,
             badge_counts: HashMap::new(),
             assets: HashMap::new(),
@@ -824,6 +828,42 @@ impl App {
         self.taskbar_repaired = Some(now);
         self.taskbar_attempts = 0;
         muelle_shell::log::line("barra de Windows visible de nuevo; se vuelve a ocultar");
+        self.request_taskbar(false)
+    }
+
+    /// Asks Explorer, away from the UI, whether its invisible taskbar holds a
+    /// strip of the screen; `STRIP_HELD` follows if so.
+    pub(super) fn check_strip(&mut self) -> Result<()> {
+        if self.taskbar_worker.is_some() || self.strip_repairs >= STRIP_MAX_REPAIRS {
+            return Ok(());
+        }
+        let window = self.input.0 as isize;
+        thread::Builder::new()
+            .name("muelle-strip".into())
+            .spawn(move || {
+                if taskbar::holds_empty_strip() {
+                    // SAFETY: A message without data; fails if the dock is gone.
+                    unsafe {
+                        let _ = PostMessageW(
+                            Some(HWND(window as *mut _)),
+                            STRIP_HELD,
+                            WPARAM(0),
+                            LPARAM(0),
+                        );
+                    }
+                }
+            })?;
+        Ok(())
+    }
+
+    /// Sets the taskbar to hide itself again, which gives the strip back.
+    pub(super) fn repair_strip(&mut self) -> Result<()> {
+        if self.taskbar_worker.is_some() || self.strip_repairs >= STRIP_MAX_REPAIRS {
+            return Ok(());
+        }
+        self.strip_repairs += 1;
+        self.taskbar_attempts = 0;
+        muelle_shell::log::line("la barra de Windows dejó de ocultarse sola; se corrige");
         self.request_taskbar(false)
     }
 

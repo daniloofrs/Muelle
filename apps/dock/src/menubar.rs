@@ -34,11 +34,11 @@ pub(crate) mod panels;
 mod render;
 pub(crate) mod shelf_panel;
 mod status_menu;
-mod status_tip;
+pub(crate) mod status_tip;
 mod tray_drag;
 mod usage_capsules;
 mod visibility;
-mod volume_mixer;
+pub(crate) mod volume_mixer;
 mod volume_panel;
 mod window;
 
@@ -1099,6 +1099,26 @@ struct MusicTintGradient {
     stops: [CompositionColorGradientStop; 3],
 }
 
+/// Never attach `CreateHostBackdropBrush()` to a menu bar HWND whose host
+/// backdrop failed to arm (e.g. on Windows 10 when early logon or DWM
+/// rejected `SetWindowCompositionAttribute`); doing so renders a solid black
+/// strip across the top of the screen (#438).
+pub(super) fn effective_bar_glass(
+    material: appearance::Material,
+    glass: appearance::Glass,
+    backdrop_armed: bool,
+) -> appearance::Glass {
+    if !glass.has_backdrop() || backdrop_armed {
+        return glass;
+    }
+    match material {
+        appearance::Material::Standard => appearance::Glass::Solid,
+        appearance::Material::Frosted
+        | appearance::Material::Clear
+        | appearance::Material::LiquidGlass => appearance::Glass::Translucent,
+    }
+}
+
 pub struct MenuBar {
     bluetooth: Option<bluetooth::Monitor>,
     /// In the bar row, where the pointer keeps the volume slider open: the
@@ -1136,6 +1156,10 @@ pub struct MenuBar {
     /// can swap them in place without rebuilding the rest of the bar.
     monitor_layer: Option<MonitorLayer>,
     hwnd: HWND,
+    /// Whether `enable_host_backdrop` succeeded on `hwnd` before binding
+    /// `DesktopWindowTarget`. When `false`, `CreateHostBackdropBrush()` would
+    /// render solid black, so `effective_bar_glass` skips it (#438).
+    backdrop_armed: bool,
     _target: DesktopWindowTarget,
     /// Stable parent: content refreshes must not restart reveal animations.
     surface: ContainerVisual,

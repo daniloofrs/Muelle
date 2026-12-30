@@ -29,15 +29,16 @@ use windows::{
         UI::{
             Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture},
             WindowsAndMessaging::{
-                CreateWindowExW, DefWindowProcW, DestroyWindow, GW_HWNDNEXT, GetWindow,
-                GetWindowRect, HWND_BOTTOM, HWND_TOP, HWND_TOPMOST, IDC_ARROW, IDC_SIZEALL,
-                IsWindowVisible, LoadCursorW, MA_NOACTIVATE, PostMessageW, RegisterClassW,
-                SPI_SETDESKWALLPAPER, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-                SWP_SHOWWINDOW, SetCursor, SetTimer, SetWindowPos, WM_APP, WM_CAPTURECHANGED,
-                WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP,
-                WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_POWERBROADCAST, WM_RBUTTONUP, WM_SETTINGCHANGE,
-                WM_TIMECHANGE, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-                WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
+                CreateWindowExW, DefWindowProcW, DestroyWindow, GW_HWNDNEXT, GetTopWindow,
+                GetWindow, GetWindowRect, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST,
+                IDC_ARROW, IDC_SIZEALL, IsIconic, IsWindowVisible, LoadCursorW, MA_NOACTIVATE,
+                PostMessageW, RegisterClassW, SPI_SETDESKWALLPAPER, SWP_NOACTIVATE, SWP_NOMOVE,
+                SWP_NOREDRAW, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetCursor, SetTimer,
+                SetWindowPos, WM_APP, WM_CAPTURECHANGED, WM_DISPLAYCHANGE, WM_DPICHANGED,
+                WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
+                WM_POWERBROADCAST, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMECHANGE, WM_TIMER,
+                WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
+                WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
             },
         },
     },
@@ -186,17 +187,26 @@ impl Widget {
                 self.size,
                 self.margin,
             );
-            // SAFETY: Our own window; no activation and no change of order.
-            unsafe {
-                SetWindowPos(
-                    self.hwnd,
-                    None,
-                    x,
-                    y,
-                    self.size.0,
-                    self.size.1,
-                    SWP_NOACTIVATE | SWP_NOZORDER,
-                )?;
+            let mut current = RECT::default();
+            // SAFETY: Read-only query on our own live window.
+            let same_rect = unsafe { GetWindowRect(self.hwnd, &mut current) }.is_ok()
+                && current.left == x
+                && current.top == y
+                && current.right - current.left == self.size.0
+                && current.bottom - current.top == self.size.1;
+            if !same_rect {
+                // SAFETY: Our own window; no activation and no change of order.
+                unsafe {
+                    SetWindowPos(
+                        self.hwnd,
+                        None,
+                        x,
+                        y,
+                        self.size.0,
+                        self.size.1,
+                        SWP_NOACTIVATE | SWP_NOZORDER,
+                    )?;
+                }
             }
         }
         self.settle();
@@ -332,34 +342,22 @@ impl Widget {
         self.own = Some((file.clone(), face.ok()));
     }
 
-    /// Under every window, but never under the desktop: Show Desktop raises
-    /// that one above them, with whatever was behind. Called when another
-    /// window comes to the front.
+    /// Keeps the widget visible right above the highest visible desktop layer
+    /// (`Progman` or a raised `WorkerW`) and beneath every open app window above
+    /// it. Never pushes the widget to `HWND_BOTTOM` blindly (which buries it
+    /// behind a raised `WorkerW`) and skips `SetWindowPos` when already settled
+    /// to avoid flicker (#448).
     pub fn settle(&self) {
-        let front = HWND(tracker::foreground_window() as *mut _);
-        let after = if !tracker::is_wallpaper(front) {
-            HWND_BOTTOM
-        } else if self.above_desktop() {
-            return;
-        } else if tracker::is_topmost(front.0 as isize) {
-            HWND_TOPMOST
-        } else {
-            HWND_TOP
-        };
-        // SAFETY: Changes only the order of our own window.
-        unsafe {
-            let _ = SetWindowPos(
-                self.hwnd,
-                Some(after),
-                0,
-                0,
-                0,
-                0,
-                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
-            );
+        let entries = snapshot_z_order(self.hwnd);
+        let action = plan_z_order(&entries, self.hwnd.0 as isize);
+        if !apply_z_action(self.hwnd, action) {
+            // If the anchor window closed mid-call, recompute once.
+            let retry = snapshot_z_order(self.hwnd);
+            let _ = apply_z_action(self.hwnd, plan_z_order(&retry, self.hwnd.0 as isize));
         }
     }
 
+    #[cfg(test)]
     fn above_desktop(&self) -> bool {
         let mut below = self.hwnd;
         // SAFETY: Read-only walk; ends at the last window or a stale one.
@@ -368,8 +366,11 @@ impl Widget {
                 let Ok(next) = GetWindow(below, GW_HWNDNEXT) else {
                     return false;
                 };
+                if next.is_invalid() {
+                    return false;
+                }
                 below = next;
-                if IsWindowVisible(below).as_bool() && tracker::is_wallpaper(below) {
+                if IsWindowVisible(below).as_bool() && is_desktop_layer(below) {
                     return IsWindowVisible(self.hwnd).as_bool();
                 }
             }
@@ -675,6 +676,193 @@ unsafe extern "system" fn date_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
         return LRESULT(1);
     }
     LRESULT(0)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ZEntry {
+    hwnd: isize,
+    visible: bool,
+    topmost: bool,
+    desktop: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ZAction {
+    Keep,
+    After {
+        anchor: isize,
+        demote_first: bool,
+        promote_first: bool,
+        show: bool,
+    },
+    TopOfNonTopmost {
+        demote_first: bool,
+        show: bool,
+    },
+    TopOfTopmost {
+        show: bool,
+    },
+    Bottom {
+        show: bool,
+    },
+}
+
+fn is_desktop_layer(hwnd: HWND) -> bool {
+    if !tracker::is_wallpaper(hwnd) {
+        return false;
+    }
+    let mut rect = RECT::default();
+    // SAFETY: Read-only query on a top-level window.
+    unsafe { GetWindowRect(hwnd, &mut rect) }.is_ok()
+        && rect.right > rect.left
+        && rect.bottom > rect.top
+}
+
+fn snapshot_z_order(own: HWND) -> Vec<ZEntry> {
+    let mut entries = Vec::with_capacity(32);
+    // SAFETY: Read-only walk of top-level windows, bounded at 2,000 entries.
+    unsafe {
+        let Ok(mut current) = GetTopWindow(None) else {
+            return entries;
+        };
+        for _ in 0..2_000 {
+            if current.is_invalid() {
+                break;
+            }
+            let visible_flag = IsWindowVisible(current).as_bool();
+            let desktop = visible_flag && is_desktop_layer(current);
+            let visible = if current == own {
+                visible_flag
+            } else if desktop {
+                true
+            } else {
+                visible_flag && !IsIconic(current).as_bool()
+            };
+            if current == own || visible {
+                entries.push(ZEntry {
+                    hwnd: current.0 as isize,
+                    visible,
+                    topmost: tracker::is_topmost(current.0 as isize),
+                    desktop,
+                });
+            }
+            let Ok(next) = GetWindow(current, GW_HWNDNEXT) else {
+                break;
+            };
+            current = next;
+        }
+    }
+    entries
+}
+
+/// Computes the minimal Z-order transition to keep `own` visible immediately
+/// above the highest visible desktop/wallpaper layer and beneath every open
+/// window above that desktop.
+fn plan_z_order(entries: &[ZEntry], own: isize) -> ZAction {
+    let own_pos = entries.iter().position(|entry| entry.hwnd == own);
+    let (own_visible, own_topmost) = own_pos
+        .map(|index| (entries[index].visible, entries[index].topmost))
+        .unwrap_or((false, false));
+    let show = !own_visible;
+
+    let Some(desktop_pos) = entries
+        .iter()
+        .position(|entry| entry.hwnd != own && entry.desktop && entry.visible)
+    else {
+        return ZAction::Bottom { show };
+    };
+    let desktop_topmost = entries[desktop_pos].topmost;
+
+    if let Some(pos) = own_pos
+        && own_visible
+        && own_topmost == desktop_topmost
+        && pos < desktop_pos
+        && entries[pos + 1..desktop_pos]
+            .iter()
+            .all(|entry| !entry.visible || entry.desktop)
+    {
+        return ZAction::Keep;
+    }
+
+    if let Some(anchor) = entries[..desktop_pos]
+        .iter()
+        .rev()
+        .find(|entry| entry.hwnd != own && entry.visible && entry.topmost == desktop_topmost)
+    {
+        return ZAction::After {
+            anchor: anchor.hwnd,
+            demote_first: own_topmost && !desktop_topmost,
+            promote_first: !own_topmost && desktop_topmost,
+            show,
+        };
+    }
+
+    if desktop_topmost {
+        ZAction::TopOfTopmost { show }
+    } else {
+        ZAction::TopOfNonTopmost {
+            demote_first: own_topmost,
+            show,
+        }
+    }
+}
+
+/// Applies `action` to our own desktop-date window. Returns `false` only if
+/// `SetWindowPos` failed (for example, if the anchor window closed mid-call).
+fn apply_z_action(hwnd: HWND, action: ZAction) -> bool {
+    let flags = |show: bool| {
+        let base = SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE;
+        if show { base | SWP_SHOWWINDOW } else { base }
+    };
+    // SAFETY: Changes only the Z-order / visibility of our own window.
+    unsafe {
+        match action {
+            ZAction::Keep => true,
+            ZAction::After {
+                anchor,
+                demote_first,
+                promote_first,
+                show,
+            } => {
+                if demote_first {
+                    let _ = SetWindowPos(
+                        hwnd,
+                        Some(HWND_NOTOPMOST),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOREDRAW,
+                    );
+                } else if promote_first {
+                    let _ = SetWindowPos(
+                        hwnd,
+                        Some(HWND_TOPMOST),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOREDRAW,
+                    );
+                }
+                SetWindowPos(hwnd, Some(HWND(anchor as *mut _)), 0, 0, 0, 0, flags(show)).is_ok()
+            }
+            ZAction::TopOfNonTopmost { demote_first, show } => {
+                let after = if demote_first {
+                    HWND_NOTOPMOST
+                } else {
+                    HWND_TOP
+                };
+                SetWindowPos(hwnd, Some(after), 0, 0, 0, 0, flags(show)).is_ok()
+            }
+            ZAction::TopOfTopmost { show } => {
+                SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags(show)).is_ok()
+            }
+            ZAction::Bottom { show } => {
+                SetWindowPos(hwnd, Some(HWND_BOTTOM), 0, 0, 0, 0, flags(show)).is_ok()
+            }
+        }
+    }
 }
 
 #[cfg(test)]

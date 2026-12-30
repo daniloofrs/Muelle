@@ -170,6 +170,8 @@ const WINDOW_CLASS: PCWSTR = muelle_shell::dock_link::DOCK_WINDOW_CLASS;
 const VISUAL_WINDOW_CLASS: PCWSTR = w!("MuelleVisualWindow");
 const APPBAR_CALLBACK: u32 = WM_APP + 1;
 const TASKBAR_TAKEN: u32 = WM_APP + 2;
+/// An invisible taskbar holds a strip of the screen (see `STRIP_TIMER`).
+const STRIP_HELD: u32 = WM_APP + 73;
 const BIN_CHANGED: u32 = WM_APP + 3;
 /// Result of checking the recycle bin in the background (`wParam` = 1 if non-empty).
 const BIN_STATE: u32 = WM_APP + 4;
@@ -180,6 +182,11 @@ const DRAG_CANCELLED: u32 = WM_APP + 5;
 /// blocked while files are copied or an app starts.
 const DROP_RUN: u32 = WM_APP + 6;
 /// Posted when apps are pinned to or unpinned from the Windows taskbar.
+const APPS_CHANGED: u32 = WM_APP + 71;
+const APPS_TIMER: usize = 73;
+/// A pinned app with no window turned out to be open in the notification area,
+/// or no longer is (see `tray::open_apps`).
+const TRAY_APPS_CHANGED: u32 = WM_APP + 72;
 const PINS_CHANGED: u32 = WM_APP + 7;
 /// They were read, in the background (see `pin_sync`).
 const PINS_READ: u32 = WM_APP + 18;
@@ -272,6 +279,13 @@ const MAX_SNAPSHOTS: usize = 4;
 const TASKBAR_TIMER: usize = 3;
 const TASKBAR_DELAY_MS: u32 = 600;
 const TASKBAR_MAX_ATTEMPTS: u8 = 50;
+/// The work area changed: once it settles, whether an invisible taskbar holds
+/// a strip of the screen again (#462).
+const STRIP_TIMER: usize = 38;
+const STRIP_DELAY_MS: u32 = 3000;
+/// Times the strip is taken back before leaving it, until the PC wakes or
+/// Explorer starts again: each may bring Explorer's own notice.
+const STRIP_MAX_REPAIRS: u8 = 3;
 /// How long one attempt to hide the taskbar waits for the guard to start.
 /// Just after sign-in, antivirus can hold its launch for several seconds.
 const GUARD_READY_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
@@ -279,6 +293,11 @@ const TRIM_TIMER: usize = 4;
 const TRIM_DELAY_MS: u32 = 3000;
 const BIN_TIMER: usize = 5;
 const BIN_DELAY_MS: u32 = 300;
+/// Explorer delivers the recycle bin's changes, and forgets who asked for them
+/// when it restarts. The new one is asked once its desktop had time to start,
+/// and again at this pace until it takes the request.
+const BIN_WATCH_TIMER: usize = 37;
+const BIN_WATCH_DELAY_MS: u32 = 1000;
 const HIDE_TIMER: usize = 6;
 const HIDE_DELAY_MS: u32 = 300;
 /// Looks again at a leave reported while the pointer is over the dock (see
@@ -314,7 +333,7 @@ const WEATHER_TIMER: usize = 21;
 const CLOCK_TIMER: usize = 23;
 const BACKDROP_STARTUP_TIMER: usize = 22;
 const TINT_TIMER: usize = 24;
-const WIDGET_SYS_TIMER: usize = 26;
+const WIDGET_SYS_TIMER: usize = 39;
 const EDGE_TIMER: usize = 15;
 /// The charger act at most this often, however many times it is plugged.
 const CHARGING_AGAIN: std::time::Duration = std::time::Duration::from_secs(10 * 60);
@@ -966,6 +985,8 @@ pub(crate) struct App {
     taskbar_attempts: u8,
     /// When a taskbar showing on screen last made the dock hide it again.
     taskbar_repaired: Option<Instant>,
+    /// Times the strip was taken back (see `STRIP_MAX_REPAIRS`).
+    strip_repairs: u8,
     /// Whether the dock may reserve its strip: once the Windows taskbar has
     /// left the edge, or the dock stopped waiting for it. Reserved beside a
     /// taskbar still showing, the two strips stacked and the work area lost
@@ -981,6 +1002,9 @@ pub(crate) struct App {
     /// The menu bar's window was made behind the lock screen, as at sign-in:
     /// its glass stays black until it is made again on the desktop.
     bar_behind_lock_screen: bool,
+    /// On Windows 10, the menu bar has already been recreated once after
+    /// startup so `StartupRecovery` does not churn its AppBar work area.
+    bar_win10_recovered: bool,
     smart_hidden: bool,
     /// Until when a hidden dock stays out to show an app asking for
     /// attention (see `App::peek_for_attention`).
@@ -1000,16 +1024,21 @@ pub(crate) struct App {
     icons: Visuals,
     downloads: Option<String>,
     bin_full: bool,
-    _bin_watch: Option<BinWatch>,
+    bin_watch: Option<BinWatch>,
     /// Energy saver on or off: glass follows (see `system::transparency_enabled`).
     _saver_watch: power::SaverWatch,
     /// Hears pins and unpins on the Windows taskbar.
+    app_watches: Vec<muelle_shell::watch::RegistryWatch>,
     pin_watch: Option<muelle_shell::watch::RegistryWatch>,
     badge_watch: Option<muelle_shell::watch::RegistryWatch>,
     /// Reads the badges apps keep in Windows' notification platform (issue
     /// #74), while Windows shows taskbar badges.
     app_badges: Option<muelle_shell::app_badges::Watch>,
-    /// Whether Windows holds notifications back, while a bell is shown.
+    /// Pinned apps open with only their notification icon, while the dock
+    /// shows which apps are open.
+    tray_apps: Option<crate::tray::open_apps::Watch>,
+    /// Whether Windows holds notifications back, while a bell is shown or
+    /// Claude Code's notices sound.
     quiet: Option<muelle_shell::quiet::Watch>,
     /// Each app's badge from there, by its AppUserModelID.
     badge_counts: HashMap<String, muelle_shell::app_badges::Badge>,
@@ -1174,7 +1203,7 @@ mod stage_key_tests {
             top_inset: 0,
             scale: 1.0,
             look: crate::appearance::resolve(muelle_config::Appearance::Dark, false, false),
-            holiday_theme: true,
+            holiday_theme: false,
             bin_full: false,
             auto_hide: false,
             smart_hide: false,
@@ -1238,6 +1267,15 @@ fn place(hwnd: HWND, zone: &RECT, visible: bool) -> Result<()> {
     Ok(())
 }
 
+/// Counts the actions run on the app, for [`busy_with`].
+static ACTIONS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The action in progress, as a number that is never 0 and changes with the
+/// next one: the guard tells a dock stuck in one from a dock at work.
+pub(super) fn busy_with() -> u32 {
+    ACTIONS.load(Ordering::Relaxed) | 1 << 31
+}
+
 /// Whether the app is in the middle of handling another message: a message
 /// arriving now was sent by Windows during one of the app's own calls.
 pub(crate) fn app_busy() -> bool {
@@ -1246,13 +1284,17 @@ pub(crate) fn app_busy() -> bool {
 
 /// Runs `action` on the app and logs failures; a transient failure must not
 /// terminate the dock.
-pub(crate) fn with_app(what: &str, action: impl FnOnce(&mut App) -> Result<()>) {
+pub(crate) fn with_app(what: &'static str, action: impl FnOnce(&mut App) -> Result<()>) {
     with_app_then(what, |app| action(app).map(|()| None));
 }
 
 /// Like `with_app`, but `action` can request work to perform after releasing
 /// the app state (see [`Outside`]).
-pub(crate) fn with_app_then(what: &str, action: impl FnOnce(&mut App) -> Result<Option<Outside>>) {
+pub(crate) fn with_app_then(
+    what: &'static str,
+    action: impl FnOnce(&mut App) -> Result<Option<Outside>>,
+) {
+    let before = crate::hang::doing(what);
     let outside = APP.with(|cell| {
         // Modal calls run outside the borrow, so this should not happen. If it
         // does, discard the message rather than terminating the dock.
@@ -1265,6 +1307,7 @@ pub(crate) fn with_app_then(what: &str, action: impl FnOnce(&mut App) -> Result<
             ));
             return None;
         };
+        ACTIONS.fetch_add(1, Ordering::Relaxed);
         match app.as_mut().map(action) {
             Some(Ok(outside)) => outside,
             Some(Err(error)) => {
@@ -1278,4 +1321,5 @@ pub(crate) fn with_app_then(what: &str, action: impl FnOnce(&mut App) -> Result<
     if let Some(outside) = outside {
         run_outside(outside);
     }
+    crate::hang::doing(before);
 }

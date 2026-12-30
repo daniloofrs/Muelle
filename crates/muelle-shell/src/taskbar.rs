@@ -23,12 +23,12 @@ use windows::{
             Controls::TTM_POP,
             Shell::{ABM_GETSTATE, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA, SHAppBarMessage},
             WindowsAndMessaging::{
-                FindWindowExW, FindWindowW, GA_ROOT, GW_OWNER, GWL_EXSTYLE, GetAncestor,
-                GetClassNameW, GetLayeredWindowAttributes, GetWindow, GetWindowLongPtrW,
-                GetWindowRect, GetWindowThreadProcessId, IsWindow, IsWindowVisible, LWA_ALPHA,
-                PostMessageW, SW_HIDE, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-                SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetLayeredWindowAttributes,
-                SetWindowLongPtrW, SetWindowPos, ShowWindowAsync, WS_EX_LAYERED, WS_EX_TRANSPARENT,
+                FindWindowExW, GA_ROOT, GW_OWNER, GWL_EXSTYLE, GetAncestor, GetClassNameW,
+                GetLayeredWindowAttributes, GetWindow, GetWindowLongPtrW, GetWindowRect,
+                GetWindowThreadProcessId, IsWindow, IsWindowVisible, LWA_ALPHA, PostMessageW,
+                SW_HIDE, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+                SWP_NOSIZE, SWP_NOZORDER, SetLayeredWindowAttributes, SetWindowLongPtrW,
+                SetWindowPos, ShowWindowAsync, WS_EX_LAYERED, WS_EX_TRANSPARENT,
             },
         },
     },
@@ -116,6 +116,21 @@ pub fn is_unghosted_taskbar(hwnd: HWND) -> bool {
     is_exposed(hwnd)
 }
 
+/// Whether the taskbars this process hid stopped hiding by themselves: still
+/// invisible, they keep an empty strip along the screen. Explorer does so when
+/// the displays come back one by one after sleep and it finds two of its
+/// taskbars on one edge (#462).
+///
+/// Asks Explorer, which may be busy: not for the UI thread.
+#[must_use]
+pub fn holds_empty_strip() -> bool {
+    !needs_visibility_repair() && lost_autohide(remembered(), autohide_enabled())
+}
+
+fn lost_autohide(held: Option<bool>, autohide: Option<bool>) -> bool {
+    held.is_some() && autohide == Some(false)
+}
+
 fn take_over_taskbars(bars: &[HWND], file: &std::path::Path) -> bool {
     // A logon task or mid-restart Explorer can expose Shell_TrayWnd before the
     // desktop shell (Progman / GetShellWindow) finishes initializing. Saving an
@@ -198,7 +213,7 @@ pub fn give_back() -> bool {
     restore_saved(&state_file(), |saved| {
         let bars = taskbars();
         // SAFETY: Read-only lookup of Explorer's primary taskbar.
-        if bars.is_empty() || unsafe { FindWindowW(PRIMARY, None) }.is_err() {
+        if bars.is_empty() || crate::tray_feed::taskbar().is_none() {
             return saved.is_none();
         }
         let mut restored = true;
@@ -404,7 +419,7 @@ fn taskbars() -> Vec<HWND> {
     let mut found = Vec::new();
     // SAFETY: Read-only calls with valid static strings.
     unsafe {
-        if let Ok(hwnd) = FindWindowW(PRIMARY, None) {
+        if let Some(hwnd) = crate::tray_feed::taskbar() {
             found.push(hwnd);
         }
         let mut previous = None;
@@ -432,7 +447,7 @@ fn autohide_enabled() -> Option<bool> {
     let present = unsafe {
         !data.hWnd.is_invalid()
             && IsWindow(Some(data.hWnd)).as_bool()
-            && FindWindowW(PRIMARY, None).ok() == Some(data.hWnd)
+            && crate::tray_feed::taskbar() == Some(data.hWnd)
     };
     present.then_some(state as u32 & ABS_AUTOHIDE != 0)
 }
@@ -562,6 +577,15 @@ mod tests {
             bottom: 2160,
         };
         assert!(!contains(right, taskbar));
+    }
+
+    #[test]
+    fn only_a_taskbar_muelle_holds_can_lose_its_auto_hide() {
+        assert!(lost_autohide(Some(false), Some(false)));
+        assert!(!lost_autohide(Some(false), Some(true)));
+        // Never taken, or no Explorer to ask.
+        assert!(!lost_autohide(None, Some(false)));
+        assert!(!lost_autohide(Some(false), None));
     }
 
     #[test]

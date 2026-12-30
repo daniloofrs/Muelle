@@ -117,8 +117,8 @@
 - A shelf on the island: drop files on the menu bar to keep a copy, then drag
   them into any app. Up to 512 MB per file; it empties when Muelle quits.
 - Separate Settings app with live changes and a configurable Genie animation.
-  Fourteen languages: English, Spanish, French, German, Simplified Chinese, Traditional Chinese, Hindi,
-  Arabic, Bengali, Portuguese, Russian, Korean, Persian and Turkish. Pick a language or follow Windows automatically.
+  Fifteen languages: English, Spanish, French, German, Simplified Chinese, Traditional Chinese, Hindi,
+  Arabic, Bengali, Portuguese, Russian, Korean, Persian, Turkish and Italian. Pick a language or follow Windows automatically.
 
 The Genie effect is **on by default** and can be turned off in Settings → Windows.
 While enabled, Muelle temporarily disables Windows window transitions for
@@ -130,6 +130,14 @@ restored when Muelle exits.
 **[Download Muelle-Setup.exe](https://github.com/crafter-station/Muelle/releases/latest/download/Muelle-Setup.exe)**
 (Windows 10 version 1903 or later, or Windows 11; 64-bit) or pick a version from
 [Releases](https://github.com/crafter-station/Muelle/releases).
+
+Or with WinGet, from a terminal:
+
+```powershell
+winget install CrafterStation.Muelle
+```
+
+Muelle then keeps itself up to date.
 
 1. Run `Muelle-Setup.exe`. It installs for your user only: no administrator
    rights, no wizard, about two seconds.
@@ -147,7 +155,7 @@ restored when Muelle exits.
   the system host backdrop blur when Windows Transparency effects are on and
   falls back to solid panels otherwise.
 - Rust with the MSVC toolchain and Visual Studio C++ Build Tools
-- Node.js and pnpm
+- Node.js, pnpm and Bun 1.5
 
 ### Run the dock
 

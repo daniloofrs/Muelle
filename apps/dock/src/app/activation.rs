@@ -1,6 +1,10 @@
 //! Window tracking, restore/minimize flights and Alt+Tab following.
 
-use std::{collections::HashMap, sync::atomic::Ordering, time::Instant};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::atomic::Ordering,
+    time::Instant,
+};
 
 use anyhow::Result;
 use muelle_core::{bounce, frame::DockEdge, layout::Rect, roster::Roster};
@@ -25,7 +29,7 @@ use crate::flight::{Flight, Placement as FlightPlacement, stand_in};
 use super::{
     App, Bounce, EXTERNAL_LAUNCH_HOPS, Entry, HIDE_DELAY_MS, HIDE_TIMER, LAST_FRONT,
     MAX_PENDING_CREATED, Outside, Role, STAND_IN_DELAY_MS, STAND_IN_TIMER, SWITCHER_APPEAR,
-    SWITCHER_ECHO, SWITCHER_POLL_MS, SWITCHER_TIMER, SwitcherFollow,
+    SWITCHER_ECHO, SWITCHER_POLL_MS, SWITCHER_TIMER, SwitcherFollow, TRAY_APPS_CHANGED,
     feedback::active_attention_window,
     preferences::{explorer_id, save_settings},
     window_id, window_of,
@@ -58,6 +62,16 @@ fn still_opening(
 
 fn pinned_only(mut apps: Vec<String>, roster: &Roster) -> Vec<String> {
     apps.retain(|id| roster.is_pinned(id));
+    apps
+}
+
+/// The apps of `pinned` with no window. Windows itself is always running.
+fn without_window(pinned: Vec<String>, windows: &[TrackedWindow]) -> HashSet<String> {
+    let mut apps: HashSet<String> = pinned.into_iter().collect();
+    apps.remove(&explorer_id());
+    for window in windows {
+        apps.remove(&window.app_id);
+    }
     apps
 }
 
@@ -422,6 +436,7 @@ impl App {
         // live thumbnails to match.
         self.refresh_dock()?;
         self.aim_flights();
+        self.settle_desktop_date();
         self.peek_for_minimize(hwnd)
     }
 
@@ -1006,6 +1021,25 @@ impl App {
         }
     }
 
+    /// Pinned apps that closed their window for good and stay open in the
+    /// notification area, as of the last look: `TRAY_APPS_CHANGED` brings the
+    /// next one.
+    fn apps_with_only_an_icon(&mut self) -> Vec<String> {
+        if !self.config.show_indicators {
+            self.tray_apps = None;
+            return Vec::new();
+        }
+        if self.tray_apps.is_none() {
+            self.tray_apps =
+                crate::tray::open_apps::Watch::start(self.input.0 as isize, TRAY_APPS_CHANGED);
+        }
+        let Some(watch) = &self.tray_apps else {
+            return Vec::new();
+        };
+        watch.set_closed(without_window(self.roster.pinned_apps(), &self.windows));
+        watch.open()
+    }
+
     /// Refreshes open windows and recomposes the dock if anything changed.
     pub(super) fn sync(&mut self) -> Result<()> {
         let created = std::mem::take(&mut self.pending_created);
@@ -1052,14 +1086,15 @@ impl App {
             self.windows.iter().map(|window| window.app_id.as_str()),
             now,
         );
+        // A pinned app that only hid its window is still open and keeps its
+        // dot. One that is not pinned leaves the dock, as when it closes: its
+        // place is the notification area (issue #343).
+        let mut hidden = pinned_only(self.tracker.hidden_apps(), &self.roster);
+        hidden.extend(self.apps_with_only_an_icon());
         let explorer = explorer_id();
         let pin_explorer = self.config.pin_explorer;
         let icons = &self.icons;
         let names = &self.names;
-        // A pinned app that only hid its window is still open and keeps its
-        // dot. One that is not pinned leaves the dock, as when it closes: its
-        // place is the notification area (issue #343).
-        let hidden = pinned_only(self.tracker.hidden_apps(), &self.roster);
         let mut changed = refined
             | self.roster.sync_with_recent(
                 self.windows
@@ -1119,6 +1154,9 @@ impl App {
         if changed || displays_changed || self.minimized != minimized_before {
             self.refresh()?;
         }
+        if self.minimized != minimized_before {
+            self.settle_desktop_date();
+        }
         // Always revalidate shown thumbnail source sizes (and handle the case
         // where `refresh` hit its unchanged-stage early return).
         self.sync_thumbnails();
@@ -1151,9 +1189,9 @@ impl App {
     pub(super) fn on_foreground_changed(&mut self) -> Result<()> {
         self.close_preview();
         let foreground = tracker::foreground_window();
-        if tracker::is_wallpaper(HWND(foreground as *mut _)) {
-            muelle_shell::desktop_icons::desktop_visited();
-        }
+        muelle_shell::desktop_icons::foreground_changed(tracker::is_wallpaper(HWND(
+            foreground as *mut _,
+        )));
         let identity_changed = self.tracker.refresh_browser(foreground);
         self.flights.retain(|flight| flight.is_current(foreground));
         if identity_changed {
@@ -1196,24 +1234,30 @@ impl App {
     /// Start's window was shown or hidden. An auto-hiding dock comes out with
     /// Start, on Start's display, as the Windows taskbar does; it stays out
     /// while Start is open and goes once Start closes, after the usual delay
-    /// unless the pointer is on it.
-    pub(super) fn start_shown(&mut self, open: bool) -> Result<()> {
-        if open == self.start_open {
-            return Ok(());
+    /// unless the pointer is on it. Returns the bottom-dock anchor on Start's
+    /// display when opening so a Start menu opened via the Windows key clears
+    /// the dock instead of overlapping it (issue #293).
+    pub(super) fn start_shown(&mut self, open: bool) -> Result<Option<launcher::StartAnchor>> {
+        let was_open = self.start_open;
+        if !open && !was_open {
+            return Ok(None);
         }
         self.start_open = open;
+        let mut clear_anchor = None;
         if open
-            && self.config.hides_automatically()
             && let Some(point) = launcher::start_point()
             && let Some(monitor) = monitor_at(point)
         {
-            self.reveal_dock(point, monitor.screen)?;
+            if !was_open && self.config.hides_automatically() {
+                self.reveal_dock(point, monitor.screen)?;
+            }
+            clear_anchor = self.start_clear_anchor(monitor.screen);
         }
         if !open && !self.hovering && self.config.hides_automatically() {
             // SAFETY: Timer on our own window.
             unsafe { SetTimer(Some(self.input), HIDE_TIMER, HIDE_DELAY_MS, None) };
         }
-        Ok(())
+        Ok(clear_anchor)
     }
 
     /// Start's hide event can be missed: dropped while the dock was busy, or
@@ -1576,6 +1620,19 @@ mod external_launch_tests {
         assert!(roster.is_running(pinned));
         assert!(!roster.is_running(unpinned));
         assert_eq!(roster.recent(), [unpinned.to_owned()]);
+    }
+
+    #[test]
+    fn only_pinned_apps_without_a_window_are_looked_for_in_the_tray() {
+        let window = TrackedWindow {
+            hwnd: 1,
+            app_id: "c:\\open.exe".into(),
+            minimized: true,
+        };
+        let pinned = ["c:\\open.exe", "c:\\closed.exe"].map(String::from);
+        let pinned = [pinned.to_vec(), vec![super::explorer_id()]].concat();
+        let apps = super::without_window(pinned, &[window]);
+        assert_eq!(apps, ["c:\\closed.exe".to_owned()].into());
     }
 
     #[test]

@@ -19,17 +19,15 @@
       StrCpy $MuelleDockStopped 1
       ${Break}
     ${EndIf}
+    ${If} $R8 >= 100
+      ${Break}
+    ${EndIf}
     ${If} $R8 >= 50
-      ; Still running after 5 s: force it, then verify it really stopped.
+      ; Still running after 5 s: force it, for up to 5 s more. Once is not
+      ; enough: a stopped process takes a moment to go, and another copy may
+      ; start meanwhile (Claude Code's hook).
       nsis_tauri_utils::KillProcessCurrentUser "muelle.exe"
       Pop $R9
-      Sleep 300
-      nsis_tauri_utils::FindProcessCurrentUser "muelle.exe"
-      Pop $R9
-      ${If} $R9 <> 0
-        StrCpy $MuelleDockStopped 1
-      ${EndIf}
-      ${Break}
     ${EndIf}
     Sleep 100
     IntOp $R8 $R8 + 1
@@ -37,9 +35,11 @@
   StrCpy $MuelleTaskbarRestored 0
   ${If} $MuelleDockStopped = 1
     !insertmacro MUELLE_RESTORE_TASKBAR
+    ; Not while Muelle runs: the install stops there and leaves it as it was,
+    ; and without its hook the genie would no longer catch a minimize.
+    !insertmacro MUELLE_FREE_HOOK
+    !insertmacro MUELLE_STOP_SETTINGS
   ${EndIf}
-  !insertmacro MUELLE_FREE_HOOK
-  !insertmacro MUELLE_STOP_SETTINGS
 !macroend
 
 ; Settings (muelle-settings.exe, the main binary) may still be running: the
@@ -85,7 +85,7 @@
   !insertmacro MUELLE_STOP_DOCK
   ${If} $MuelleDockStopped <> 1
     SetErrorLevel 2
-    Abort "Muelle is still running. Installation stopped before replacing app files. Close Muelle and try again."
+    Abort "Muelle did not close, so nothing was changed. Please try again."
   ${EndIf}
 !macroend
 

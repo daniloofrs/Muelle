@@ -11,7 +11,7 @@ use std::{
 
 use windows::{
     Win32::{
-        Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT, WPARAM},
+        Foundation::{CloseHandle, HANDLE, HWND, LPARAM, POINT, RECT, WPARAM},
         Graphics::Dwm::{
             DWM_CLOAKED_SHELL, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute,
         },
@@ -27,7 +27,7 @@ use windows::{
             WindowsAndMessaging::{
                 EnumWindows, FindWindowExW, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetClassNameW,
                 GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowPlacement, GetWindowRect,
-                GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow,
+                GetWindowThreadProcessId, InternalGetWindowText, IsIconic, IsWindow,
                 IsWindowVisible, IsZoomed, PostMessageW, SC_CLOSE, SM_CXPADDEDBORDER,
                 SM_CXSIZEFRAME, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
                 SWP_NOSIZE, SetWindowPos, WINDOWPLACEMENT, WM_SYSCOMMAND, WPF_RESTORETOMAXIMIZED,
@@ -219,8 +219,18 @@ impl WindowTracker {
 pub fn title(hwnd: isize) -> String {
     let mut buffer = [0u16; 256];
     // SAFETY: The buffer remains alive during the call, which returns the number of characters written.
-    let len = unsafe { GetWindowTextW(HWND(hwnd as *mut _), &mut buffer) };
+    let len = unsafe { InternalGetWindowText(HWND(hwnd as *mut _), &mut buffer) };
     String::from_utf16_lossy(&buffer[..len.max(0) as usize])
+}
+
+/// Whether a window has a title, which Windows itself keeps, as for [`title`].
+/// `GetWindowText` would ask a window of our own process with a message, and
+/// wait forever if its thread sleeps: the dock froze on a right click.
+#[must_use]
+pub fn has_title(hwnd: HWND) -> bool {
+    let mut buffer = [0u16; 2];
+    // SAFETY: The buffer remains alive during the call.
+    unsafe { InternalGetWindowText(hwnd, &mut buffer) > 0 }
 }
 
 /// Restored-state rectangle of a window, also valid while it is minimized.
@@ -299,33 +309,35 @@ pub fn visible_rect(hwnd: isize) -> Option<RECT> {
 /// One process snapshot; only processes with the same file name are opened.
 #[must_use]
 pub fn is_running(app_id: &str) -> bool {
+    process_of(app_id).is_some()
+}
+
+/// The first process that runs the program `app_id`, as [`is_running`] looks
+/// for it.
+#[must_use]
+pub fn process_of(app_id: &str) -> Option<u32> {
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
         TH32CS_SNAPPROCESS,
     };
     if app_id.starts_with(APPS_FOLDER) {
-        return false;
+        return None;
     }
-    let Some(name) = std::path::Path::new(app_id)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .map(str::to_lowercase)
-    else {
-        return false;
-    };
+    let name = std::path::Path::new(app_id)
+        .file_name()?
+        .to_str()?
+        .to_lowercase();
     // SAFETY: The snapshot is closed below; `entry` has its size set and
     // belongs to it.
     unsafe {
-        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
-            return false;
-        };
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
         let mut entry = PROCESSENTRY32W {
             dwSize: size_of::<PROCESSENTRY32W>() as u32,
             ..Default::default()
         };
-        let mut found = false;
+        let mut found = None;
         let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
-        while more && !found {
+        while more && found.is_none() {
             let len = entry
                 .szExeFile
                 .iter()
@@ -333,13 +345,45 @@ pub fn is_running(app_id: &str) -> bool {
                 .unwrap_or(entry.szExeFile.len());
             if String::from_utf16_lossy(&entry.szExeFile[..len]).to_lowercase() == name {
                 found = process_image(entry.th32ProcessID)
-                    .is_some_and(|image| normalize_id(&image) == app_id);
+                    .filter(|image| normalize_id(image) == app_id)
+                    .map(|_| entry.th32ProcessID);
             }
             more = Process32NextW(snapshot, &mut entry).is_ok();
         }
         let _ = CloseHandle(snapshot);
         found
     }
+}
+
+/// The app a process belongs to, from the process alone: its package's app, or
+/// its program.
+#[must_use]
+pub fn process_app_id(pid: u32) -> Option<String> {
+    // SAFETY: The handle is closed before leaving the block.
+    let packaged = unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let packaged = packaged_app_id(process);
+        let _ = CloseHandle(process);
+        packaged
+    };
+    packaged.or_else(|| process_image(pid).map(|image| program_id(&image)))
+}
+
+/// The app a process of a package belongs to. `None` for other programs.
+///
+/// # Safety
+/// `process` must be open with `PROCESS_QUERY_LIMITED_INFORMATION`.
+unsafe fn packaged_app_id(process: HANDLE) -> Option<String> {
+    let mut buffer = [0u16; 1024];
+    let mut len = buffer.len() as u32;
+    // SAFETY: The buffer has the declared length.
+    unsafe { GetApplicationUserModelId(process, &mut len, Some(PWSTR(buffer.as_mut_ptr()))) }
+        .is_ok()
+        .then(|| {
+            // `len` includes the null terminator.
+            let aumid = String::from_utf16_lossy(&buffer[..len.saturating_sub(1) as usize]);
+            format!("{APPS_FOLDER}{aumid}")
+        })
 }
 
 /// The executable a process runs, if it can be queried.
@@ -810,7 +854,7 @@ fn covers(window: RECT, screen: RECT) -> bool {
 fn is_app_window(hwnd: HWND, show_other_workspaces: bool) -> bool {
     // SAFETY: Read-only queries; calls on a destroyed `hwnd` have no effect.
     unsafe {
-        if !IsWindowVisible(hwnd).as_bool() || GetWindowTextLengthW(hwnd) == 0 {
+        if !IsWindowVisible(hwnd).as_bool() || !has_title(hwnd) {
             return false;
         }
         let style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
@@ -865,6 +909,50 @@ pub fn is_file_picker(image: &str) -> bool {
         .ends_with(r":\windows\system32\pickerhost.exe")
 }
 
+fn is_system_ui_host(id: &str) -> bool {
+    static WINDOWS: OnceLock<Option<String>> = OnceLock::new();
+    WINDOWS
+        .get_or_init(|| {
+            std::env::var("SystemRoot")
+                .ok()
+                .map(|path| path.to_ascii_lowercase())
+        })
+        .as_deref()
+        .is_some_and(|root| system_ui_host_under(id, root))
+}
+
+fn system_ui_host_under(id: &str, windows: &str) -> bool {
+    let id = id.to_ascii_lowercase();
+    let Some(relative) = id
+        .strip_prefix(windows)
+        .and_then(|path| path.strip_prefix('\\'))
+    else {
+        return false;
+    };
+    if let Some(name) = relative
+        .strip_prefix("system32\\")
+        .or_else(|| relative.strip_prefix("syswow64\\"))
+    {
+        return matches!(
+            name,
+            "pickerhost.exe" | "filepickeruihost.exe" | "openwith.exe" | "credentialuibroker.exe"
+        );
+    }
+    relative
+        .strip_prefix("systemapps\\")
+        .and_then(|path| path.split_once('\\'))
+        .is_some_and(|(_, name)| {
+            matches!(
+                name,
+                "searchhost.exe"
+                    | "searchapp.exe"
+                    | "startmenuexperiencehost.exe"
+                    | "shellexperiencehost.exe"
+                    | "textinputhost.exe"
+            )
+        })
+}
+
 fn resolve_app_id(hwnd: HWND) -> ResolvedApp {
     if class_name(hwnd) == FRAME_HOST_CLASS {
         return match window_aumid(hwnd) {
@@ -896,32 +984,27 @@ fn resolve_app_id(hwnd: HWND) -> ResolvedApp {
         // Disposable helper instances of the dock itself (e.g. `--shell-worker`
         // running native Recycle Bin / file operation dialogs, issue #170) must
         // not spawn a "Muelle" app icon in the Dock.
-        if image
-            .as_deref()
-            .is_some_and(|path| is_own_executable(path, own_executable()) || is_file_picker(path))
-        {
+        if image.as_deref().is_some_and(|path| {
+            is_own_executable(path, own_executable())
+                || is_file_picker(path)
+                || is_system_ui_host(path)
+        }) {
             let _ = CloseHandle(process);
             return ResolvedApp::Helper;
         }
 
-        len = buffer.len() as u32;
-        let resolved =
-            if GetApplicationUserModelId(process, &mut len, Some(PWSTR(buffer.as_mut_ptr())))
-                .is_ok()
-            {
-                // `len` includes the null terminator.
-                let aumid = String::from_utf16_lossy(&buffer[..len.saturating_sub(1) as usize]);
-                ResolvedApp::Id(format!("{APPS_FOLDER}{aumid}"))
-            } else if let Some(image) = image {
-                // A Control Panel item rundll32.exe runs is its own app.
-                ResolvedApp::Id(
-                    crate::control_panel::window_identity(process, &image)
-                        .or_else(|| desktop_window_identity(hwnd, &image))
-                        .unwrap_or_else(|| program_id(&image)),
-                )
-            } else {
-                ResolvedApp::Pending
-            };
+        let resolved = if let Some(id) = packaged_app_id(process) {
+            ResolvedApp::Id(id)
+        } else if let Some(image) = image {
+            // A Control Panel item rundll32.exe runs is its own app.
+            ResolvedApp::Id(
+                crate::control_panel::window_identity(process, &image)
+                    .or_else(|| desktop_window_identity(hwnd, &image))
+                    .unwrap_or_else(|| program_id(&image)),
+            )
+        } else {
+            ResolvedApp::Pending
+        };
         let _ = CloseHandle(process);
         resolved
     }
@@ -931,7 +1014,63 @@ fn desktop_window_identity(hwnd: HWND, program: &str) -> Option<String> {
     if let Some(id) = crate::browser_profiles::window_id(hwnd, program) {
         return Some(id);
     }
-    declared_window_identity(hwnd, program)
+    // Steam's main window is hosted by its bundled Chromium helper.
+    if let Some(steam) = steam_launcher_path(std::path::Path::new(program))
+        && steam.is_file()
+    {
+        return steam.to_str().map(normalize_id);
+    }
+    declared_window_identity(hwnd, program).or_else(|| squirrel_window_identity(program))
+}
+
+fn steam_launcher_path(program: &std::path::Path) -> Option<std::path::PathBuf> {
+    if !program
+        .file_name()?
+        .to_str()?
+        .eq_ignore_ascii_case("steamwebhelper.exe")
+    {
+        return None;
+    }
+    let architecture = program.parent()?;
+    let cef = architecture.parent()?;
+    let bin = cef.parent()?;
+    let arch = architecture.file_name()?.to_str()?;
+    if !["cef.win64", "cef.win32"]
+        .iter()
+        .any(|name| arch.eq_ignore_ascii_case(name))
+        || !cef.file_name()?.to_str()?.eq_ignore_ascii_case("cef")
+        || !bin.file_name()?.to_str()?.eq_ignore_ascii_case("bin")
+    {
+        return None;
+    }
+    Some(bin.parent()?.join("steam.exe"))
+}
+
+fn squirrel_registration(program: &std::path::Path) -> Option<(String, std::path::PathBuf)> {
+    let executable = program.file_name()?.to_str()?;
+    if !is_program(executable) {
+        return None;
+    }
+    let version = program.parent()?;
+    let version_name = version.file_name()?.to_str()?;
+    let version_tail = version_name.get(4..)?;
+    if !version_name.get(..4)?.eq_ignore_ascii_case("app-")
+        || !version_tail.as_bytes().first()?.is_ascii_digit()
+    {
+        return None;
+    }
+    let name = program.file_stem()?.to_str()?;
+    Some((
+        format!("com.squirrel.{name}.{name}"),
+        version.parent()?.join(executable),
+    ))
+}
+
+fn squirrel_window_identity(program: &str) -> Option<String> {
+    let (requested, launcher) = squirrel_registration(std::path::Path::new(program))?;
+    let (registered, target) = crate::pins::registered_app(&requested)?;
+    (normalize_id(launcher.to_str()?) == normalize_id(&target))
+        .then(|| format!("{APPS_FOLDER}{registered}"))
 }
 
 fn focused_browser_identity(hwnd: HWND, program: &str) -> Option<String> {

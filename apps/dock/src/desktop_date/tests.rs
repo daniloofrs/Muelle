@@ -52,6 +52,138 @@ fn the_text_never_leaves_its_display() {
     assert_eq!(wide.0, SCREEN.left - margin);
 }
 
+fn entry(hwnd: isize, visible: bool, topmost: bool, desktop: bool) -> ZEntry {
+    ZEntry {
+        hwnd,
+        visible,
+        topmost,
+        desktop,
+    }
+}
+
+#[test]
+fn settled_widget_above_desktop_skips_reordering() {
+    let entries = [
+        entry(1, true, true, false),  // Dock (topmost)
+        entry(2, true, false, false), // App window
+        entry(10, true, false, false),
+        entry(3, true, false, true), // Progman
+    ];
+    assert_eq!(plan_z_order(&entries, 10), ZAction::Keep);
+}
+
+#[test]
+fn buried_under_raised_workerw_recovers_above_workerw_and_below_apps() {
+    // Regression for #448: after Show Desktop or a desktop transition raises a
+    // visible WorkerW, minimizing or switching apps must keep the widget above
+    // WorkerW instead of pushing it to HWND_BOTTOM behind it.
+    let entries = [
+        entry(1, true, true, false),   // Dock (topmost)
+        entry(2, true, false, false),  // Open app above desktop
+        entry(3, true, false, true),   // Raised visible WorkerW
+        entry(10, true, false, false), // Widget buried under WorkerW
+        entry(4, true, false, true),   // Progman
+    ];
+    assert_eq!(
+        plan_z_order(&entries, 10),
+        ZAction::After {
+            anchor: 2,
+            demote_first: false,
+            promote_first: false,
+            show: false,
+        }
+    );
+}
+
+#[test]
+fn raised_desktop_with_all_apps_minimized_places_widget_at_top_of_non_topmost() {
+    let entries = [
+        entry(1, true, true, false),   // Dock (topmost)
+        entry(3, true, false, true),   // Raised WorkerW (no open apps above it)
+        entry(10, true, false, false), // Widget buried below WorkerW
+    ];
+    assert_eq!(
+        plan_z_order(&entries, 10),
+        ZAction::TopOfNonTopmost {
+            demote_first: false,
+            show: false,
+        }
+    );
+}
+
+#[test]
+fn widget_above_an_open_app_drops_below_the_app_but_stays_above_desktop() {
+    let entries = [
+        entry(1, true, true, false),   // Dock (topmost)
+        entry(10, true, false, false), // Widget accidentally above app
+        entry(2, true, false, false),  // Open app
+        entry(3, true, false, true),   // Progman
+    ];
+    assert_eq!(
+        plan_z_order(&entries, 10),
+        ZAction::After {
+            anchor: 2,
+            demote_first: false,
+            promote_first: false,
+            show: false,
+        }
+    );
+}
+
+#[test]
+fn topmost_widget_demotes_when_desktop_returns_to_normal_band() {
+    let entries = [
+        entry(10, true, true, false), // Widget still topmost after Aero Peek
+        entry(2, true, false, false), // Open app
+        entry(3, true, false, true),  // Normal Progman
+    ];
+    assert_eq!(
+        plan_z_order(&entries, 10),
+        ZAction::After {
+            anchor: 2,
+            demote_first: true,
+            promote_first: false,
+            show: false,
+        }
+    );
+}
+
+#[test]
+fn hidden_widget_still_shows_even_if_above_desktop() {
+    let entries = [
+        entry(2, true, false, false),   // Open app
+        entry(10, false, false, false), // Hidden widget on initial show
+        entry(3, true, false, true),    // Progman
+    ];
+    assert_eq!(
+        plan_z_order(&entries, 10),
+        ZAction::After {
+            anchor: 2,
+            demote_first: false,
+            promote_first: false,
+            show: true,
+        }
+    );
+}
+
+#[test]
+fn topmost_desktop_promotes_widget_just_above_it() {
+    let entries = [
+        entry(1, true, true, false),   // Dock (topmost above desktop)
+        entry(3, true, true, true),    // Topmost desktop layer
+        entry(10, true, false, false), // Non-topmost widget
+    ];
+    assert_eq!(
+        plan_z_order(&entries, 10),
+        ZAction::After {
+            anchor: 1,
+            demote_first: false,
+            promote_first: true,
+            show: false,
+        }
+    );
+}
+
 mod native {
     use super::*;
     use anyhow::Context;

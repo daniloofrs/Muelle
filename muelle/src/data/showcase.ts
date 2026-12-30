@@ -90,7 +90,7 @@ export const anatomy: AnatomyGroup[] = [
 export const customizeIntro = {
   eyebrow: "Settings",
   title: "Make it yours.",
-  lead: "Size, spacing, speed. In 14 languages; try some in the preview.",
+  lead: "Size, spacing, speed. In 15 languages; try some in the preview.",
 } as const;
 
 /** The preview dock in the Customize scene. */
@@ -198,6 +198,7 @@ export const download = {
     },
     { title: "That's it", body: "The dock appears and starts with Windows from now on." },
   ],
+  winget: "winget install CrafterStation.Muelle",
   source: {
     summary: "Build it from source",
     note: "Needs Windows 10 (1903+) or 11, Rust (MSVC) and the Visual Studio C++ build tools.",

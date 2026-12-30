@@ -394,6 +394,24 @@ impl App {
         rested_start_anchor(stage, self.hovered?)
     }
 
+    /// Where Start's foot rests to clear a bottom dock on `screen` (#293).
+    /// Returns `None` when no bottom dock sits on `screen`.
+    pub(super) fn start_clear_anchor(
+        &self,
+        screen: windows::Win32::Foundation::RECT,
+    ) -> Option<launcher::StartAnchor> {
+        self.stage
+            .iter()
+            .chain(
+                self.dock_mirrors
+                    .iter()
+                    .filter_map(|mirror| mirror.stage.as_ref()),
+            )
+            .find(|stage| stage.key.screen == screen)
+            .and_then(rest_start_anchor)
+            .filter(|anchor| anchor.side == launcher::Side::Above)
+    }
+
     /// Takes a tap of the Windows key from Start, to open it on the display
     /// with the pointer, while Settings asks for that. Launchpad's own claim
     /// on the key (Settings → Search) comes first; off, the key is Windows'.
@@ -1010,14 +1028,25 @@ impl App {
     }
 }
 
-/// Where Start opens for `stage`'s Start icon at rest, if it has one.
+/// Where Start opens for `stage` at rest: beside its Start icon if shown, or
+/// otherwise off the dock's rested icon row so Start still clears a bottom
+/// dock even when the Start icon is hidden (#293).
 fn rest_start_anchor(stage: &Stage) -> Option<launcher::StartAnchor> {
-    let index = stage
-        .key
-        .entries
-        .iter()
-        .position(|e| e.role == Role::Start)?;
-    rested_start_anchor(stage, index)
+    if let Some(index) = stage.key.entries.iter().position(|e| e.role == Role::Start) {
+        return rested_start_anchor(stage, index);
+    }
+    let rest = magnify(&stage.layout, 0.0, 0.0, &stage.magnifier);
+    let rect = rest
+        .rects
+        .first()
+        .copied()
+        .unwrap_or(muelle_core::layout::Rect {
+            x: 0.0,
+            y: 0.0,
+            width: stage.layout.width,
+            height: stage.layout.height,
+        });
+    Some(stage.start_anchor(rect))
 }
 
 /// Where Start opens for the icon at `index`, the dock at rest.

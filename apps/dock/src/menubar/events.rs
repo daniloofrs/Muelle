@@ -342,7 +342,20 @@ impl MenuBar {
             return Ok(());
         }
         if let Some(mut look) = self.look.clone() {
-            look.tray = self.tray_snapshot();
+            let snapshot = self.tray_snapshot();
+            if let Some(tip) = &mut self.status_tip
+                && let Some(status_tip::Tip::Tray(id)) = tip.showing()
+            {
+                let previous = look.tray.icons().iter().find(|icon| icon.id == id);
+                if let Some(icon) = snapshot.icons().iter().find(|icon| icon.id == id) {
+                    if previous.is_none_or(|old| old.name != icon.name) {
+                        tip.retell(self.bounds.bottom - self.bounds.top, icon.name.clone());
+                    }
+                } else {
+                    tip.cover_rect(None, String::new);
+                }
+            }
+            look.tray = snapshot;
             self.apply_look(gfx, look)?;
         }
         Ok(())
@@ -419,8 +432,8 @@ impl MenuBar {
                     }
                     return Ok(());
                 }
-                IslandAction::Toggle(_) if self.holds_notice() => return Ok(()),
                 IslandAction::Toggle(island) => {
+                    self.yield_notice();
                     self.panel = toggle_panel(self.panel, island);
                     if self.panel == Some(Island::Music)
                         && self.local_music_enabled
@@ -1410,7 +1423,13 @@ impl MenuBar {
         let reading = self.monitor_reading;
         let comma = matches!(
             strings::language(),
-            Language::Es | Language::Fr | Language::De | Language::Pt | Language::Ru | Language::Tr
+            Language::Es
+                | Language::Fr
+                | Language::De
+                | Language::Pt
+                | Language::Ru
+                | Language::Tr
+                | Language::It
         );
         let share = |label: &str, value: Option<u8>| {
             value.map_or_else(|| format!("{label} —"), |value| format!("{label} {value}%"))
@@ -1556,6 +1575,7 @@ impl MenuBar {
     }
 
     pub(super) fn apply_look(&mut self, gfx: &Gfx, mut look: Look) -> Result<()> {
+        look.glass = super::effective_bar_glass(look.material, look.glass, self.backdrop_armed);
         look.active_providers = look.usage.visible_providers(look.active_providers);
         look.usage_enabled &= look.active_providers.any();
         self.panel = available_panel(
@@ -1628,7 +1648,15 @@ impl MenuBar {
             look.panel = None;
             self.build(gfx, &look)?;
         }
+        let closed = look.panel.is_none()
+            && (self.look.as_ref())
+                .and_then(|old| old.panel)
+                .is_some_and(|panel| panel != Island::Notice);
         self.look = Some(look);
+        if closed && self.widgets.claude_notices {
+            // One may have waited for the popup to close.
+            crate::claude::recheck();
+        }
         self.sync_mirrors(gfx);
         self.sync_music_meter();
         self.progress_tick(gfx)?;
