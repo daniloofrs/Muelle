@@ -215,11 +215,6 @@ impl Watch {
                             publish(icons);
                             continue;
                         }
-                        // The first time, and after Explorer restarts.
-                        if !feed.as_ref().is_some_and(Feed::stands) {
-                            let news = requeue.clone();
-                            feed = Feed::start(move || news.frame());
-                        }
                         // Fast path: invoke the live bound button immediately without
                         // paying for a full registry + EnumWindows + UIA rescan while
                         // the user's click foreground right is still active (#239).
@@ -241,6 +236,15 @@ impl Watch {
                         } else {
                             client.buttons().unwrap_or_default()
                         };
+                        // The first time, and after Explorer restarts. Only for a
+                        // tray whose icons can be shown: Windows 10's has none to
+                        // read, and there Explorer asks its own taskbar where to
+                        // open the hidden icons. Asked through the feed, it waited
+                        // for itself and opened them late, in a corner (#463).
+                        if client.connected() && !feed.as_ref().is_some_and(Feed::stands) {
+                            let news = requeue.clone();
+                            feed = Feed::start(move || news.frame());
+                        }
                         // Retry only a failed attachment (startup/Explorer restart).
                         // An attached, idle tray blocks on events without polling.
                         retry = if !records.is_empty() && !client.connected() {

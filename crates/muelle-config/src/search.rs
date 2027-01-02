@@ -280,6 +280,10 @@ pub struct SearchConfig {
     pub launch_blur: bool,
     /// How much that wallpaper is dimmed, per cent.
     pub launch_dim: u32,
+    /// Whether the launcher's "Pinned" section is shown.
+    pub launch_show_pinned: bool,
+    /// Whether the launcher's "Recommended" section is shown.
+    pub launch_show_recommended: bool,
     pub theme: SearchTheme,
     /// Whether the blurred desktop shows through. Windows' transparency
     /// setting can still turn it off.
@@ -335,6 +339,8 @@ impl Default for SearchConfig {
             style: SearchStyle::Spotlight,
             launch_blur: true,
             launch_dim: 30,
+            launch_show_pinned: true,
+            launch_show_recommended: true,
             theme: SearchTheme::Dock,
             glass: true,
             opacity: 80,

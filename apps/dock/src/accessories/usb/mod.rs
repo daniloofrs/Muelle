@@ -177,6 +177,7 @@ fn decode_response(output: &[u8], paths: &[String]) -> Result<Vec<Reading>> {
                     Model::Yichip => {
                         r.slot == 1 && matches!(r.kind, Kind::Keyboard | Kind::Mouse)
                     }
+                    Model::AulaSonix => r.slot == 1 && r.kind == Kind::Keyboard,
                     _ => r.slot == 0 && r.kind == Kind::Headset,
                 }),
         "invalid USB response"
@@ -422,6 +423,7 @@ impl Sources {
                                 (Some(Model::Razer), _) => "Razer wireless mouse".into(),
                                 (Some(Model::Yichip), Kind::Keyboard) => "2.4 GHz keyboard".into(),
                                 (Some(Model::Yichip), _) => "2.4 GHz mouse".into(),
+                                (Some(Model::AulaSonix), _) => "AULA F75 HE".into(),
                                 (_, Kind::Mouse | Kind::Keyboard) => "Logitech HID++".into(),
                                 (_, Kind::Headset) => "Wireless headset".into(),
                             },

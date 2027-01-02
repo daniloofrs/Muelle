@@ -119,3 +119,11 @@
 button {
   cursor: pointer;
 }
+
+/* The launch card (see BaseLayout) would cover the title and the download button
+ * of a phone, and does not fit in a short window. */
+@media (max-width: 639px), (max-height: 599px) {
+  crafter-launch {
+    display: none;
+  }
+}

@@ -17,6 +17,8 @@ pub const DOCK_WINDOW_CLASS: PCWSTR = w!("MuelleWindow");
 pub const CONFIG_CHANGED: PCWSTR = w!("Muelle.ConfigChanged");
 /// A direct selection in Settings requests a finite preview after reloading.
 pub const PREVIEW_MASCOT: usize = 1;
+/// Settings restored a backup: the dock takes its pins from the file too.
+pub const RESTORED: usize = 2;
 /// `dwData` of the `WM_COPYDATA` that pins or unpins the app it carries: the
 /// pins are the dock's own, so other processes ask for them.
 const PIN: usize = 0x4D50_0001;
@@ -96,16 +98,21 @@ pub fn notify_config_changed() {
 /// Like `notify_config_changed`, with an explicit selection preview. No
 /// character or pointer crosses processes; the saved config stays authoritative.
 pub fn notify_config_changed_with_preview(preview_mascot: bool) {
+    notify_config(if preview_mascot { PREVIEW_MASCOT } else { 0 });
+}
+
+/// Tells the dock that the file also holds new pins, groups and folders,
+/// which otherwise are its own.
+pub fn notify_config_restored() {
+    notify_config(RESTORED);
+}
+
+fn notify_config(what: usize) {
     // SAFETY: Looks up a window and posts a message without associated data.
     unsafe {
         if let Ok(dock) = FindWindowW(DOCK_WINDOW_CLASS, None) {
             let message = RegisterWindowMessageW(CONFIG_CHANGED);
-            let _ = PostMessageW(
-                Some(dock),
-                message,
-                WPARAM(if preview_mascot { PREVIEW_MASCOT } else { 0 }),
-                LPARAM(0),
-            );
+            let _ = PostMessageW(Some(dock), message, WPARAM(what), LPARAM(0));
         }
     }
 }

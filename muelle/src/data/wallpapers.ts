@@ -6,7 +6,7 @@ import desktop03 from "../../../apps/settings/wallpapers/replacements/desktop-03
 import desktop04 from "../../../apps/settings/wallpapers/desktop-04.jpg";
 import desktop05 from "../../../apps/settings/wallpapers/replacements/desktop-05.jpg";
 import desktop06 from "../../../apps/settings/wallpapers/replacements/desktop-06.jpg";
-import desktop07 from "../../../apps/settings/wallpapers/replacements/desktop-07.jpg";
+import desktop07 from "../../../apps/settings/wallpapers/replacements/desktop-07-v2.jpg";
 import desktop08 from "../../../apps/settings/wallpapers/replacements/desktop-08-v2.jpg";
 import desktop09 from "../../../apps/settings/wallpapers/desktop-09.jpg";
 import desktop10 from "../../../apps/settings/wallpapers/replacements/desktop-10.jpg";

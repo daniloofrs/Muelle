@@ -527,6 +527,37 @@ pub fn is_separate_app(app_id: &str, program: &str) -> bool {
     item.is_ok_and(|item| separate_item(&item, program))
 }
 
+/// Whether `app_id` is registered in `shell:AppsFolder` as its own app for a
+/// window belonging to a packaged process (for example, an artifact app
+/// installed from Claude Desktop, issue #469).
+///
+/// Packaged browsers still check shortcut arguments so ordinary browser
+/// windows stay grouped under the browser.
+///
+/// Requires COM to be initialized on the calling thread.
+#[must_use]
+pub fn is_separate_packaged_app(app_id: &str, program: Option<&str>) -> bool {
+    if app_id.is_empty() {
+        return false;
+    }
+    // SAFETY: Resolves only the registered app's existing shell item.
+    let item = unsafe {
+        SHCreateItemFromParsingName::<_, _, IShellItem2>(
+            &HSTRING::from(format!("{APPS_FOLDER}{app_id}")),
+            None,
+        )
+    };
+    item.is_ok_and(|item| match program {
+        Some(program)
+            if crate::browser_profiles::is_gecko(program)
+                || crate::browser_profiles::browser_name(program).is_some() =>
+        {
+            separate_item(&item, program)
+        }
+        _ => true,
+    })
+}
+
 /// Resolves a registered desktop app without opening it.
 pub(crate) fn registered_app(app_id: &str) -> Option<(String, String)> {
     // SAFETY: Reads the existing AppsFolder item's identity and shortcut target.

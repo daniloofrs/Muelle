@@ -122,7 +122,13 @@ unsafe trait IAutomaticDestinationList: IUnknown {
         iid: *const GUID,
         object: *mut *mut c_void,
     ) -> HRESULT;
+    fn AddUsagePoint(&self, item: *mut c_void) -> HRESULT;
+    /// `place` is [`PIN_LAST`] or [`UNPIN`].
+    fn PinItem(&self, item: *mut c_void, place: i32) -> HRESULT;
 }
+
+const PIN_LAST: i32 = -1;
+const UNPIN: i32 = -2;
 
 /// The IID is the first of [`IID_DESTINATION_LISTS`]; the object
 /// is queried for each.
@@ -202,12 +208,55 @@ pub enum Target {
     Link { stream: Vec<u8> },
 }
 
+impl Target {
+    /// The ID list of a file or folder: the entries Windows lets be pinned.
+    #[must_use]
+    pub fn file(&self) -> Option<&[u8]> {
+        match self {
+            Self::Item { id_list } => Some(id_list),
+            Self::Link { .. } => None,
+        }
+    }
+}
+
 /// The jump list of dock item `id`, whose open windows are `windows`: the
 /// program's own, or, when it has none, that of the first window that names
 /// one at run time. A program can also host other apps' windows (Edge, its
 /// web apps), whose lists are theirs, not its.
 #[must_use]
 pub fn for_dock_item(id: &str, windows: &[isize]) -> Vec<Group> {
+    list_of(id, windows).map_or_else(Vec::new, |(_, groups)| groups)
+}
+
+/// Pins the file `target`, an entry of the jump list of dock item `id`, to
+/// that list, or unpins it. Windows keeps it: the taskbar shows the same.
+pub fn set_pinned(
+    id: &str,
+    windows: &[isize],
+    target: &Target,
+    pinned: bool,
+) -> windows::core::Result<()> {
+    let (app, _) =
+        list_of(id, windows).ok_or_else(|| windows::core::Error::from_hresult(E_FAIL))?;
+    pin_in(&app, target, pinned)
+}
+
+fn pin_in(app_id: &str, target: &Target, pinned: bool) -> windows::core::Result<()> {
+    let id_list = target
+        .file()
+        .filter(|id_list| is_id_list(id_list))
+        .ok_or_else(|| windows::core::Error::from_hresult(E_INVALIDARG))?;
+    // SAFETY: `id_list` is a whole ID list (checked above).
+    let item: IUnknown =
+        unsafe { SHCreateItemFromIDList::<IShellItem>(id_list.as_ptr().cast()) }?.cast()?;
+    let list = automatic_list(&HSTRING::from(app_id))
+        .ok_or_else(|| windows::core::Error::from_hresult(E_FAIL))?;
+    // SAFETY: The item lives through the call.
+    unsafe { list.PinItem(item.as_raw(), if pinned { PIN_LAST } else { UNPIN }) }.ok()
+}
+
+/// The jump list of dock item `id`, and the identity Windows files it under.
+fn list_of(id: &str, windows: &[isize]) -> Option<(String, Vec<Group>)> {
     let mut tried = Vec::new();
     let candidates = iter::once(None).chain(windows.iter().take(8).copied().map(Some));
     for window in candidates {
@@ -219,11 +268,11 @@ pub fn for_dock_item(id: &str, windows: &[isize]) -> Vec<Group> {
         }
         let groups = read(&app);
         if !groups.is_empty() {
-            return groups;
+            return Some((app, groups));
         }
         tried.push(app);
     }
-    Vec::new()
+    None
 }
 
 /// The identity Windows files the jump list of dock item `id` under, as the
@@ -1084,5 +1133,41 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    #[ignore = "Writes and clears the jump list of an invented app; Windows' own lists stay as they are"]
+    fn native_an_entry_is_pinned_and_unpinned() -> windows::core::Result<()> {
+        use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+        use windows::Win32::UI::Shell::{
+            ApplicationDestinations, IApplicationDestinations, ILCreateFromPathW,
+        };
+        const APP: &str = "Muelle.Test.JumpListPins";
+        // SAFETY: COM on this test's thread; the ID list is copied and freed.
+        let (file, apps) = unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+            let file = ILCreateFromPathW(&HSTRING::from(r"C:\Windows\win.ini"));
+            let apps: IApplicationDestinations =
+                CoCreateInstance(&ApplicationDestinations, None, CLSCTX_INPROC_SERVER)?;
+            apps.SetAppID(&HSTRING::from(APP))?;
+            (copy_id_list(file).unwrap_or_default(), apps)
+        };
+        let pinned = || {
+            read(APP)
+                .iter()
+                .filter(|group| group.section == Section::Pinned)
+                .map(|group| group.entries.len())
+                .sum::<usize>()
+        };
+        let item = Target::Item { id_list: file };
+        let steps = [(true, 1), (false, 0)];
+        let mut seen = Vec::new();
+        for (pin, _) in steps {
+            seen.push((pin_in(APP, &item, pin).is_ok(), pinned()));
+        }
+        // SAFETY: Clears only the invented app's list.
+        let _ = unsafe { apps.RemoveAllDestinations() };
+        assert_eq!(seen, steps.map(|(_, left)| (true, left)));
+        Ok(())
     }
 }

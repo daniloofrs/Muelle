@@ -214,6 +214,28 @@ impl App {
         self.apply_saved_config(saved)
     }
 
+    /// Settings restored a backup: what it pinned replaces what the dock has.
+    /// Apps this computer does not have leave it, as uninstalled ones do.
+    pub(super) fn restore_backup(&mut self) -> Result<()> {
+        let Ok(Some(saved)) = muelle_config::load(&muelle_config::default_path()) else {
+            return Ok(());
+        };
+        // Dropping what is held would save the old pins over the restored ones.
+        self.press = None;
+        self.drag = None;
+        self.ghost = None;
+        self.stop_drag_input();
+        self.roster = roster_from(&saved);
+        self.config.pinned.clone_from(&saved.pinned);
+        self.config.groups.clone_from(&saved.groups);
+        self.reload_config()?;
+        // The new roster does not know what is running yet.
+        self.sync()?;
+        self.refresh()?;
+        self.read_pins();
+        Ok(())
+    }
+
     pub(super) fn apply_saved_config(&mut self, saved: Config) -> Result<()> {
         // Pinned and recent apps belong to the dock; the settings app only
         // changes the rest.
@@ -270,6 +292,7 @@ impl App {
             // What is out wears the old design; `refresh` brings the new one.
             crate::mascot::custom::set(config.mascot_design.as_ref());
             if config.mascot_character == muelle_config::MascotCharacter::Custom {
+                crate::mascot::roamer::stop();
                 self.suspend_companion();
             }
         }
@@ -290,7 +313,8 @@ impl App {
             || config.language != self.config.language;
         let follow_changed = config.menu_bar_dim_inactive != self.config.menu_bar_dim_inactive;
         let date_changed = config.desktop_date != self.config.desktop_date
-            || config.desktop_date_place != self.config.desktop_date_place;
+            || config.desktop_date_place != self.config.desktop_date_place
+            || config.language != self.config.language;
         let moved = config.dock_position != self.config.dock_position
             || config.dock_position_by_display != self.config.dock_position_by_display
             || config.dock_monitor != self.config.dock_monitor
@@ -401,6 +425,7 @@ impl App {
             music_visualizer: self.config.menu_bar_music_visualizer,
             notifications: self.config.menu_bar_notifications,
             custom_notifications: self.config.menu_bar_custom_notifications,
+            input_language: self.config.menu_bar_input_language,
             system_monitor: self.config.menu_bar_system_monitor,
             system_monitor_temps: self.config.menu_bar_system_monitor_temps,
             circle: self.config.menu_bar_circle,
@@ -421,7 +446,6 @@ impl App {
             clock_size: self.config.menu_bar_clock_size.clamp(11, 16),
             claude_notices: self.config.menu_bar_island_ai_notices,
             antigravity_notices: self.config.menu_bar_island_antigravity_notices,
-            island_merged: self.config.menu_bar_island_merged,
             island_cover_tint: self.config.menu_bar_island_cover_tint,
             island_dark_popups: self.config.menu_bar_island_dark_popups,
             shelf: self.config.menu_bar_shelf,
@@ -440,6 +464,8 @@ impl App {
             usage_weekly: self.config.menu_bar_usage_weekly,
             usage_percent: self.config.menu_bar_usage_percent,
         };
+        // First, so nothing found meanwhile reaches a shelf already emptied.
+        self.sync_shelf_watch();
         // With nowhere left to drop files on, the shelf's copies go.
         if !self.config.shelf() {
             crate::shelf::clear();
@@ -695,7 +721,7 @@ impl App {
     }
 
     pub(super) fn sync_desktop_widgets_setting(&mut self) {
-        if cfg!(test) {
+        if cfg!(test) || (!self.config.desktop_widgets && !self.desktop_widgets.is_enabled()) {
             return;
         }
         let monitors: Vec<(windows::Win32::Foundation::RECT, f32)> =

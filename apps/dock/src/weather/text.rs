@@ -28,7 +28,9 @@ pub fn text(language: Language) -> &'static Text {
         Language::Ko => &KO,
         Language::Fa => &FA,
         Language::Tr => &TR,
+        Language::Vi => &VI,
         Language::It => &IT,
+        Language::Id => &ID,
         _ => &EN,
     }
 }
@@ -55,6 +57,30 @@ const EN: Text = Text {
     stale: "Earlier data",
     settings: "Location and weather…",
     disable: "Turn off weather",
+};
+const ID: Text = Text {
+    conditions: [
+        "Cerah",
+        "Cerah berawan",
+        "Mendung",
+        "Kabut",
+        "Gerimis",
+        "Hujan",
+        "Hujan beku",
+        "Salju",
+        "Hujan deras",
+        "Badai petir",
+        "Cuaca tidak tersedia",
+    ],
+    title: "Cuaca",
+    loading: "Mendapatkan cuaca…",
+    location_needed: "Pilih lokasi",
+    unavailable: "Cuaca tidak tersedia",
+    current_location: "Lokasi saat ini",
+    saved_location: "Lokasi tersimpan",
+    stale: "Data sebelumnya",
+    settings: "Lokasi dan cuaca…",
+    disable: "Nonaktifkan cuaca",
 };
 const KO: Text = Text {
     conditions: [
@@ -343,6 +369,30 @@ const BN: Text = Text {
     stale: "আগের তথ্য",
     settings: "অবস্থান ও আবহাওয়া…",
     disable: "আবহাওয়া বন্ধ করুন",
+};
+const VI: Text = Text {
+    conditions: [
+        "Quang đãng",
+        "Có mây",
+        "U ám",
+        "Sương mù",
+        "Mưa phùn",
+        "Mưa",
+        "Mưa đông đá",
+        "Tuyết",
+        "Mưa rào",
+        "Giông bão",
+        "Không có dữ liệu",
+    ],
+    title: "Thời tiết",
+    loading: "Đang tải thời tiết…",
+    location_needed: "Chọn vị trí",
+    unavailable: "Không có dữ liệu",
+    current_location: "Vị trí hiện tại",
+    saved_location: "Vị trí đã lưu",
+    stale: "Dữ liệu cũ",
+    settings: "Vị trí và thời tiết…",
+    disable: "Tắt thời tiết",
 };
 impl Text {
     pub fn condition(&self, condition: Condition) -> &'static str {

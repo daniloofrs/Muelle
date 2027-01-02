@@ -243,10 +243,13 @@ impl App {
         self.render()
     }
 
-    /// Only running or pinned apps, groups and the user's separators can be
-    /// dragged. Explorer's built-in pin is managed by Settings; the other
+    /// Only running or pinned apps, groups, pinned folders and the user's
+    /// separators can be dragged. Explorer's built-in pin is managed by Settings; the other
     /// fixed items stay put too.
     pub(super) fn is_draggable(&self, entry: &Entry) -> bool {
+        if entry.role == Role::PinnedFolder {
+            return self.config.pinned_folders.len() > 1;
+        }
         matches!(entry.role, Role::App | Role::Group | Role::Separator)
             && entry.id.as_ref().is_some_and(|id| {
                 *id != explorer_id() && (self.roster.is_pinned(id) || self.roster.is_running(id))

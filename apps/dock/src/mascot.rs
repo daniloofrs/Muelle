@@ -42,6 +42,8 @@ mod placement;
 #[cfg(test)]
 #[path = "mascot/preview_tests.rs"]
 mod preview_tests;
+#[path = "mascot/roamer.rs"]
+pub mod roamer;
 #[path = "mascot/santa.rs"]
 mod santa;
 #[path = "mascot/script.rs"]

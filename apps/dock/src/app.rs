@@ -21,7 +21,7 @@ mod backdrops;
 mod clock;
 mod companion;
 mod desktop_date;
-pub(crate) use companion::companion_poke;
+pub(crate) use companion::{companion_poke, roamer_mail, roamer_menu};
 mod display_apps;
 mod dock_accessories;
 mod dock_media;
@@ -51,7 +51,7 @@ mod recent_dedup;
 mod rendering;
 mod status_menus;
 mod system_menu;
-mod tint;
+mod video;
 mod visibility;
 mod weather;
 pub(crate) use weather::popup_signal as weather_popup_signal;
@@ -134,7 +134,7 @@ pub use events::{
     menu_bar_monitor_tick, menu_bar_music_char, menu_bar_music_focus_lost, menu_bar_music_key,
     menu_bar_music_levels_changed, menu_bar_pointer_moved, menu_bar_progress_tick,
     menu_bar_registry_changed, menu_bar_scrolled, menu_bar_seconds_tick, menu_bar_shelf_changed,
-    menu_bar_slider_press, menu_bar_slider_release, menu_bar_tick,
+    menu_bar_shelf_notice_tick, menu_bar_slider_press, menu_bar_slider_release, menu_bar_tick,
     menu_bar_tray_changed, menu_bar_tray_context, menu_bar_volume_flush, multi_window_view_dismiss,
     multi_window_view_middle_click, multi_window_view_press, multi_window_view_release,
     multi_window_view_scroll, multi_window_view_tick, postcard_event, shelf_drag,
@@ -332,8 +332,8 @@ const WEATHER_TIMER: usize = 21;
 /// The Dock's clock, on the next minute.
 const CLOCK_TIMER: usize = 23;
 const BACKDROP_STARTUP_TIMER: usize = 22;
-const TINT_TIMER: usize = 24;
 const WIDGET_SYS_TIMER: usize = 39;
+const VIDEO_TIMER: usize = 24;
 const EDGE_TIMER: usize = 15;
 /// The charger act at most this often, however many times it is plugged.
 const CHARGING_AGAIN: std::time::Duration = std::time::Duration::from_secs(10 * 60);
@@ -461,6 +461,8 @@ const CMD_START_DESKTOP: u32 = 43;
 const CMD_WINDOW: u32 = 100;
 /// Jump list entries start here, after any window command.
 const CMD_JUMP: u32 = 1000;
+/// The pin of each jump list entry, in the same order.
+const CMD_JUMP_PIN: u32 = 100_000;
 const MENU_WINDOWS: usize = 12;
 const MENU_TITLE_CHARS: usize = 60;
 
@@ -693,6 +695,12 @@ impl PreviewOrder {
     }
 }
 
+/// A jump list entry in a menu.
+struct JumpEntry {
+    target: jumplist::Target,
+    pinned: bool,
+}
+
 enum MenuTarget {
     Weather,
     Clock,
@@ -713,7 +721,7 @@ enum MenuTarget {
         windows: Vec<isize>,
         end_task: Option<PreparedEndTask>,
         /// What each jump list command opens, from `CMD_JUMP` on.
-        jump: Vec<jumplist::Target>,
+        jump: Vec<JumpEntry>,
     },
     Dock,
     /// The date on the desktop.
@@ -1132,6 +1140,7 @@ pub(crate) struct App {
     started: bool,
     stage: Option<Stage>,
     backdrop_startup: backdrops::StartupRecovery,
+    last_backdrop_recovery: Option<Instant>,
     recent_dedup: recent_dedup::RecentDedup,
     hovering: bool,
     hovered: Option<usize>,
@@ -1159,6 +1168,8 @@ pub(crate) struct App {
     /// The crab, while it is out (see `perform`).
     mascot: Option<mascot::Mascot>,
     companion: companion::State,
+    /// The video background, while the wallpaper is one of ours.
+    video: Option<crate::video_wallpaper::Player>,
     weather: weather::State,
     clock: clock::State,
     dock_media: dock_media::State,

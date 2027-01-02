@@ -2,19 +2,43 @@
 //! none while hidden, disabled or resting in reduced motion. It lives on the
 //! dock and now and then visits the menu bar (see `mascot::companion`).
 
+use muelle_core::frame::DockEdge;
+use muelle_shell::system::Monitor;
 use std::time::{Duration, Instant};
-use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
+use windows::Win32::{
+    Foundation::RECT,
+    UI::WindowsAndMessaging::{KillTimer, SetTimer},
+};
 
 use super::{App, COMPANION_TIMER, Outside};
 use crate::mascot::{
     Place,
-    companion::{Companion, Entrance, Next, Poke},
+    companion::{Companion, Entrance, Next, Poke, Spot},
+    roamer,
 };
 
 /// The pointer came over the companion or clicked it (see
 /// `mascot::companion::create_hit_window`).
 pub(crate) fn companion_poke(poke: Poke) {
     super::with_app_then("mascota", |app| Ok(app.poke_companion(poke)));
+}
+
+/// A right click on the mascot loose on the desktop.
+pub(crate) fn roamer_menu(spot: Spot, scale: f32) {
+    super::with_app_then("mascota suelta", |app| {
+        Ok(Some(app.mascot_menu(spot, scale)))
+    });
+}
+
+/// A click on it while it carries its postcard.
+pub(crate) fn roamer_mail(spot: Spot, scale: f32) {
+    super::with_app_then("postal de la mascota suelta", |app| {
+        if app.postcard_waiting() {
+            app.open_postcard(spot, scale)?;
+        }
+        app.sync_companion();
+        Ok(None)
+    });
 }
 
 #[derive(Default)]
@@ -71,6 +95,10 @@ impl App {
     /// No system reads or visual mutations for an unchanged, visible companion.
     /// The existing render path gives immediate hide/show and geometry updates.
     pub(super) fn sync_companion(&mut self) {
+        if self.sync_roamer() {
+            self.suspend_companion();
+            return;
+        }
         let wanted = self.config.mascot
             // Without it, it still comes out to hand its postcard over.
             && (self.config.mascot_always_visible || self.focusing() || self.postcard_waiting())
@@ -202,6 +230,62 @@ impl App {
                 }
                 self.companion_failed(&error);
             }
+        }
+    }
+
+    /// Whether the mascot is loose on the desktop rather than on the dock,
+    /// where it still works at its laptop.
+    fn sync_roamer(&mut self) -> bool {
+        if !(self.config.mascot && self.config.mascot_roams) {
+            roamer::stop();
+            return false;
+        }
+        if self.focusing() || !companion_motion() {
+            roamer::hide();
+            return false;
+        }
+        let failing = (self.companion.retry_after).is_some_and(|after| Instant::now() < after);
+        if self.companion.locked
+            || self.fullscreen
+            || self.switching
+            || self.mascot.is_some()
+            || failing
+        {
+            roamer::hide();
+            return true;
+        }
+        let Some(monitor) = self.dock_monitor() else {
+            roamer::hide();
+            return true;
+        };
+        let mail = self.postcard_waiting();
+        if let Err(error) = roamer::show(
+            &self.gfx,
+            self.config.mascot_character,
+            &monitor,
+            self.dock_ledge(&monitor),
+            mail,
+        ) {
+            self.companion_failed(&error);
+        }
+        true
+    }
+
+    /// The dock as something to stand on: while it shows, at the bottom.
+    fn dock_ledge(&self, monitor: &Monitor) -> Option<RECT> {
+        match self.dock_edge()? {
+            Place::Along {
+                left,
+                right,
+                top,
+                edge: DockEdge::Bottom,
+            } if self.slide.target == 0.0 => Some(RECT {
+                left,
+                top,
+                right,
+                bottom: monitor.screen.bottom,
+            }),
+            _ => None,
         }
     }
 
@@ -432,6 +516,10 @@ impl App {
     /// Called by the existing power/settings notification path, never per
     /// animation frame. Saver and reduced-motion changes cancel the patrol.
     pub(super) fn refresh_companion_motion(&mut self) {
+        if self.config.mascot && self.config.mascot_roams {
+            // In or out of the dock with them.
+            self.sync_companion();
+        }
         if self.companion.paused_at.is_some()
             && self
                 .companion
@@ -461,10 +549,17 @@ impl App {
         }
     }
 
+    /// Whether Windows is locked, as last told.
+    pub(super) fn session_locked(&self) -> bool {
+        self.companion.locked
+    }
+
     pub(super) fn companion_locked(&mut self, locked: bool) {
         self.companion.locked = locked;
         self.suspend_companion();
-        if !locked {
+        if locked {
+            roamer::hide();
+        } else {
             self.sync_companion();
         }
     }

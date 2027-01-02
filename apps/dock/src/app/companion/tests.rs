@@ -195,3 +195,50 @@ fn native_focus_borrows_a_dock_card_only_while_it_runs() -> Result<()> {
     assert!(!app.shown_widgets().contains(&DockWidget::Quote));
     Ok(())
 }
+
+#[test]
+#[ignore = "shows the mascot on the real desktop for a moment"]
+fn native_the_roaming_mascot_replaces_the_one_on_the_dock_and_hides_when_locked() -> Result<()> {
+    let _queue = queue()?;
+    let mut fixture = Fixture::new()?;
+    mount(&mut fixture)?;
+    let app = &mut fixture.app;
+    app.sync_companion();
+    assert!(!roamer::is_out());
+    // Every day starts with an unopened postcard: it takes it along.
+    app.postcards.mailbox = Some(Default::default());
+    assert!(app.postcard_waiting());
+    // Windows tells of energy saver a moment after the fixture asks.
+    if !companion_motion() {
+        eprintln!("skipped: energy saver or no animations");
+        return Ok(());
+    }
+    app.config.mascot_roams = true;
+    // As when energy saver ends.
+    app.refresh_companion_motion();
+    assert!(roamer::is_out() && app.companion.view.is_none());
+    // Never two of them, while it plays a moment elsewhere.
+    let place = crate::mascot::Place::Under { x: 400, top: 40 };
+    app.perform(crate::mascot::Act::Charging, place);
+    assert!(app.mascot.is_some() && !roamer::is_out());
+    app.stop_mascot();
+    app.sync_companion();
+    assert!(roamer::is_out());
+    app.companion_locked(true);
+    assert!(!roamer::is_out());
+    app.companion_locked(false);
+    assert!(roamer::is_out());
+    // Full screen, and Alt+Tab.
+    app.fullscreen = true;
+    app.sync_companion();
+    assert!(!roamer::is_out());
+    app.fullscreen = false;
+    app.switching = true;
+    app.sync_companion();
+    assert!(!roamer::is_out());
+    app.switching = false;
+    app.config.mascot = false;
+    app.sync_companion();
+    assert!(!roamer::is_out());
+    Ok(())
+}

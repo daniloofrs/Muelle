@@ -92,7 +92,9 @@ impl Clock {
             Language::Ko => "ko",
             Language::Fa => "fa",
             Language::Tr => "tr",
+            Language::Vi => "vi",
             Language::It => "it",
+            Language::Id => "id",
             _ => "en",
         };
         let languages: IIterable<HSTRING> = vec![HSTRING::from(locale)].into();

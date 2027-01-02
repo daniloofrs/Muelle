@@ -24,10 +24,10 @@ use windows::{
         UI::{
             Shell::{
                 BHID_DataObject, Common::COMDLG_FILTERSPEC, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM,
-                FOS_NODEREFERENCELINKS, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog,
-                IShellItem, SHCreateItemFromParsingName, SHDoDragDrop, SHFILEINFOW,
-                SHGFI_DISPLAYNAME, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_SMALLICON, SHGetFileInfoW,
-                SIGDN_FILESYSPATH, StrCmpLogicalW,
+                FOS_NODEREFERENCELINKS, FOS_PICKFOLDERS, FileOpenDialog, FileSaveDialog,
+                IFileOpenDialog, IFileSaveDialog, IShellItem, SHCreateItemFromParsingName,
+                SHDoDragDrop, SHFILEINFOW, SHGFI_DISPLAYNAME, SHGFI_ICON, SHGFI_LARGEICON,
+                SHGFI_SMALLICON, SHGetFileInfoW, SIGDN_FILESYSPATH, StrCmpLogicalW,
             },
             WindowsAndMessaging::DestroyIcon,
         },
@@ -357,6 +357,40 @@ pub fn pick_font(owner: isize, fonts: &str) -> Option<String> {
     pick_with(owner, None, Pick::Font { fonts })
 }
 
+/// Asks for a file Muelle saved with [`save_backup`]; `kind` names its type.
+/// `None` if cancelled.
+///
+/// Initializes COM on the calling thread for the duration of the call.
+#[must_use]
+pub fn pick_backup(owner: isize, kind: &str) -> Option<String> {
+    pick_with(owner, None, Pick::Backup { kind })
+}
+
+/// Asks where to save a backup, offering `name`; `None` if cancelled. The
+/// dialog itself asks before replacing a file.
+///
+/// Initializes COM on the calling thread for the duration of the call.
+#[must_use]
+pub fn save_backup(owner: isize, name: &str, kind: &str) -> Option<String> {
+    in_apartment(|| {
+        // SAFETY: COM calls with arguments that live for each call.
+        unsafe {
+            let dialog: IFileSaveDialog =
+                CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
+            dialog.SetOptions(dialog.GetOptions()? | FOS_FORCEFILESYSTEM)?;
+            let kind = HSTRING::from(kind);
+            dialog.SetFileTypes(&[COMDLG_FILTERSPEC {
+                pszName: PCWSTR(kind.as_ptr()),
+                pszSpec: w!("*.json"),
+            }])?;
+            dialog.SetDefaultExtension(w!("json"))?;
+            dialog.SetFileName(&HSTRING::from(name))?;
+            dialog.Show(Some(HWND(owner as *mut _)))?;
+            path_of(&dialog.GetResult()?)
+        }
+    })
+}
+
 /// What the standard dialog asks for.
 #[derive(Clone, Copy)]
 enum Pick<'a> {
@@ -372,12 +406,19 @@ enum Pick<'a> {
     Font {
         fonts: &'a str,
     },
+    Backup {
+        kind: &'a str,
+    },
 }
 
 fn pick_with(owner: isize, initial: Option<&str>, kind: Pick<'_>) -> Option<String> {
+    in_apartment(|| pick_in_apartment(owner, initial, kind))
+}
+
+fn in_apartment(pick: impl FnOnce() -> windows::core::Result<String>) -> Option<String> {
     // SAFETY: Balanced below, once every COM object is released.
     let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-    let picked = pick_in_apartment(owner, initial, kind);
+    let picked = pick();
     if com.is_ok() {
         // SAFETY: Balances the successful initialization above.
         unsafe { CoUninitialize() };
@@ -395,7 +436,7 @@ fn start_folder(initial: &str, kind: Pick<'_>) -> Option<String> {
             .filter(|parent| parent.is_absolute())
             .map(|parent| parent.to_string_lossy().into_owned()),
         // Opens wherever Windows last picked one.
-        Pick::Image { .. } | Pick::Font { .. } => None,
+        Pick::Image { .. } | Pick::Font { .. } | Pick::Backup { .. } => None,
     }
 }
 
@@ -443,6 +484,14 @@ fn pick_in_apartment(
                     pszSpec: w!("*.ttf;*.otf;*.woff;*.woff2"),
                 }])?;
             }
+            Pick::Backup { kind } => {
+                dialog.SetOptions(options | FOS_FILEMUSTEXIST)?;
+                let kind = HSTRING::from(kind);
+                dialog.SetFileTypes(&[COMDLG_FILTERSPEC {
+                    pszName: PCWSTR(kind.as_ptr()),
+                    pszSpec: w!("*.json"),
+                }])?;
+            }
         }
         if let Some(start) = initial
             .and_then(|path| start_folder(path, kind))
@@ -454,7 +503,14 @@ fn pick_in_apartment(
         }
         // Cancelling is an error here, and ends the pick.
         dialog.Show(Some(HWND(owner as *mut _)))?;
-        let raw = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+        path_of(&dialog.GetResult()?)
+    }
+}
+
+fn path_of(item: &IShellItem) -> windows::core::Result<String> {
+    // SAFETY: The text is ours, and freed once copied.
+    unsafe {
+        let raw = item.GetDisplayName(SIGDN_FILESYSPATH)?;
         let path = raw.to_string();
         CoTaskMemFree(Some(raw.0.cast()));
         path.map_err(|_| E_FAIL.into())

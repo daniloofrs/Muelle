@@ -39,6 +39,8 @@ use windows::{
     core::{HSTRING, Interface, PCWSTR, PWSTR, Result, implement, w},
 };
 
+use crate::network::{self, Reach};
+
 pub(crate) fn notify(window: isize, message: u32) {
     // SAFETY: Only posts a message; a window that no longer exists ignores it.
     unsafe {
@@ -72,6 +74,12 @@ pub fn network() -> Network {
             Network::Offline
         }
     };
+    // The network stack has the last word: this process can keep an old
+    // profile for long after sleep (issue #513).
+    let reach = network::reach();
+    if reach == Some(Reach::None) {
+        return offline();
+    }
     let Ok(profile) = NetworkInformation::GetInternetConnectionProfile() else {
         return offline();
     };
@@ -81,13 +89,17 @@ pub fn network() -> Network {
     if level == NetworkConnectivityLevel::None {
         return offline();
     }
-    let has_internet = level == NetworkConnectivityLevel::InternetAccess;
+    let has_internet = reach.map_or(level == NetworkConnectivityLevel::InternetAccess, |reach| {
+        reach == Reach::Internet
+    });
     if profile.IsWlanConnectionProfile().unwrap_or(false) {
         // Windows reports 0 to 5 bars; the glyphs have 4 steps.
-        let reported = profile
-            .GetSignalBars()
-            .and_then(|bars| bars.Value())
-            .unwrap_or(5);
+        let reported = network::signal_bars().unwrap_or_else(|| {
+            profile
+                .GetSignalBars()
+                .and_then(|bars| bars.Value())
+                .unwrap_or(5)
+        });
         let bars = (u32::from(reported.min(5)) * 4).div_ceil(5).max(1) as u8;
         Network::Wifi { bars, has_internet }
     } else {
@@ -110,6 +122,7 @@ pub fn network_name() -> Option<String> {
 /// Posts `message` to `window` whenever the network changes.
 pub struct NetworkWatch {
     token: i64,
+    _reach: Option<network::ReachWatch>,
 }
 
 impl NetworkWatch {
@@ -121,7 +134,10 @@ impl NetworkWatch {
         });
         NetworkInformation::NetworkStatusChanged(&handler)
             .ok()
-            .map(|token| Self { token })
+            .map(|token| Self {
+                token,
+                _reach: network::ReachWatch::new(window, message),
+            })
     }
 }
 

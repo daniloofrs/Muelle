@@ -58,6 +58,45 @@ fn island_shelf_defaults_to_off_and_explicit_on_is_preserved() -> Result<(), ser
 }
 
 #[test]
+fn the_shelf_fills_itself_only_when_asked_and_while_it_takes_files() -> Result<(), serde_json::Error>
+{
+    let missing: Config = serde_json::from_str("{}")?;
+    assert!(!missing.shelf_auto_screenshots);
+    assert!(!missing.shelf_auto_downloads);
+    assert_eq!(missing.shelf_auto(), (false, false));
+
+    let chosen: Config = serde_json::from_str(
+        r#"{"menuBar":true,"menuBarShelf":true,"shelfAutoScreenshots":true,"shelfAutoDownloads":true}"#,
+    )?;
+    assert_eq!(chosen.shelf_auto(), (true, true));
+    let saved = serde_json::to_value(&chosen)?;
+    assert_eq!(
+        saved.get("shelfAutoScreenshots"),
+        Some(&serde_json::json!(true))
+    );
+    assert_eq!(
+        saved.get("shelfAutoDownloads"),
+        Some(&serde_json::json!(true))
+    );
+
+    // Nothing takes files: nothing is watched, but the choice is kept.
+    let no_shelf = Config {
+        menu_bar_shelf: false,
+        ..chosen.clone()
+    };
+    assert_eq!(no_shelf.shelf_auto(), (false, false));
+    assert!(no_shelf.shelf_auto_screenshots);
+    // The Dock's card takes them as well.
+    let dock_only = Config {
+        dock_shelf: true,
+        shelf_auto_downloads: false,
+        ..no_shelf
+    };
+    assert_eq!(dock_only.shelf_auto(), (true, false));
+    Ok(())
+}
+
+#[test]
 fn dark_island_popups_default_to_on_and_explicit_off_is_preserved() -> Result<(), serde_json::Error>
 {
     let missing: Config = serde_json::from_str("{}")?;
@@ -194,6 +233,8 @@ fn supported_languages_round_trip_without_changing_other_settings() -> Result<()
         ("fa", Language::Fa),
         ("tr", Language::Tr),
         ("it", Language::It),
+        ("vi", Language::Vi),
+        ("id", Language::Id),
     ] {
         let value = serde_json::json!({"language": code, "iconSize": 56});
         let config: Config = serde_json::from_value(value)?;
@@ -298,6 +339,7 @@ fn santa_is_enabled_by_default_without_replacing_saved_mascot_choices()
     let older: Config = serde_json::from_str("{}")?;
     assert_eq!(older.mascot_character, MascotCharacter::Santa);
     assert!(older.mascot_always_visible);
+    assert!(!older.mascot_roams);
     let quiet: Config = serde_json::from_str(r#"{"mascotAlwaysVisible":false}"#)?;
     assert!(!quiet.mascot_always_visible);
     let cat: Config = serde_json::from_str(r#"{"mascotCharacter":"cat"}"#)?;
@@ -730,8 +772,9 @@ fn dock_music_is_opt_in_auto_hides_when_idle_and_keeps_dragged_order() {
 fn dock_usage_is_opt_in_apart_from_the_bar_and_can_go_anywhere() {
     use DockWidget::{Clock, Media, Usage, Weather};
     let read = |json: &str| serde_json::from_str::<Config>(json).unwrap_or_default();
-    // The menu bar's own reader is on by default; the Dock's card is not.
-    assert!(read("{}").ai_usage && !read("{}").dock_usage);
+    // The menu bar's own reader is on by default; the Dock's card and background mode are not.
+    assert!(read("{}").ai_usage && !read("{}").dock_usage && !read("{}").ai_usage_background);
+    assert!(read(r#"{"aiUsageBackground":true}"#).ai_usage_background);
     let all = read(r#"{"dockUsage":true,"dockMusic":true,"dockClock":true}"#);
     assert_eq!(all.dock_widgets(), [Clock, Weather, Media, Usage]);
     let dragged = read(r#"{"dockUsage":true,"dockWidgetOrder":["usage","weather"]}"#);
@@ -1066,12 +1109,4 @@ fn the_dock_quote_is_opt_in_and_takes_no_room_without_phrases() {
     assert!(!shown.menu_bar_quote);
     assert_eq!(shown.dock_widgets()[0], Quote);
     assert!(shown.dock_widgets().contains(&Clock));
-}
-
-#[test]
-fn merged_island_is_enabled_by_default_and_can_be_disabled() {
-    let read = |json: &str| serde_json::from_str::<Config>(json).unwrap_or_default();
-    assert!(Config::default().menu_bar_island_merged);
-    assert!(read("{}").menu_bar_island_merged);
-    assert!(!read(r#"{"menuBarIslandMerged":false}"#).menu_bar_island_merged);
 }

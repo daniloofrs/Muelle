@@ -3,12 +3,15 @@
 //! dock froze, without the user's location or name. Nothing leaves the computer: the text goes to the
 //! clipboard, and the user decides where to paste it.
 
+use muelle_shell::tracker::normalize_id;
 use serde_json::Value;
 
 /// Settings that say where the user is. Their values are replaced, not
 /// dropped, so a report still shows that a location was set.
 const LOCATION_KEYS: [&str; 3] = ["weatherLocation", "weatherAutoCity", "weatherCity"];
 const REMOVED: &str = "<removed>";
+/// Stands for the profile folder, so paths work on another computer.
+const PROFILE: &str = "%USERPROFILE%";
 
 /// Replaces `needle` in `text`, ignoring ASCII and Unicode case.
 fn replace_ignoring_case(text: &str, needle: &str, with: &str) -> String {
@@ -69,6 +72,20 @@ impl Redactor {
             text = replace_ignoring_case(&text, user, "USER");
         }
         text
+    }
+
+    /// The same value with only its paths made portable.
+    fn paths(&self, value: Value) -> Value {
+        match value {
+            Value::String(text) => Value::String(self.text(&text)),
+            Value::Array(items) => Value::Array(items.into_iter().map(|v| self.paths(v)).collect()),
+            Value::Object(map) => Value::Object(
+                map.into_iter()
+                    .map(|(key, value)| (self.text(&key), self.paths(value)))
+                    .collect(),
+            ),
+            other => other,
+        }
     }
 
     /// The settings with location values replaced and the user's name taken
@@ -221,7 +238,7 @@ pub(crate) fn settings_from(
     fn restore(value: Value, profile: Option<&str>) -> Value {
         match value {
             Value::String(text) => Value::String(match profile {
-                Some(profile) => text.replace("%USERPROFILE%", profile),
+                Some(profile) => text.replace(PROFILE, profile),
                 None => text,
             }),
             Value::Array(items) => {
@@ -230,9 +247,12 @@ pub(crate) fn settings_from(
             Value::Object(map) => Value::Object(
                 map.into_iter()
                     .map(|(key, value)| {
+                        // Such a key is an app, by the id the dock gives it.
                         let key = match profile {
-                            Some(profile) => key.replace("%USERPROFILE%", profile),
-                            None => key,
+                            Some(profile) if key.contains(PROFILE) => {
+                                normalize_id(&key.replace(PROFILE, profile))
+                            }
+                            _ => key,
                         };
                         (key, restore(value, profile))
                     })
@@ -257,16 +277,126 @@ pub async fn import_settings(text: String) -> Result<muelle_config::Config, Stri
         let profile = std::env::var("USERPROFILE").ok();
         let patch = settings_from(&text, profile.as_deref())?;
         let path = muelle_config::default_path();
-        if path.exists() {
-            std::fs::copy(&path, path.with_extension("json.before-import"))
-                .map_err(|_| "backup".to_owned())?;
-        }
+        keep_previous(&path)?;
         let config = muelle_config::update_preferences(&path, patch).map_err(|error| {
             muelle_shell::log::line(&format!("importar ajustes: {error}"));
             "invalid".to_owned()
         })?;
         muelle_shell::dock_link::notify_config_changed();
         Ok(config)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// What a backup holds (issue #511): everything the user set up, pins,
+/// groups and folders too. Left out is what belongs to this computer: recent
+/// apps, the taskbar's pins and where it was located.
+fn backup_of(
+    config: &muelle_config::Config,
+    profile: Option<String>,
+) -> serde_json::Result<String> {
+    const OWN: [&str; 4] = [
+        "recent",
+        "taskbarPins",
+        "weatherLocation",
+        "weatherAutoCity",
+    ];
+    let mut value = Redactor::new(profile, None).paths(serde_json::to_value(config)?);
+    if let Some(fields) = value.as_object_mut() {
+        fields.retain(|key, _| !OWN.contains(&key.as_str()));
+    }
+    serde_json::to_string_pretty(&value)
+}
+
+/// The settings of a backup, its apps under the ids this computer gives them.
+fn backup_from(
+    text: &str,
+    profile: Option<&str>,
+) -> Result<serde_json::Map<String, Value>, String> {
+    let mut fields = settings_from(text, profile)?;
+    // Any other JSON file would be taken as a backup with nothing in it.
+    if !fields.contains_key("version") || !fields.contains_key("iconSize") {
+        return Err("invalid".into());
+    }
+    let normalize = |apps: &mut Value| {
+        for app in apps.as_array_mut().into_iter().flatten() {
+            if let Value::String(id) = app {
+                *id = normalize_id(id);
+            }
+        }
+    };
+    if let Some(pinned) = fields.get_mut("pinned") {
+        normalize(pinned);
+    }
+    if let Some(Value::Array(groups)) = fields.get_mut("groups") {
+        groups
+            .iter_mut()
+            .filter_map(|group| group.get_mut("apps"))
+            .for_each(normalize);
+    }
+    Ok(fields)
+}
+
+fn keep_previous(path: &std::path::Path) -> Result<(), String> {
+    if path.exists() {
+        std::fs::copy(path, path.with_extension("json.before-import"))
+            .map_err(|_| "backup".to_owned())?;
+    }
+    Ok(())
+}
+
+fn owner_of(window: &tauri::WebviewWindow) -> isize {
+    window
+        .hwnd()
+        .map(|hwnd| hwnd.0 as isize)
+        .unwrap_or_default()
+}
+
+/// Saves the settings to a file the user chooses. `false` if they cancel.
+/// `kind` names the file type in the language Settings shows.
+#[tauri::command]
+pub async fn save_backup(window: tauri::WebviewWindow, kind: String) -> Result<bool, String> {
+    let owner = owner_of(&window);
+    tauri::async_runtime::spawn_blocking(move || {
+        let config = muelle_config::load(&muelle_config::default_path())
+            .map_err(|error| error.to_string())?
+            .unwrap_or_default();
+        let text = backup_of(&config, std::env::var("USERPROFILE").ok())
+            .map_err(|error| error.to_string())?;
+        let Some(file) = muelle_shell::folder::save_backup(owner, "Muelle.json", &kind) else {
+            return Ok(false);
+        };
+        std::fs::write(file, text).map_err(|error| error.to_string())?;
+        Ok(true)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Restores a file from [`save_backup`]. `None` if the user cancels. The
+/// current settings are copied to `config.json.before-import` first.
+#[tauri::command]
+pub async fn restore_backup(
+    window: tauri::WebviewWindow,
+    kind: String,
+) -> Result<Option<muelle_config::Config>, String> {
+    let owner = owner_of(&window);
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(file) = muelle_shell::folder::pick_backup(owner, &kind) else {
+            return Ok(None);
+        };
+        let text = std::fs::read(file).map_err(|error| error.to_string())?;
+        let text = String::from_utf8(text).map_err(|_| "invalid".to_owned())?;
+        let backup = backup_from(&text, std::env::var("USERPROFILE").ok().as_deref())?;
+        let path = muelle_config::default_path();
+        keep_previous(&path)?;
+        let config = muelle_config::restore_backup(&path, backup).map_err(|error| {
+            muelle_shell::log::line(&format!("restaurar ajustes: {error}"));
+            "invalid".to_owned()
+        })?;
+        muelle_shell::dock_link::notify_config_restored();
+        Ok(Some(config))
     })
     .await
     .map_err(|error| error.to_string())?
@@ -305,6 +435,45 @@ mod tests {
         );
         let many = format!("{started}{}", format!("{frozen}\n").repeat(100));
         assert_eq!(hangs(&many).map(|kept| kept.lines().count()), Some(30));
+    }
+
+    #[test]
+    fn a_backup_brings_the_dock_to_another_computer() {
+        let config = muelle_config::Config {
+            pinned: vec![
+                r"c:\users\ana\app.exe".into(),
+                "shell:AppsFolder\\X!App".into(),
+                "muelle:group:1".into(),
+            ],
+            groups: vec![muelle_config::DockGroup {
+                id: "muelle:group:1".into(),
+                apps: vec![r"c:\users\ana\two.exe".into()],
+            }],
+            recent: vec!["recent.exe".into()],
+            shortcuts_folder: Some(r"C:\Users\Ana\Tools".into()),
+            icon_size: 60,
+            ..Default::default()
+        };
+        let text = backup_of(&config, Some(r"C:\Users\Ana".into())).unwrap_or_default();
+        assert!(!text.to_lowercase().contains("ana") && !text.contains("recent.exe"));
+        let fields = backup_from(&text, Some(r"D:\Users\Luz")).unwrap_or_default();
+        assert_eq!(
+            fields["pinned"],
+            json!([
+                r"d:\users\luz\app.exe",
+                "shell:AppsFolder\\X!App",
+                "muelle:group:1"
+            ])
+        );
+        assert_eq!(
+            fields["groups"][0]["apps"],
+            json!([r"d:\users\luz\two.exe"])
+        );
+        assert_eq!(fields["shortcutsFolder"], json!(r"D:\Users\Luz\Tools"));
+        assert_eq!(fields["iconSize"], json!(60));
+        for other in ["{}", r#"{"name":"package"}"#, "no"] {
+            assert!(backup_from(other, None).is_err());
+        }
     }
 
     #[test]

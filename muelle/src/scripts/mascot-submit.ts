@@ -20,7 +20,6 @@ export function initSubmit(theatre: ReturnType<typeof createTheatre>, onSent: ()
   const next = part<HTMLElement>("next");
   const byHand = part<HTMLTextAreaElement>("by-hand");
   const text = part<HTMLTextAreaElement>("answer");
-  const pasteAction = part<HTMLButtonElement>("paste-answer");
   const wrong = part<HTMLElement>("wrong");
   const problem = part<HTMLElement>("problem");
   const fix = part<HTMLButtonElement>("copy-fix");
@@ -50,15 +49,11 @@ export function initSubmit(theatre: ReturnType<typeof createTheatre>, onSent: ()
   const syncDescribe = () => {
     copy.disabled = wanted.value.trim() === "";
   };
-  const syncPasteAction = () => {
-    pasteAction.textContent = text.value.trim() ? "Clear" : "Paste";
-  };
   const say = (message: string) => {
     result.textContent = message;
     result.hidden = !message;
   };
   const check = () => {
-    syncPasteAction();
     const read = text.value.trim() ? readDesign(text.value) : null;
     design = read?.design ?? null;
     problem.textContent = read?.problem ?? "";
@@ -109,7 +104,6 @@ export function initSubmit(theatre: ReturnType<typeof createTheatre>, onSent: ()
   };
 
   syncDescribe();
-  syncPasteAction();
 
   copy.addEventListener("click", async () => {
     const description = wanted.value.trim();
@@ -151,25 +145,6 @@ export function initSubmit(theatre: ReturnType<typeof createTheatre>, onSent: ()
     if (event.key !== "Enter") return;
     event.preventDefault();
     if (!copy.disabled) copy.click();
-  });
-  pasteAction.addEventListener("click", async () => {
-    if (text.value.trim()) {
-      text.value = "";
-      check();
-      text.focus();
-      return;
-    }
-    try {
-      const clip = await navigator.clipboard.readText();
-      if (clip) {
-        text.value = clip;
-        check();
-        return;
-      }
-    } catch {
-      /* Browser denied clipboard read: focus textarea for manual paste. */
-    }
-    text.focus();
   });
   stage.addEventListener("click", () => stageActor?.greet());
   dialog.addEventListener("close", () => {
@@ -233,7 +208,6 @@ export function initSubmit(theatre: ReturnType<typeof createTheatre>, onSent: ()
       check();
     } else {
       syncDescribe();
-      syncPasteAction();
       if (design && !form.hidden) {
         stageActor = theatre.enter(stage, design);
       }

@@ -614,7 +614,7 @@ impl App {
     pub(super) fn update_dock_mirrors_fullscreen(&mut self) -> Result<bool> {
         let mut any_full = false;
         for mirror in &mut self.dock_mirrors {
-            let full = tracker::screen_has_fullscreen(mirror.screen);
+            let full = tracker::display_is_fullscreen(mirror.screen);
             any_full |= full;
             if mirror.fullscreen != full {
                 mirror.fullscreen = full;

@@ -69,6 +69,8 @@ import {
   openUpstreamRepository,
   diagnostics,
   importSettings,
+  restoreBackup,
+  saveBackup,
   pickClockTarget,
   pickFolder,
   saveConfig,
@@ -88,7 +90,6 @@ import {
 } from "./controls";
 import {
   AccessoriesTilePreview,
-  DisplaysTilePreview,
   DockCardIcon,
   DockCardsPreview,
   DockDensityPreview,
@@ -97,6 +98,7 @@ import {
   DockPreview,
   HidingPreview,
   HoverPreview,
+  InputLanguageTilePreview,
   IslandPreview,
   MascotPreview,
   MenuIconPreview,
@@ -119,14 +121,15 @@ import { FeatureSpotlight } from "./FeatureSpotlight";
 import { type SectionId, SectionIcon } from "./icons";
 import { SearchSection } from "./SearchSection";
 import { UpdateBanner } from "./UpdateBanner";
+import { LiveWallpapers } from "./LiveWallpapers";
 import { WallpaperGallery } from "./WallpaperGallery";
 import { MascotMaker } from "./MascotMaker";
+import { ShelfAutoRows } from "./ShelfAutoRows";
 import { DockQuoteRows, QuotesCard } from "./QuotesCard";
 import { WeatherSettings } from "./WeatherSettings";
 import {
   type FeatureAnnouncement,
   type SpotlightTarget,
-  SPOTLIGHT_ROTATE_MS,
   loadDismissedAnnouncements,
   pendingAnnouncements,
   saveDismissedAnnouncements,
@@ -183,8 +186,6 @@ export function App() {
   const [dismissedAnnouncements, setDismissedAnnouncements] = useState<
     string[]
   >(() => loadDismissedAnnouncements());
-  const [announcementIndex, setAnnouncementIndex] = useState(0);
-  const [spotlightPaused, setSpotlightPaused] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const [version, setVersion] = useState("");
   const [updateState, setUpdateState] = useState<UpdateState>({
@@ -199,6 +200,9 @@ export function App() {
   const [importText, setImportText] = useState("");
   const [importState, setImportState] = useState<
     "" | "done" | "empty" | "invalid" | "error"
+  >("");
+  const [backupState, setBackupState] = useState<
+    "" | "saved" | "restored" | "invalid" | "error"
   >("");
   const [wallpaper, setWallpaper] = useState<string | null>(null);
   const wallpaperRevision = useRef(0);
@@ -403,6 +407,7 @@ export function App() {
           setSection("dock");
           setMakingMascot(true);
           setMascotLink(link);
+          setSpotlightTarget("mascot-maker");
         })
         .catch(logError("mascot link"));
     };
@@ -498,23 +503,10 @@ export function App() {
     ? pendingAnnouncements(config, dismissedAnnouncements)
     : [];
 
+  const configLoaded = config !== null;
   useEffect(() => {
-    if (activeAnnouncements.length <= 1 || spotlightPaused || !animations) {
+    if (!configLoaded || !spotlightTarget || typeof document === "undefined")
       return;
-    }
-    const id = window.setTimeout(() => {
-      setAnnouncementIndex((current) => current + 1);
-    }, SPOTLIGHT_ROTATE_MS);
-    return () => window.clearTimeout(id);
-  }, [
-    activeAnnouncements.length,
-    announcementIndex,
-    spotlightPaused,
-    animations,
-  ]);
-
-  useEffect(() => {
-    if (!spotlightTarget || typeof document === "undefined") return;
     const el = document.querySelector(
       `[data-spotlight-target="${spotlightTarget}"]`,
     );
@@ -526,7 +518,7 @@ export function App() {
       setSpotlightTarget(null);
     }, 260);
     return () => window.clearTimeout(settleTimer);
-  }, [spotlightTarget, section, showMascotMaker]);
+  }, [configLoaded, spotlightTarget, section, showMascotMaker, mascotLink]);
 
   const dismissAnnouncement = (id: string) => {
     setDismissedAnnouncements((current) => {
@@ -667,6 +659,33 @@ export function App() {
           logError("import settings")(error);
       });
   }, [flushSettings, importText]);
+
+  const backupFailed = (error: unknown) => {
+    const invalid = String(error) === "invalid";
+    setBackupState(invalid ? "invalid" : "error");
+    if (!invalid) logError("backup")(error);
+  };
+
+  // Both write any change still waiting first, as the import does.
+  const runBackup = () => {
+    setBackupState("");
+    void flushSettings()
+      .then(() => saveBackup(t.backup))
+      .then((saved) => saved && setBackupState("saved"))
+      .catch(backupFailed);
+  };
+
+  const runRestore = () => {
+    setBackupState("");
+    void flushSettings()
+      .then(() => restoreBackup(t.backup))
+      .then((restored) => {
+        if (!restored) return;
+        setConfig(restored);
+        setBackupState("restored");
+      })
+      .catch(backupFailed);
+  };
 
   const showProject = useCallback(() => {
     openRepository()
@@ -914,11 +933,8 @@ export function App() {
           <FeatureSpotlight
             t={t}
             items={activeAnnouncements}
-            index={announcementIndex}
             onSelect={openAnnouncement}
             onDismiss={dismissAnnouncement}
-            onJump={setAnnouncementIndex}
-            onPauseChange={setSpotlightPaused}
           />
           <button type="button" className="project-link" onClick={showProject}>
             <SettingIcon name="star" size={20} />
@@ -974,7 +990,6 @@ export function App() {
                   {ownMenuBarTheme ? t.themeDockHint : t.themeHint}
                 </p>
                 <Row
-                  icon={<SettingIcon name="menu" />}
                   label={t.menuBarThemeSame}
                   hint={t.menuBarThemeSameHint}
                 >
@@ -1008,7 +1023,7 @@ export function App() {
                 </SubRow>
                 {config.menuBar ? (
                   <>
-                    <Row icon={<SettingIcon name="tint" />} label={t.menuBarWindowTint} hint={t.menuBarWindowTintHint}>
+                    <Row icon={<SettingIcon name="windows" />} label={t.menuBarWindowTint} hint={t.menuBarWindowTintHint}>
                       <Toggle
                         label={t.menuBarWindowTint}
                         checked={config.menuBarWindowTint ?? false}
@@ -1204,10 +1219,22 @@ export function App() {
                   </SubRow>
                 ) : null}
               </Card>
-              <WallpaperGallery texts={t} onApplied={(image) => {
-                wallpaperRevision.current += 1;
-                setWallpaper(image);
-              }} />
+              <LiveWallpapers
+                texts={t}
+                wallpaper={wallpaper}
+                onApplied={(image) => {
+                  wallpaperRevision.current += 1;
+                  setWallpaper(image);
+                }}
+              />
+              <WallpaperGallery
+                texts={t}
+                wallpaper={wallpaper}
+                onApplied={(image) => {
+                  wallpaperRevision.current += 1;
+                  setWallpaper(image);
+                }}
+              />
               <Card title={t.screenCornersTitle}>
                 <Row icon={<SettingIcon name="windows" />} label={t.screenCornersEnabled} hint={t.screenCornersHint}>
                   <Toggle
@@ -1290,7 +1317,6 @@ export function App() {
                 />
                 <SubRow
                   label={t.dockPositionByDisplay}
-                  hint={t.dockPositionByDisplayHint}
                   stacked
                   open={Boolean(config.dockAllDisplays && displays.length > 1)}
                 >
@@ -1373,10 +1399,7 @@ export function App() {
                   </Row>
                 )}
                 {(displays.length > 1 || config.startOnPointerDisplay) && (
-                  <Row
-                    label={t.startOnPointerDisplay}
-                    hint={t.startOnPointerDisplayHint}
-                  >
+                  <Row label={t.startOnPointerDisplay}>
                     <Toggle
                       label={t.startOnPointerDisplay}
                       checked={config.startOnPointerDisplay ?? false}
@@ -1562,7 +1585,6 @@ export function App() {
                   onChange={(startIcon) => update({ startIcon })}
                 />
                 <Row
-                  icon={<SettingIcon name="magnification" />}
                   label={t.magnification}
                   hint={t.magnificationHint}
                 >
@@ -1892,6 +1914,17 @@ export function App() {
                   />
                 </SubRow>
                 <SubRow
+                  label={t.mascotRoams}
+                  hint={t.mascotRoamsHint}
+                  open={config.mascot}
+                >
+                  <Toggle
+                    label={t.mascotRoams}
+                    checked={config.mascotRoams ?? false}
+                    onChange={(mascotRoams) => update({ mascotRoams })}
+                  />
+                </SubRow>
+                <SubRow
                   label={t.mascotBreak}
                   hint={t.mascotBreakHint}
                   open={config.mascot}
@@ -1928,7 +1961,6 @@ export function App() {
                 <Row
                   icon={<SettingIcon name="divider" />}
                   label={t.separatePinned}
-                  hint={t.separatePinnedHint}
                 >
                   <Toggle
                     label={t.separatePinned}
@@ -2102,6 +2134,19 @@ export function App() {
                     onChange={(menuBarIslandAiNoticesSound) => update({ menuBarIslandAiNoticesSound })}
                   />
                 </SubRow>
+                <SubRow
+                  label={t.aiUsageBackground}
+                  hint={t.aiUsageBackgroundHint}
+                  open={config.dockUsage ?? false}
+                >
+                  <Toggle
+                    label={t.aiUsageBackground}
+                    checked={config.aiUsageBackground ?? false}
+                    onChange={(aiUsageBackground) =>
+                      update({ aiUsageBackground })
+                    }
+                  />
+                </SubRow>
                 <Row icon={<DockCardIcon widget="monitor" config={config} />} label={t.dockSystemMonitor} hint={t.dockSystemMonitorHint}>
                   <Toggle
                     label={t.dockSystemMonitor}
@@ -2122,6 +2167,16 @@ export function App() {
                     onChange={(dockShelf) => update({ dockShelf })}
                   />
                 </Row>
+                {/* Here only while the island's shelf, which shows them too, is off. */}
+                <ShelfAutoRows
+                  t={t}
+                  config={config}
+                  update={update}
+                  open={
+                    (config.dockShelf ?? false) &&
+                    !(config.menuBar && (config.menuBarShelf ?? false))
+                  }
+                />
                 <DockQuoteRows t={t} config={config} update={update} />
                 <Row
                   icon={<DockCardIcon widget="accessories" config={config} />}
@@ -2351,7 +2406,6 @@ export function App() {
             <>
               <Card>
                 <Row
-                  icon={<SettingIcon name="menu" />}
                   label={t.menuBarShow}
                   hint={t.menuBarHint}
                 >
@@ -2479,16 +2533,25 @@ export function App() {
                       }
                     />
                     <FeatureTile
-                      key="displays"
-                      label={t.menuBarAllDisplays}
-                      hint={t.menuBarAllDisplaysHint}
-                      preview={<DisplaysTilePreview />}
-                      checked={config.menuBarAllDisplays ?? true}
-                      onChange={(menuBarAllDisplays) =>
-                        update({ menuBarAllDisplays })
+                      key="input-language"
+                      label={t.menuBarInputLanguage}
+                      hint={t.menuBarInputLanguageHint}
+                      preview={<InputLanguageTilePreview />}
+                      checked={config.menuBarInputLanguage ?? true}
+                      onChange={(menuBarInputLanguage) =>
+                        update({ menuBarInputLanguage })
                       }
                     />
                   </FeatureTiles>
+                </SubRow>
+                <SubRow label={t.menuBarAllDisplays} open={config.menuBar}>
+                  <Toggle
+                    label={t.menuBarAllDisplays}
+                    checked={config.menuBarAllDisplays ?? true}
+                    onChange={(menuBarAllDisplays) =>
+                      update({ menuBarAllDisplays })
+                    }
+                  />
                 </SubRow>
                 <SubRow
                   label={t.menuBarDimInactive}
@@ -2788,7 +2851,7 @@ export function App() {
                     }
                   />
                 </SubRow>
-                <SubRow label={t.menuBarIslandAiNoticesSound} hint={t.menuBarIslandAiNoticesSoundHint} open={config.menuBar && (config.menuBarIslandAiNotices ?? true)}>
+                <SubRow nested label={t.menuBarIslandAiNoticesSound} hint={t.menuBarIslandAiNoticesSoundHint} open={config.menuBar && (config.menuBarIslandAiNotices ?? true)}>
                   <Toggle
                     label={t.menuBarIslandAiNoticesSound}
                     checked={config.menuBarIslandAiNoticesSound ?? false}
@@ -2814,6 +2877,13 @@ export function App() {
                     onChange={(menuBarShelf) => update({ menuBarShelf })}
                   />
                 </SubRow>
+                {/* The shelf is shared with the Dock's card: these fill both. */}
+                <ShelfAutoRows
+                  t={t}
+                  config={config}
+                  update={update}
+                  open={config.menuBar && (config.menuBarShelf ?? false)}
+                />
                 <SubRow
                   label={t.menuBarUsageSeparate}
                   hint={t.menuBarUsageSeparateHint}
@@ -2827,7 +2897,11 @@ export function App() {
                     }
                   />
                 </SubRow>
-                <SubRow label={t.menuBarUsagePosition} open={usageSeparate}>
+                <SubRow
+                  nested
+                  label={t.menuBarUsagePosition}
+                  open={usageSeparate}
+                >
                   <Segmented<IslandPosition>
                     label={t.menuBarUsagePosition}
                     value={usagePosition}
@@ -2843,7 +2917,6 @@ export function App() {
                 </SubRow>
                 <SubRow
                   label={t.islandHoverExpand}
-                  hint={t.islandHoverExpandHint}
                   open={islandShown || usageSeparate}
                 >
                   <Toggle
@@ -2856,7 +2929,6 @@ export function App() {
                 </SubRow>
                 <SubRow
                   label={t.musicVisualizer}
-                  hint={t.musicVisualizerHint}
                   open={playerShown}
                 >
                   <div className="toggle-with-preview">
@@ -2905,17 +2977,6 @@ export function App() {
                       onChange={(menuBarIslandStyle) =>
                         update({ menuBarIslandStyle })
                       }
-                    />
-                  </SubRow>
-                  <SubRow
-                    label={t.menuBarIslandMerged}
-                    hint={t.menuBarIslandMergedHint}
-                    open={islandShown && config.menuBarIslandStyle !== "bubble"}
-                  >
-                    <Toggle
-                      label={t.menuBarIslandMerged}
-                      checked={config.menuBarIslandMerged ?? true}
-                      onChange={(menuBarIslandMerged) => update({ menuBarIslandMerged })}
                     />
                   </SubRow>
                   <SubRow
@@ -3030,8 +3091,8 @@ export function App() {
                     />
                   </SubRow>
                   <SubRow
+                    nested
                     label={t.menuBarUsageWeekly}
-                    hint={t.menuBarUsageWeeklyHint}
                     open={usageShown && (config.menuBarUsagePercent ?? true)}
                   >
                     <Toggle
@@ -3039,6 +3100,19 @@ export function App() {
                       checked={config.menuBarUsageWeekly ?? false}
                       onChange={(menuBarUsageWeekly) =>
                         update({ menuBarUsageWeekly })
+                      }
+                    />
+                  </SubRow>
+                  <SubRow
+                    label={t.aiUsageBackground}
+                    hint={t.aiUsageBackgroundHint}
+                    open={usageShown}
+                  >
+                    <Toggle
+                      label={t.aiUsageBackground}
+                      checked={config.aiUsageBackground ?? false}
+                      onChange={(aiUsageBackground) =>
+                        update({ aiUsageBackground })
                       }
                     />
                   </SubRow>
@@ -3052,6 +3126,7 @@ export function App() {
                     />
                   </SubRow>
                   <SubRow
+                    nested
                     label={t.menuBarUsageSpacing}
                     open={usageShown && usageManualSpacing}
                   >
@@ -3066,6 +3141,7 @@ export function App() {
                     />
                   </SubRow>
                   <SubRow
+                    nested
                     label={t.menuBarUsageInnerSpacing}
                     hint={t.menuBarUsageInnerSpacingHint}
                     open={usageShown && usageManualSpacing}
@@ -3198,6 +3274,30 @@ export function App() {
                   >
                     {t.diagnosticsCopy}
                   </button>
+                </Row>
+                <Row
+                  icon={<SettingIcon name="folder" />}
+                  label={t.backup}
+                  hint={
+                    backupState === "saved"
+                      ? t.backupSaved
+                      : backupState === "restored"
+                        ? t.backupRestored
+                        : backupState === "invalid"
+                          ? t.backupInvalid
+                          : backupState === "error"
+                            ? t.backupError
+                            : t.backupHint
+                  }
+                >
+                  <div className="push-pair">
+                    <button type="button" className="push" onClick={runBackup}>
+                      {t.backupSave}
+                    </button>
+                    <button type="button" className="push" onClick={runRestore}>
+                      {t.backupRestore}
+                    </button>
+                  </div>
                 </Row>
                 <Row
                   icon={<SettingIcon name="import" />}

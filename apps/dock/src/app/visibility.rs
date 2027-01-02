@@ -745,11 +745,13 @@ impl App {
         self.sync_desktop_corner_state(monitor, !bar_display_fullscreen);
         self.sync_screen_corners();
         let mut mirror_fullscreen = self.update_dock_mirrors_fullscreen()?;
-        let fullscreen = self.dock_monitor().map_or(bar_fullscreen, |dock| {
+        // The dock too: it came back over a game at the first click on another
+        // display (issue #508).
+        let fullscreen = self.dock_monitor().map_or(bar_display_fullscreen, |dock| {
             if dock.screen == monitor.screen {
-                bar_fullscreen
+                bar_display_fullscreen
             } else {
-                tracker::screen_has_fullscreen(dock.screen)
+                tracker::display_is_fullscreen(dock.screen)
             }
         });
         if let Some(bar) = &mut self.menubar {
@@ -881,7 +883,7 @@ impl App {
         }
         self.sync_companion();
         self.sync_weather();
-        self.schedule_bar_tint();
+        self.schedule_video();
         Ok(())
     }
 

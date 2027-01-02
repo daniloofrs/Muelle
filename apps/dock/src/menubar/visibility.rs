@@ -12,6 +12,7 @@ use windows::{
     UI::Composition::CompositionBatchTypes,
     Win32::{
         Foundation::{HWND, LPARAM, POINT, RECT, WPARAM},
+        Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, RGN_OR, SetWindowRgn},
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent},
@@ -36,7 +37,8 @@ use super::{
     Action, BATTERY_FIRST_MS, BATTERY_TIMER, ExitAnimation, HIDE_ANIMATION_DONE,
     HIDE_ANIMATION_TIMER, HIDE_FALLBACK_MS, HIDE_MS, ISLAND_HOVER_DELAY_MS, ISLAND_HOVER_TIMER,
     Island, IslandAction, MenuBar, PANEL_CLOSE_DONE, PANEL_CLOSE_FALLBACK_MS, PANEL_CLOSE_MS,
-    PANEL_CLOSE_TIMER, POINTER_CHECK_MS, POINTER_TIMER, REVEAL_MS, SHRINK_WINDOW,
+    PANEL_CLOSE_TIMER, PANEL_SHADOW_SIDE, POINTER_CHECK_MS, POINTER_TIMER, REVEAL_MS,
+    SHRINK_WINDOW,
     controls::primary_button_pressed,
     merged::Reveal,
     status_tip::{StatusTip, Tip},
@@ -1070,8 +1072,53 @@ impl MenuBar {
             }
         }
         edge_watch::set_menu_bar(self.hwnd, (self.visible && hidden).then_some(bounds));
+        self.sync_window_region();
         self.release_music_if_hidden();
         self.sync_outside_click_hook()
+    }
+
+    /// While a popup is open, cuts the window down to the bar and the popup
+    /// with its shadow. The window spans the screen, and answering
+    /// `HTTRANSPARENT` beside the popup only lets the pointer through to
+    /// windows of this same thread: the apps under it lost those clicks.
+    /// Drawing is cut too, so the shadow has to stay inside.
+    fn sync_window_region(&mut self) {
+        // Closing, the window is still tall until `finish_window_shrink`.
+        if self.pending_shrink {
+            return;
+        }
+        let shadow = (PANEL_SHADOW_SIDE * self.scale).round() as i32;
+        let popup = (self.panel_span.width() > 0.0).then(|| RECT {
+            left: self.panel_span.left.floor() as i32 - shadow,
+            top: self.bounds.bottom - self.bounds.top,
+            right: self.panel_span.right.ceil() as i32 + shadow,
+            bottom: self.visual_height,
+        });
+        if self.window_region == popup {
+            return;
+        }
+        // SAFETY: Our own live window. Windows owns the region once it is
+        // set; until then, and those combined into it, are ours to delete.
+        let set = unsafe {
+            match popup {
+                None => SetWindowRgn(self.hwnd, None, false) != 0,
+                Some(popup) => {
+                    let region =
+                        CreateRectRgn(0, 0, self.bounds.right - self.bounds.left, popup.top);
+                    let below = CreateRectRgn(popup.left, popup.top, popup.right, popup.bottom);
+                    CombineRgn(Some(region), Some(region), Some(below), RGN_OR);
+                    let _ = DeleteObject(below.into());
+                    let set = SetWindowRgn(self.hwnd, Some(region), false) != 0;
+                    if !set {
+                        let _ = DeleteObject(region.into());
+                    }
+                    set
+                }
+            }
+        };
+        if set {
+            self.window_region = popup;
+        }
     }
 
     /// Completes a deferred HWND height shrink queued by [`Self::place`] once
@@ -1098,6 +1145,7 @@ impl MenuBar {
             bottom: bounds.top + self.visual_height.max(bar_height),
         };
         if self.placed_window == Some((target_rect, true)) {
+            self.sync_window_region();
             return Ok(());
         }
         // SAFETY: Our own live window on the UI thread.
@@ -1113,6 +1161,7 @@ impl MenuBar {
             )?;
         }
         self.placed_window = Some((target_rect, true));
+        self.sync_window_region();
         crate::screen_corners::raise_visible();
         Ok(())
     }

@@ -317,6 +317,30 @@ fn held_image(rows: &[&str], cell: f32, on_bar: bool) -> IconImage {
     shrink(&paint(&rows, 8), size(rows[0].len()), size(rows.len()))
 }
 
+/// What it floats up on, with its string.
+const BALLOON: &[&str] = &[
+    "...kkkkk...",
+    "..krrrrrk..",
+    ".krRRrrrrk.",
+    "krRRrrrrrrk",
+    "krRrrrrrrrk",
+    "krrrrrrrrrk",
+    "krrrrrrrrrk",
+    ".krrrrrrrk.",
+    "..krrrrrk..",
+    "...kkrkk...",
+    "....krk....",
+    ".....z.....",
+    "....z......",
+    "....z......",
+    ".....z.....",
+    ".....z.....",
+];
+
+pub(super) fn balloon_image(cell: f32) -> IconImage {
+    held_image(BALLOON, cell, false)
+}
+
 /// Its laptop while it works, seen from behind: low enough to leave every
 /// face in sight.
 const LAPTOP: &[&str] = &[
@@ -445,4 +469,192 @@ pub(super) fn pose_image_sized(
 ) -> IconImage {
     // Large enough that the reduction has detail to average.
     shrink(&pose_image(character, face, step, 8), size.0, size.1)
+}
+
+/// What it holds on to with both hands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Hold {
+    /// Over its head: the menu bar, or the pointer.
+    Above,
+    /// The left or the right side of the screen.
+    Left,
+    Right,
+}
+
+/// Cells around the body for its arms: at each side, and over its head.
+pub(super) const ARM_ROOM: (usize, usize) = (4, 5);
+
+/// Shoulder, elbow and hand of each arm, in cells of the body.
+pub(super) fn joints(character: Character, hold: Hold, step: bool) -> [[(f32, f32); 3]; 2] {
+    let (columns, rows) = cells(character);
+    let (side, over) = ARM_ROOM;
+    let (columns, rows) = (columns as f32, rows as f32);
+    let rig = super::workout::Rig::new(character, (columns, rows), f32::MAX);
+    let (middle, shoulders) = (rig.center, rig.shoulders);
+    let reach = if step { 1.5 } else { 0.0 };
+    std::array::from_fn(|index| {
+        let first = index == 0;
+        let out = if first { -1.0 } else { 1.0 };
+        let from = (shoulders[index].X, shoulders[index].Y);
+        match hold {
+            Hold::Above => {
+                let lift = if first { reach } else { 1.5 - reach };
+                [
+                    from,
+                    (middle + out * middle, rows * 0.4),
+                    (middle + out * middle * 0.72 - 1.0, 0.5 - over as f32 + lift),
+                ]
+            }
+            Hold::Left | Hold::Right => {
+                let left = hold == Hold::Left;
+                let from = shoulders[usize::from(!left)];
+                let hand = if left {
+                    -(side as f32)
+                } else {
+                    columns + side as f32 - 3.0
+                };
+                let up = if first {
+                    rows * 0.22 + reach
+                } else {
+                    rows * 0.62 - reach
+                };
+                [
+                    (from.X, from.Y),
+                    ((from.X + hand) / 2.0, up + 1.0),
+                    (hand, up),
+                ]
+            }
+        }
+    })
+}
+
+/// Its arms' color: Santa keeps his sleeves on.
+pub(super) fn sleeve(character: Character) -> [u8; 3] {
+    if character == Character::Santa {
+        return [255, 63, 39];
+    }
+    let hand = super::workout::hand_color(character);
+    [hand.R, hand.G, hand.B]
+}
+
+/// The outline of its arms and hands.
+pub(super) const LINE: [u8; 3] = [43, 20, 18];
+
+/// One closed hand, for arms longer than a drawing of them.
+pub(super) fn fist_image(character: Character, cell: u32) -> IconImage {
+    let hand = super::workout::hand_color(character);
+    let side = 5 * cell;
+    let mut bgra = vec![0u8; (side * side * 4) as usize];
+    for (index, pixel) in bgra.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let at = |v: u32| (v / cell).min(4 - v / cell);
+        let (x, y) = (at(index as u32 % side), at(index as u32 / side));
+        let [r, g, b] = match (x, y) {
+            (0, 0) => continue,
+            (0, _) | (_, 0) => LINE,
+            _ => [hand.R, hand.G, hand.B],
+        };
+        *pixel = [b, g, r, 255];
+    }
+    IconImage {
+        width: side,
+        height: side,
+        bgra,
+    }
+}
+
+/// `character` holding on, `cell` pixels a cell, with `ARM_ROOM` around it.
+/// `step` moves its hands, one after the other. Its arms are drawn cell by
+/// cell from its own shoulders, so the user's own mascot has them too.
+pub(super) fn hold_image(
+    character: Character,
+    face: Face,
+    hold: Hold,
+    step: bool,
+    cell: u32,
+) -> IconImage {
+    let (columns, rows) = cells(character);
+    let body = workout_image(character, face, 1);
+    let (side, over) = ARM_ROOM;
+    let (width, height) = (columns + 2 * side, rows + over);
+    let arms = joints(character, hold, step);
+    let mut arm = vec![false; width * height];
+    let mut fist = arm.clone();
+    let stamp = |mask: &mut Vec<bool>, x: f32, y: f32, size: usize| {
+        let (x, y) = (
+            (x + side as f32).round() as isize,
+            (y + over as f32).round() as isize,
+        );
+        for (dx, dy) in (0..size).flat_map(|dy| (0..size).map(move |dx| (dx, dy))) {
+            let (x, y) = (x + dx as isize, y + dy as isize);
+            if (0..width as isize).contains(&x) && (0..height as isize).contains(&y) {
+                mask[y as usize * width + x as usize] = true;
+            }
+        }
+    };
+    for joints in arms {
+        for pair in joints.windows(2) {
+            for part in 0..=48 {
+                let part = part as f32 / 48.0;
+                let at = |a: f32, b: f32| a + (b - a) * part;
+                stamp(
+                    &mut arm,
+                    at(pair[0].0, pair[1].0),
+                    at(pair[0].1, pair[1].1),
+                    2,
+                );
+            }
+        }
+        stamp(&mut fist, joints[2].0, joints[2].1 - 0.5, 3);
+    }
+    let hand = super::workout::hand_color(character);
+    let hand = [hand.R, hand.G, hand.B];
+    let sleeve = sleeve(character);
+    let outline = |mask: &[bool], x: usize, y: usize| {
+        !mask[y * width + x]
+            && [(-1, 0), (1, 0), (0, -1), (0, 1)]
+                .into_iter()
+                .any(|(dx, dy)| {
+                    let (x, y) = (x.wrapping_add_signed(dx), y.wrapping_add_signed(dy));
+                    x < width && y < height && mask[y * width + x]
+                })
+    };
+    let mut bgra = vec![0u8; (width * height) * (cell * cell) as usize * 4];
+    let stride = width * cell as usize * 4;
+    for y in 0..height {
+        for x in 0..width {
+            let own = (x.checked_sub(side), y.checked_sub(over));
+            let own = match own {
+                (Some(x), Some(y)) if x < body.width as usize && y < body.height as usize => {
+                    let from = (y * body.width as usize + x) * 4;
+                    let p = &body.bgra[from..from + 4];
+                    (p[3] > 0).then(|| [p[2], p[1], p[0]])
+                }
+                _ => None,
+            };
+            // Its hands in front of it, its arms behind.
+            let color = if fist[y * width + x] {
+                Some(hand)
+            } else if outline(&fist, x, y) {
+                Some(LINE)
+            } else if own.is_some() {
+                own
+            } else if arm[y * width + x] {
+                Some(sleeve)
+            } else {
+                outline(&arm, x, y).then_some(LINE)
+            };
+            let Some([r, g, b]) = color else { continue };
+            for row in 0..cell as usize {
+                let from = (y * cell as usize + row) * stride + x * cell as usize * 4;
+                for pixel in bgra[from..from + cell as usize * 4].as_chunks_mut::<4>().0 {
+                    *pixel = [b, g, r, 255];
+                }
+            }
+        }
+    }
+    IconImage {
+        width: width as u32 * cell,
+        height: height as u32 * cell,
+        bgra,
+    }
 }

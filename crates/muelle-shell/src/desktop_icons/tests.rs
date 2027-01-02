@@ -479,7 +479,7 @@ fn the_work_area_comes_back_after_an_interrupted_layout() {
 /// Turns "Auto arrange icons" off for a moment, and back on.
 #[test]
 #[ignore = "changes the live desktop's arrangement for a moment"]
-fn icons_placed_by_hand_are_never_moved() {
+fn only_covered_icons_placed_by_hand_move_and_they_come_back() {
     struct Arrange<'a>(&'a Desktop, bool);
     impl Arrange<'_> {
         fn set(&self, on: bool) {
@@ -521,11 +521,16 @@ fn icons_placed_by_hand_are_never_moved() {
         );
         keep_clear(strips.to_vec());
         thread::sleep(FIT_DELAY + LOOKS[0] + Duration::from_millis(900));
-        assert_eq!(desktop.icons(), before, "a layout or a look");
+        let aside = desktop.icons();
+        assert!(!desktop.covered(&aside, &strips), "a layout or a look");
+        for (old, new) in before.iter().zip(&aside) {
+            let hidden = desktop.covered(std::slice::from_ref(old), &strips);
+            assert!(hidden || old == new, "one that was not covered moved");
+        }
         desktop_visited();
         work_area_changed();
-        thread::sleep(FIT_DELAY + Duration::from_millis(700));
-        assert_eq!(desktop.icons(), before, "a visit or a new work area");
+        thread::sleep(FIT_DELAY * 2 + Duration::from_millis(700));
+        assert_eq!(desktop.icons(), aside, "a visit or a new work area");
         release();
         thread::sleep(Duration::from_millis(500));
         assert_eq!(desktop.icons(), before, "quitting");
@@ -533,4 +538,86 @@ fn icons_placed_by_hand_are_never_moved() {
     thread::sleep(Duration::from_millis(500));
     println!("again    {:?}", places(&desktop.icons()));
     assert_eq!(desktop.icons(), arranged);
+}
+
+const BAR: RECT = RECT {
+    left: 0,
+    top: 0,
+    right: 1920,
+    bottom: 35,
+};
+
+/// The icons after the moves `strips` ask for, and those left aside.
+fn step(
+    moved: &[aside::Moved],
+    now: &[Icon],
+    strips: &[RECT],
+    snaps: bool,
+) -> (Vec<Icon>, Vec<aside::Moved>) {
+    let moves = aside::plan(moved, now, &displays(), strips, CELL, snaps);
+    let mut after = now.to_vec();
+    for made in &moves {
+        after[made.index].at = made.to;
+    }
+    let left = aside::aside(moved, now, &moves, &after);
+    (after, left)
+}
+
+#[test]
+fn only_icons_under_the_bar_step_aside_and_they_go_back() {
+    // Two in the first column, one under the bar in the second, one far away.
+    let before = [
+        icon(1, 10, 2),
+        icon(2, 10, 2 + CELL.y),
+        icon(3, 10 + CELL.x, 2),
+        icon(4, 1000, 502),
+    ];
+    let (during, moved) = step(&[], &before, &[BAR], true);
+    assert_eq!((&during[1], &during[3]), (&before[1], &before[3]));
+    assert_eq!(
+        during[2].at,
+        POINT {
+            x: 10 + CELL.x,
+            y: 2 + CELL.y
+        }
+    );
+    for (index, icon) in during.iter().enumerate() {
+        assert!(!under(icon.at, CELL, BAR));
+        let spots: Vec<POINT> = during.iter().map(|icon| icon.at).collect();
+        assert!(free(&spots, index, icon.at, CELL), "two in one cell");
+    }
+    assert_eq!(moved.len(), 2);
+    // Looking again moves nothing, and remembers them.
+    assert_eq!(
+        step(&moved, &during, &[BAR], true),
+        (during.clone(), moved.clone())
+    );
+    // No bar any more: each to its own spot.
+    let (after, left) = step(&moved, &during, &[], true);
+    assert_eq!(after, before);
+    assert!(left.is_empty());
+}
+
+#[test]
+fn an_icon_the_user_moved_since_is_not_taken_back() {
+    let (mut now, moved) = step(&[], &[icon(1, 10, 2)], &[BAR], true);
+    now[0].at = POINT { x: 810, y: 402 };
+    let (after, left) = step(&moved, &now, &[], true);
+    assert_eq!(after, now);
+    assert!(left.is_empty());
+}
+
+#[test]
+fn off_the_grid_an_icon_stops_right_below_the_bar() {
+    let (after, _) = step(&[], &[icon(1, 333, 7)], &[BAR], false);
+    assert_eq!(after[0].at, POINT { x: 333, y: 35 });
+}
+
+#[test]
+fn an_icon_whose_spot_was_taken_stays_aside() {
+    let (mut now, moved) = step(&[], &[icon(1, 10, 2)], &[BAR], true);
+    now.push(icon(2, 10, 2));
+    let (after, left) = step(&moved, &now, &[], true);
+    assert_eq!(after, now);
+    assert_eq!(left, moved);
 }

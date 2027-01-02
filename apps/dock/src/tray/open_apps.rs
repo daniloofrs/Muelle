@@ -18,6 +18,7 @@ use std::{
 use windows::{
     Win32::{
         Foundation::{HANDLE, HWND, LPARAM, WAIT_FAILED, WAIT_TIMEOUT, WPARAM},
+        System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize},
         System::Threading::{
             CreateEventW, INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, SetEvent,
             WaitForMultipleObjects, WaitForSingleObject,
@@ -31,6 +32,26 @@ use windows::{
 const SECOND_LOOK_MS: u32 = 2000;
 /// Processes waited for at most: Windows takes 64 handles, one is the event.
 const MAX_OPEN: usize = 63;
+
+/// Windows only tells which apps are registered to a thread with COM.
+/// Multithreaded: this one sleeps without looking at messages.
+struct Com(bool);
+
+impl Com {
+    fn start() -> Self {
+        // SAFETY: Balanced in `drop`, on the same thread, when it succeeds.
+        Self(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok())
+    }
+}
+
+impl Drop for Com {
+    fn drop(&mut self) {
+        if self.0 {
+            // SAFETY: Balances the successful start above.
+            unsafe { CoUninitialize() };
+        }
+    }
+}
 
 struct Event(Owned<HANDLE>);
 // SAFETY: A kernel event, meant to be set and waited for from any thread. Only
@@ -108,6 +129,7 @@ impl Drop for Watch {
 }
 
 fn run(shared: &Shared, window: isize, message: u32) {
+    let _com = Com::start();
     let mut processes: Vec<Owned<HANDLE>> = Vec::new();
     let mut limit = INFINITE;
     loop {
@@ -229,6 +251,7 @@ mod tests {
     #[ignore = "Reads the real notification area: set MUELLE_TRAY_APP to an app in it"]
     fn native_an_app_with_only_its_icon_is_open() -> anyhow::Result<()> {
         let app = std::env::var("MUELLE_TRAY_APP")?;
+        let _com = Com::start();
         let started = std::time::Instant::now();
         let found = with_icon(&HashSet::from([app.clone(), "c:\\apps\\closed.exe".into()]));
         println!("looked in {:?}", started.elapsed());

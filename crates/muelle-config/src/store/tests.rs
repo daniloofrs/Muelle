@@ -46,6 +46,40 @@ fn settings_patch_keeps_dock_edits_made_since_opening() -> Result<(), ConfigErro
 }
 
 #[test]
+fn a_backup_restores_pins_but_not_what_is_of_this_computer() -> Result<(), ConfigError> {
+    let path = scratch("backup");
+    let here = Config {
+        pinned: vec!["old".into()],
+        recent: vec!["here".into()],
+        taskbar_pins: Some(vec!["old".into()]),
+        ..Config::default()
+    };
+    save(&path, &here)?;
+    let backup = Config {
+        pinned: vec!["new".into(), "muelle:group:1".into()],
+        groups: vec![DockGroup {
+            id: "muelle:group:1".into(),
+            apps: vec!["a".into(), "b".into()],
+        }],
+        recent: vec!["there".into()],
+        taskbar_pins: None,
+        icon_size: 60,
+        ..Config::default()
+    };
+    let Ok(serde_json::Value::Object(fields)) = serde_json::to_value(&backup) else {
+        unreachable!("settings are an object");
+    };
+    let saved = restore_backup(&path, fields)?;
+    assert_eq!((saved.pinned, saved.groups), (backup.pinned, backup.groups));
+    assert_eq!(
+        (saved.recent, saved.taskbar_pins),
+        (here.recent, here.taskbar_pins)
+    );
+    assert_eq!(saved.icon_size, 60);
+    Ok(())
+}
+
+#[test]
 fn accessory_monitoring_is_opt_in_and_its_preference_round_trips() -> Result<(), ConfigError> {
     let path = scratch("accessory-monitoring");
     assert!(!Config::default().accessory_battery);

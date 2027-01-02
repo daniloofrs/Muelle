@@ -468,10 +468,7 @@ impl MenuBar {
             light: look.light,
             glass: look.glass,
         });
-        let fills = look
-            .tint
-            .map_or(theme, |color| theme.tinted(color))
-            .fills(gfx)?;
+        let fills = theme.fills(gfx)?;
         for brush in &fills {
             let fill = c.CreateSpriteVisual()?;
             fill.SetSize(Vector2 {
@@ -1434,8 +1431,7 @@ impl MenuBar {
         };
         // An open popup the notch grows into: the row of figures goes in a
         // layer of its own, above the grown shape.
-        let merged = look.widgets.island_merged
-            && style == IslandStyle::Notch
+        let merged = style == IslandStyle::Notch
             && match look.panel {
                 Some(Island::Music) => music.is_some() && look.track.is_some(),
                 Some(Island::Usage) => usage.is_some(),

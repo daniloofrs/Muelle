@@ -86,6 +86,15 @@ pub enum MenuItem {
         /// Shown before the label in the drawn menu, as jump list entries.
         icon: Option<IconImage>,
     },
+    /// An action with a pin at its end while it is selected, which gives the
+    /// command `pin` instead. The native menu shows the action alone.
+    Pinnable {
+        command: u32,
+        label: String,
+        icon: Option<IconImage>,
+        pin: u32,
+        pinned: bool,
+    },
     /// The title of a section, such as a jump list's "Recent". Not selectable.
     Header(String),
     Separator,
@@ -101,6 +110,51 @@ impl MenuItem {
             icon: None,
         }
     }
+
+    /// What an item that can be chosen shows; `None` for the others.
+    fn row(&self) -> Option<ItemRow<'_>> {
+        Some(match self {
+            Self::Action {
+                command,
+                label,
+                checked,
+                enabled,
+                icon,
+            } => ItemRow {
+                command: *command,
+                label,
+                checked: *checked,
+                enabled: *enabled,
+                icon: icon.as_ref(),
+                pin: None,
+            },
+            Self::Pinnable {
+                command,
+                label,
+                icon,
+                pin,
+                pinned,
+            } => ItemRow {
+                command: *command,
+                label,
+                checked: false,
+                enabled: true,
+                icon: icon.as_ref(),
+                pin: Some((*pin, *pinned)),
+            },
+            Self::Header(_) | Self::Separator => return None,
+        })
+    }
+}
+
+struct ItemRow<'a> {
+    command: u32,
+    label: &'a str,
+    checked: bool,
+    enabled: bool,
+    icon: Option<&'a IconImage>,
+    /// The pin's command, and whether it unpins.
+    pin: Option<(u32, bool)>,
 }
 
 /// Shows the menu on the `placement` side of `anchor` and returns the
@@ -272,6 +326,10 @@ const SPRING_RADIUS: f32 = 10.0;
 const SPRING_MS: i64 = 260;
 pub(crate) const FOLD_MS: u32 = 150;
 const SMALL: f32 = 0.55;
+/// The pin at the end of a selected row.
+const PIN: char = '\u{E718}';
+const UNPIN: char = '\u{E77A}';
+const PIN_ROOM: f32 = 26.0;
 const CHECK_MARK: char = '\u{E73E}';
 
 /// Set by the window procedure when the menu loses the focus or the mouse.
@@ -280,6 +338,8 @@ static DISMISSED: AtomicBool = AtomicBool::new(false);
 struct Row {
     /// `None` for a separator.
     command: Option<u32>,
+    /// The command of the pin at its end, if it has one.
+    pin: Option<u32>,
     enabled: bool,
     mnemonic: Option<char>,
     top: f32,
@@ -350,7 +410,7 @@ impl Popup {
             });
             labels.push(match item {
                 MenuItem::Separator | MenuItem::Header(_) => None,
-                MenuItem::Action { label, .. } => {
+                MenuItem::Action { label, .. } | MenuItem::Pinnable { label, .. } => {
                     let (text, _) = strip_mnemonic(label);
                     let normal = gfx.text_brush_sized(&text, scale, FONT, false, ink)?;
                     let selected = gfx.text_brush_sized(&text, scale, FONT, false, Ink::Light)?;
@@ -362,15 +422,20 @@ impl Popup {
         // Room for icons only when some row has one.
         let has_icons = items
             .iter()
-            .any(|item| matches!(item, MenuItem::Action { icon: Some(_), .. }));
+            .filter_map(MenuItem::row)
+            .any(|row| row.icon.is_some());
         let text_left = px(if has_icons { ICON_TEXT_LEFT } else { TEXT_LEFT });
-        let width = (text_width + text_left + px(TEXT_RIGHT)).max(px(MIN_WIDTH));
+        let pins = items
+            .iter()
+            .any(|item| matches!(item, MenuItem::Pinnable { .. }));
+        let right = px(if pins { INSET + PIN_ROOM } else { TEXT_RIGHT });
+        let width = (text_width + text_left + right).max(px(MIN_WIDTH));
         let mut height = px(PAD_Y) * 2.0;
         for item in items {
             height += px(match item {
                 MenuItem::Separator => SEPARATOR,
                 MenuItem::Header(_) => HEADER,
-                MenuItem::Action { .. } => ROW,
+                MenuItem::Action { .. } | MenuItem::Pinnable { .. } => ROW,
             });
         }
 
@@ -423,15 +488,17 @@ impl Popup {
         let mut rows = Vec::with_capacity(items.len());
         let mut top = px(PAD_Y);
         for ((item, label), header) in items.iter().zip(labels).zip(headers) {
-            match (item, label) {
+            match (item, item.row(), label) {
                 (
-                    MenuItem::Action {
+                    _,
+                    Some(ItemRow {
                         command,
                         label,
                         checked,
                         enabled,
                         icon,
-                    },
+                        pin,
+                    }),
                     Some(brushes),
                 ) => {
                     let row_height = px(ROW);
@@ -446,7 +513,7 @@ impl Popup {
                             brush.width,
                             brush.height,
                         )?;
-                        group.SetOpacity(if *enabled { 1.0 } else { 0.35 })?;
+                        group.SetOpacity(if enabled { 1.0 } else { 0.35 })?;
                         layers.InsertAtTop(&group)?;
                         Ok(group.cast()?)
                     };
@@ -480,7 +547,7 @@ impl Popup {
                             )?;
                         }
                     }
-                    if *checked {
+                    if checked {
                         for (visual, mark_ink) in [(&normal, ink), (&selected, Ink::Light)] {
                             let mark =
                                 gfx.glyph_brush(&[(CHECK_MARK, 1.0)], scale * 0.75, mark_ink)?;
@@ -495,9 +562,23 @@ impl Popup {
                             )?;
                         }
                     }
+                    if let Some((_, pinned)) = pin {
+                        let glyph = if pinned { UNPIN } else { PIN };
+                        let mark = gfx.glyph_brush(&[(glyph, 1.0)], scale * 0.75, Ink::Light)?;
+                        let group: ContainerVisual = selected.cast()?;
+                        add_sprite(
+                            &group.Children()?,
+                            mark.brush.cast()?,
+                            width - px(INSET) - ((px(PIN_ROOM) + mark.width) / 2.0).round(),
+                            top + ((row_height - mark.height) / 2.0).round(),
+                            mark.width,
+                            mark.height,
+                        )?;
+                    }
                     rows.push(Row {
-                        command: Some(*command),
-                        enabled: *enabled,
+                        command: Some(command),
+                        pin: pin.map(|(command, _)| command),
+                        enabled,
                         mnemonic: strip_mnemonic(label).1,
                         top,
                         height: row_height,
@@ -506,7 +587,7 @@ impl Popup {
                     });
                     top += row_height;
                 }
-                (MenuItem::Header(_), _) => {
+                (MenuItem::Header(_), ..) => {
                     let row_height = px(HEADER);
                     if let Some(brush) = header {
                         let group = c.CreateContainerVisual()?;
@@ -524,6 +605,7 @@ impl Popup {
                     }
                     rows.push(Row {
                         command: None,
+                        pin: None,
                         enabled: false,
                         mnemonic: None,
                         top,
@@ -545,6 +627,7 @@ impl Popup {
                     )?;
                     rows.push(Row {
                         command: None,
+                        pin: None,
                         enabled: false,
                         mnemonic: None,
                         top,
@@ -772,7 +855,11 @@ impl Popup {
                     return Handled::Yes;
                 }
                 match self.row_at(x, y) {
-                    Some(index) => Handled::Close(self.rows[index].command),
+                    Some(index) => {
+                        let row = &self.rows[index];
+                        let on_pin = x >= self.width - ((INSET + PIN_ROOM) * self.scale).round();
+                        Handled::Close(row.pin.filter(|_| on_pin).or(row.command))
+                    }
                     None => Handled::Yes,
                 }
             }
@@ -1198,6 +1285,12 @@ fn show_native(
                         &HSTRING::from(label.as_str()),
                     )
                 }
+                MenuItem::Pinnable { command, label, .. } => AppendMenuW(
+                    menu,
+                    MF_STRING,
+                    *command as usize,
+                    &HSTRING::from(label.as_str()),
+                ),
             };
         }
 

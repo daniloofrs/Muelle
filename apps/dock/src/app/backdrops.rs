@@ -177,10 +177,14 @@ impl App {
             || self.drag.is_some()
             || !self.flights.is_empty()
             || self.moving_since.is_some()
+            || self
+                .last_backdrop_recovery
+                .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(1500))
         {
             self.refresh()?;
             return self.reset_backdrops();
         }
+        self.last_backdrop_recovery = Some(std::time::Instant::now());
         let (new_visual, new_target) = super::lifecycle::create_visual_surface(&self.gfx, true)?;
         // SAFETY: `self.visual` is a live window owned by this UI thread.
         let was_visible = unsafe { IsWindowVisible(self.visual).as_bool() };

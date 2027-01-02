@@ -1157,7 +1157,12 @@ impl MenuBar {
             usage.refresh(false);
         }
         let appearance = appearance::menu_bar();
-        let input = system::input_language();
+        // Off in Settings (#501): no indicator, and no polling for it either.
+        let input = self
+            .widgets
+            .input_language
+            .then(system::input_language)
+            .flatten();
         let (music_tint, tint, light) = self.resolve_tints(appearance, track.as_ref());
         let shown = self.visible && (!self.auto_hide || self.revealed);
         self.sync_input_timer(
@@ -1353,7 +1358,12 @@ impl MenuBar {
     /// Polls the foreground input layout/IME mode only on the primary visible
     /// bar when a language indicator is shown (2+ layouts or an IME).
     pub(super) fn sync_input_timer(&mut self, shown: bool, has_indicator: bool) {
-        let wanted = should_poll_input(shown, self.mirror.is_some(), has_indicator);
+        let wanted = should_poll_input(
+            shown,
+            self.mirror.is_some(),
+            has_indicator,
+            self.widgets.input_language,
+        );
         if wanted == self.input_timer_active {
             return;
         }
@@ -1374,7 +1384,11 @@ impl MenuBar {
         let Some(look) = &self.look else {
             return self.refresh(gfx);
         };
-        let input = system::input_language();
+        let input = self
+            .widgets
+            .input_language
+            .then(system::input_language)
+            .flatten();
         if input == look.input {
             return Ok(());
         }
@@ -1430,6 +1444,7 @@ impl MenuBar {
                 | Language::Ru
                 | Language::Tr
                 | Language::It
+                | Language::Id
         );
         let share = |label: &str, value: Option<u8>| {
             value.map_or_else(|| format!("{label} —"), |value| format!("{label} {value}%"))
@@ -1497,7 +1512,9 @@ impl MenuBar {
         } else {
             self.window_color.filter(|_| self.widgets.window_tint)
         };
-        let light = tint.map_or(appearance.light, muelle_shell::sample::is_light);
+        let light = tint.map_or(appearance.light, |[r, g, b]| {
+            u32::from(r) * 299 + u32::from(g) * 587 + u32::from(b) * 114 > 128_000
+        });
         (music_tint, tint, light)
     }
 
@@ -1856,8 +1873,8 @@ fn should_sample_monitor(
     system_monitor && !is_mirror && (primary_shown || any_mirror_shown)
 }
 
-fn should_poll_input(shown: bool, is_mirror: bool, has_indicator: bool) -> bool {
-    shown && !is_mirror && has_indicator
+fn should_poll_input(shown: bool, is_mirror: bool, has_indicator: bool, enabled: bool) -> bool {
+    shown && !is_mirror && has_indicator && enabled
 }
 
 #[cfg(test)]
@@ -1867,12 +1884,14 @@ mod input_timer_tests {
     #[test]
     fn polls_only_on_visible_primary_bar_when_language_indicator_is_shown() {
         // Multi-layout non-IME ("EN", "RU") and IME ("JA:あ") both have an indicator (issue #191).
-        assert!(should_poll_input(true, false, true));
+        assert!(should_poll_input(true, false, true, true));
         // Single non-IME layout has no indicator: zero idle wakeups.
-        assert!(!should_poll_input(true, false, false));
+        assert!(!should_poll_input(true, false, false, true));
         // Hidden / auto-hidden / fullscreen bar and secondary-display mirrors do not poll.
-        assert!(!should_poll_input(false, false, true));
-        assert!(!should_poll_input(true, true, true));
+        assert!(!should_poll_input(false, false, true, true));
+        assert!(!should_poll_input(true, true, true, true));
+        // Turned off in Settings (#501): no polling even with an indicator.
+        assert!(!should_poll_input(true, false, true, false));
     }
 
     #[test]

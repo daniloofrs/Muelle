@@ -1,4 +1,6 @@
 //! Bounded Windows image decoding for small UI previews, off the UI thread.
+mod live;
+
 use crate::icons::IconImage;
 use windows::Win32::{
     Graphics::Imaging::{
@@ -119,8 +121,51 @@ pub fn circular(image: IconImage) -> IconImage {
     }
 }
 
+/// Returns `true` when a third-party live wallpaper (such as Wallpaper Engine)
+/// is actively hosted behind the desktop on `window`'s monitor (#518).
+#[must_use]
+pub fn has_live_wallpaper(window: isize) -> bool {
+    use windows::Win32::{
+        Foundation::HWND,
+        Graphics::Gdi::{
+            GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+        },
+        UI::HiDpi::{
+            DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+            SetThreadDpiAwarenessContext,
+        },
+    };
+    struct DpiContext(DPI_AWARENESS_CONTEXT);
+    impl Drop for DpiContext {
+        fn drop(&mut self) {
+            if !self.0.0.is_null() {
+                // SAFETY: Restore the calling thread's previous DPI context.
+                unsafe {
+                    SetThreadDpiAwarenessContext(self.0);
+                }
+            }
+        }
+    }
+    // SAFETY: Read-only monitor and desktop-host queries.
+    unsafe {
+        let _dpi = DpiContext(SetThreadDpiAwarenessContext(
+            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+        ));
+        let monitor = MonitorFromWindow(HWND(window as *mut _), MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        GetMonitorInfoW(monitor, &mut info).as_bool() && live::has_host(info.rcMonitor)
+    }
+}
+
 /// Read the current monitor's wallpaper once on a blocking worker. Only the
 /// small decoded preview leaves this function; its local path is not exposed.
+///
+/// When a live wallpaper engine (such as Wallpaper Engine) is hosted under the
+/// desktop on that monitor, samples its live surface first and falls back to
+/// Windows' static wallpaper file otherwise (#518).
 #[must_use]
 pub fn wallpaper_preview(window: isize) -> Option<IconImage> {
     use windows::{
@@ -191,6 +236,9 @@ pub fn wallpaper_preview(window: isize) -> Option<IconImage> {
         };
         if !GetMonitorInfoW(monitor, &mut info).as_bool() {
             return None;
+        }
+        if let Some(image) = live::capture(info.rcMonitor) {
+            return Some(image);
         }
         let monitor_count = desktop.GetMonitorDevicePathCount().ok()?;
         let mut path = None;

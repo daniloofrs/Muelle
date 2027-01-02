@@ -18,6 +18,8 @@ mod mascot;
 mod app {
     // Like spike_mascot, this probe has no live Dock/interactive companion.
     pub(crate) fn companion_poke(_: crate::mascot::companion::Poke) {}
+    pub fn roamer_mail(_: crate::mascot::companion::Spot, _: f32) {}
+    pub fn roamer_menu(_: crate::mascot::companion::Spot, _: f32) {}
 }
 mod holiday {
     use crate::gfx::Gfx;

@@ -42,6 +42,7 @@ fn texts() -> [&'static str; 3] {
         Language::Fa => ["سفارشی‌سازی…", "ثابت در جای خود", "پنهان کردن"],
         Language::Fr => ["Personnaliser…", "Verrouiller la position", "Masquer"],
         Language::Hi => ["अनुकूलित करें…", "जगह पर स्थिर रखें", "छिपाएँ"],
+        Language::Id => ["Sesuaikan…", "Kunci posisi", "Sembunyikan"],
         Language::It => ["Personalizza…", "Blocca posizione", "Nascondi"],
         Language::Ko => ["사용자 지정…", "위치 고정", "숨기기"],
         Language::Pt => ["Personalizar…", "Fixar no lugar", "Ocultar"],
@@ -50,6 +51,7 @@ fn texts() -> [&'static str; 3] {
         Language::Zh => ["自定义…", "固定位置", "隐藏"],
         Language::ZhTw => ["自訂…", "固定位置", "隱藏"],
         Language::En | Language::Auto => ["Customize…", "Lock in place", "Hide"],
+        Language::Vi => ["Tùy chỉnh..", "Khóa vị trí", "Ẩn"],
     }
 }
 
@@ -133,10 +135,11 @@ impl App {
         match event {
             Event::Tick => {
                 self.sync_desktop_date();
-                if self
-                    .desktop_date
-                    .as_mut()
-                    .is_some_and(Widget::wallpaper_changed)
+                if needs_sample(&self.config.desktop_date)
+                    && self
+                        .desktop_date
+                        .as_mut()
+                        .is_some_and(Widget::wallpaper_changed)
                 {
                     self.sample_desktop_date();
                 }

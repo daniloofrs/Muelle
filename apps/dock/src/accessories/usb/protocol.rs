@@ -39,12 +39,19 @@ pub enum Model {
     Razer,
     /// Yichip / RongYuan 2.4 GHz 0xF7 feature-report dongles (VID 3151).
     Yichip,
+    /// AULA F75 HE 2.4 GHz SONiX dongle (0C45:FEFE, interface 3, FF60:0061).
+    /// Guarded by USB product string before any write because 0C45:FEFE is shared.
+    AulaSonix,
 }
 
 impl Model {
     fn interface(self) -> Option<u8> {
         match self {
-            Self::NovaDiscrete | Self::NovaPercent | Self::Nova5 | Self::ProX2 => Some(3),
+            Self::NovaDiscrete
+            | Self::NovaPercent
+            | Self::Nova5
+            | Self::ProX2
+            | Self::AulaSonix => Some(3),
             Self::Compx | Self::CompxSplit => Some(1),
             Self::BlackSharkV3 => Some(5),
             _ => None,
@@ -67,6 +74,22 @@ impl Profile {
     /// `HidD_GetFeature`) rather than interrupt Output/Input reports.
     pub fn uses_feature_report(self) -> bool {
         matches!(self.model, Model::Razer | Model::Yichip)
+    }
+
+    /// USB product string required on the metadata handle before opening for
+    /// data access, used when a vendor/product ID is shared by unrelated models.
+    pub fn required_product_name(self) -> Option<&'static str> {
+        match self.model {
+            Model::AulaSonix => Some("AULA F75 HE Dongle"),
+            _ => None,
+        }
+    }
+
+    pub fn accepts_product_name(self, actual: Option<&str>) -> bool {
+        match self.required_product_name() {
+            Some(expected) => actual.is_some_and(|name| name.trim().eq_ignore_ascii_case(expected)),
+            None => true,
+        }
     }
 
     /// Minimum HID collections required before a query can run.
@@ -135,6 +158,13 @@ impl Profile {
             Model::Razer => feature == RAZER_REPORT_LEN,
             Model::Yichip => {
                 page == self.page && usage == self.usage && feature == YICHIP_REPORT_LEN
+            }
+            Model::AulaSonix => {
+                page == self.page
+                    && usage == self.usage
+                    && input == AULA_SONIX_LEN
+                    && output == AULA_SONIX_LEN
+                    && feature == 0
             }
             Model::NovaDiscrete | Model::NovaPercent | Model::Nova5 => {
                 page == self.page
@@ -261,6 +291,16 @@ pub const PROFILES: &[Profile] = &[
         model: Model::Compx,
         slots: 1,
     },
+    // Compx 8K receiver, as the ATK Blazing Sky X1 V2 Ultimate comes with
+    // (issue #516). Same collection and reports as the M916 above.
+    Profile {
+        vendor: 0x373b,
+        product: 0x11d9,
+        page: 0xff02,
+        usage: 2,
+        model: Model::Compx,
+        slots: 1,
+    },
     // Dareu A950 2.4 GHz receiver (Compx OEM, issue #361). Interface 1:
     // commands via 17-byte feature report on FF02:0002, replies via 17-byte
     // input report 0x09 on FF01:0000.
@@ -301,6 +341,17 @@ pub const PROFILES: &[Profile] = &[
         page: 0xffff,
         usage: 2,
         model: Model::Yichip,
+        slots: 1,
+    },
+    // AULA F75 HE 2.4 GHz dongle (shared SONiX VID/PID 0C45:FEFE, interface 3,
+    // vendor collection FF60:0061, 33-byte report ID 0x00; gated by USB product
+    // string on the metadata handle before any I/O, issue #516).
+    Profile {
+        vendor: 0x0c45,
+        product: 0xfefe,
+        page: 0xff60,
+        usage: 0x0061,
+        model: Model::AulaSonix,
         slots: 1,
     },
 ];
@@ -888,6 +939,44 @@ pub fn yichip(wire: &mut impl FeatureWire, default_kind: Kind) -> Result<Option<
     bail!("Yichip receiver battery query timed out")
 }
 
+// AULA F75 HE 2.4 GHz SONiX dongle (0C45:FEFE, MI_03, FF60:0061, issue #516):
+// 33-byte reports with leading report ID 0x00.
+// Request: `00 AA 10 18` followed by zeros.
+// Reply:   `00 55 10 18 ...` with battery percentage at byte 26 (25 without
+// report ID) and charging flag at byte 27 (0 = not charging, 1 or 2 = charging).
+pub const AULA_SONIX_LEN: usize = 33;
+const AULA_SONIX_CMD: [u8; 4] = [0x00, 0xaa, 0x10, 0x18];
+const AULA_SONIX_REPLY_PREFIX: [u8; 4] = [0x00, 0x55, 0x10, 0x18];
+
+pub fn aula_sonix_request() -> [u8; AULA_SONIX_LEN] {
+    let mut packet = [0u8; AULA_SONIX_LEN];
+    packet[..AULA_SONIX_CMD.len()].copy_from_slice(&AULA_SONIX_CMD);
+    packet
+}
+
+pub fn aula_sonix_matches(reply: &[u8]) -> bool {
+    reply.len() == AULA_SONIX_LEN && reply.starts_with(&AULA_SONIX_REPLY_PREFIX)
+}
+
+pub fn aula_sonix(wire: &mut impl Wire) -> Result<Option<Reading>> {
+    let request = aula_sonix_request();
+    let reply = wire
+        .exchange(&request, aula_sonix_matches)
+        .context("AULA SONiX battery query")?;
+    ensure!(aula_sonix_matches(&reply), "invalid AULA SONiX response");
+    let percent = reply[26];
+    let charging = reply[27];
+    ensure!(
+        percent <= 100 && charging <= 2,
+        "invalid AULA SONiX battery level"
+    );
+    Ok(Some(Reading {
+        slot: 1,
+        kind: Kind::Keyboard,
+        percent: Some(percent),
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1297,6 +1386,10 @@ mod tests {
         assert!(!profile.accepts_collection(0xff03, 0, 8, 0, 0));
         assert!(!profile.accepts_collection(0xff02, 2, 17, 0, 0));
         assert_eq!(profile.output_report(17), 8);
+        // The 8K receiver of issue #516 speaks the same way.
+        let path = path.replace("vid_3554&pid_f5d5", "vid_373b&pid_11d9");
+        assert_eq!(profile_path(&path).map(|p| p.model), Some(Model::Compx));
+        assert!(profile_path(&path.replace("mi_01", "mi_00")).is_none());
     }
 
     #[test]
@@ -1559,6 +1652,84 @@ mod tests {
             sent: Vec::new(),
         };
         assert_eq!(yichip(&mut offline, Kind::Keyboard)?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn aula_f75_he_reads_battery_and_guards_shared_sonix_id() -> Result<()> {
+        let path =
+            r"\\?\hid#vid_0c45&pid_fefe&mi_03#7&1234&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}";
+        let profile =
+            profile_path(path).ok_or_else(|| anyhow::anyhow!("missing AULA F75 HE profile"))?;
+        assert_eq!(profile.model, Model::AulaSonix);
+        assert!(!profile.uses_feature_report());
+        assert!(profile_path(&path.replace("mi_03", "mi_04")).is_none());
+        assert!(profile_path(&path.replace("mi_03", "mi_02")).is_none());
+        assert!(profile.accepts_collection(0xff60, 0x0061, 33, 33, 0));
+        assert!(!profile.accepts_collection(0xff59, 0x0061, 65, 65, 0));
+        assert!(!profile.accepts_collection(0xff60, 0x0061, 33, 33, 33));
+        assert_eq!(profile.output_report(33), 0);
+
+        // Shared 0C45:FEFE dongles from other keyboards must be rejected before I/O.
+        assert!(profile.accepts_product_name(Some("AULA F75 HE Dongle")));
+        assert!(profile.accepts_product_name(Some("  aula f75 he dongle  ")));
+        assert!(!profile.accepts_product_name(Some("GANSS GS3075T")));
+        assert!(!profile.accepts_product_name(None));
+
+        struct AulaWire(Vec<u8>);
+        impl Wire for AulaWire {
+            fn exchange(
+                &mut self,
+                request: &[u8],
+                matches: impl Fn(&[u8]) -> bool,
+            ) -> Result<Vec<u8>> {
+                assert_eq!(request, aula_sonix_request());
+                ensure!(matches(&self.0), "fixture response mismatch");
+                Ok(self.0.clone())
+            }
+        }
+
+        // Exact live capture from issue #516: 100% (0x64), not charging (0x00).
+        let full = frame(
+            "00-55-10-18-00-00-00-00-00-00-00-00-12-A6-38-29-27-55-01-00-00-11-00-0F-00-02-64-00-00-00-00-00-00",
+        );
+        assert!(aula_sonix_matches(&full));
+        assert_eq!(
+            aula_sonix(&mut AulaWire(full.clone()))?,
+            Some(Reading {
+                slot: 1,
+                kind: Kind::Keyboard,
+                percent: Some(100),
+            })
+        );
+
+        // 82% while charging (charging byte = 0x01 or 0x02).
+        let mut charging = full.clone();
+        charging[26] = 82;
+        charging[27] = 1;
+        assert_eq!(
+            aula_sonix(&mut AulaWire(charging))?,
+            Some(Reading {
+                slot: 1,
+                kind: Kind::Keyboard,
+                percent: Some(82),
+            })
+        );
+
+        // Out-of-range percentage or charging flag fails cleanly.
+        let mut bad_pct = full.clone();
+        bad_pct[26] = 101;
+        assert!(aula_sonix(&mut AulaWire(bad_pct)).is_err());
+
+        let mut bad_charge = full;
+        bad_charge[27] = 3;
+        assert!(aula_sonix(&mut AulaWire(bad_charge)).is_err());
+
+        // Wrong header (e.g. Query 1 reply `00 20 01 ...`) is ignored.
+        let query1 = frame(
+            "00-20-01-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00",
+        );
+        assert!(!aula_sonix_matches(&query1));
         Ok(())
     }
 }

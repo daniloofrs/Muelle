@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use muelle_shell::jumplist::{self, Group};
+use muelle_shell::jumplist::{self, Group, Target};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 
 /// The pointer rests this long on an icon before its list is read ahead, so
@@ -98,6 +98,29 @@ impl JumpLists {
     /// The pointer left the icons before resting on one.
     pub fn forget_wanted(&self) {
         self.0.state().wanted = None;
+    }
+
+    /// Pins or unpins a file of the list of `id`, which is then read again.
+    /// Away from the UI thread, as reading.
+    pub fn set_pinned(&self, id: String, windows: Vec<isize>, target: Target, pinned: bool) {
+        let shared = Arc::clone(&self.0);
+        let started = thread::Builder::new()
+            .name("muelle-jump-pin".into())
+            .spawn(move || {
+                // SAFETY: The thread owns its COM apartment, balanced below.
+                let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+                if let Err(error) = jumplist::set_pinned(&id, &windows, &target, pinned) {
+                    muelle_shell::log::line(&format!("fijar en la lista de `{id}`: {error}"));
+                }
+                shared.state().lists.remove(&id);
+                if com.is_ok() {
+                    // SAFETY: Balances successful initialization on this thread.
+                    unsafe { CoUninitialize() };
+                }
+            });
+        if let Err(error) = started {
+            muelle_shell::log::line(&format!("fijar en una lista: {error}"));
+        }
     }
 
     /// The list of dock item `id` for its menu, waiting only briefly.

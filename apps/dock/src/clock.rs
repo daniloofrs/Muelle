@@ -25,11 +25,15 @@ pub struct Face {
 
 impl Face {
     pub fn now(compact: bool) -> Self {
-        let lines = system::clock_lines(if compact {
-            w!("d MMM")
+        let lines = if matches!(crate::strings::language(), muelle_config::Language::Vi) {
+            system::clock_lines_vi()
         } else {
-            w!("ddd, d MMM")
-        });
+            system::clock_lines(if compact {
+                w!("d MMM")
+            } else {
+                w!("ddd, d MMM")
+            })
+        };
         Self {
             time: lines.time,
             marker: lines.marker,

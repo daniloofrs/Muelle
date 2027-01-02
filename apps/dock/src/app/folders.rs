@@ -31,6 +31,24 @@ pub(super) fn normalize_folder_path(path: &str) -> Option<String> {
     }
 }
 
+/// Puts the folder `path` right before `before`, or last. Returns whether the
+/// order changed.
+pub(super) fn move_folder(
+    folders: &mut Vec<PinnedFolder>,
+    path: &str,
+    before: Option<&str>,
+) -> bool {
+    let Some(from) = folders.iter().position(|folder| folder.path == path) else {
+        return false;
+    };
+    let folder = folders.remove(from);
+    let to = before
+        .and_then(|before| folders.iter().position(|folder| folder.path == before))
+        .unwrap_or(folders.len());
+    folders.insert(to, folder);
+    from != to
+}
+
 impl App {
     pub(super) fn pinned_folder(&self, path: &str) -> Option<&PinnedFolder> {
         self.config
@@ -231,5 +249,34 @@ impl App {
             save_pinned_folders(&self.config);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dragged_folder_keeps_its_view_and_the_others_their_order() {
+        let folder = |path: &str, view| PinnedFolder {
+            path: path.to_owned(),
+            view,
+            sort: FolderSort::Name,
+        };
+        let mut folders = vec![
+            folder("a", FolderView::Fan),
+            folder("b", FolderView::Grid),
+            folder("c", FolderView::Grid),
+        ];
+        let order = |folders: &[PinnedFolder]| -> String {
+            folders.iter().map(|folder| folder.path.as_str()).collect()
+        };
+        assert!(move_folder(&mut folders, "a", Some("c")));
+        assert_eq!(order(&folders), "bac");
+        assert!(!move_folder(&mut folders, "a", Some("c")));
+        assert!(move_folder(&mut folders, "a", None));
+        assert_eq!(order(&folders), "bca");
+        assert_eq!(folders[2].view, FolderView::Fan);
+        assert!(!move_folder(&mut folders, "gone", Some("b")));
     }
 }

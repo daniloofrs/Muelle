@@ -9,8 +9,8 @@ use windows::Win32::{
     Foundation::{HWND, RECT},
     Graphics::Gdi::{CreateRectRgn, DeleteObject, GetWindowRgnBox, HGDIOBJ, SetWindowRgn},
     UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, GetWindowLongW, IsWindow, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOZORDER,
-        SetWindowPos, WS_EX_LAYOUTRTL,
+        GWL_EXSTYLE, GetWindowLongW, GetWindowRect, IsWindow, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE,
+        SWP_NOSIZE, SWP_NOZORDER, SetWindowPos, WS_EX_LAYOUTRTL,
     },
 };
 
@@ -103,7 +103,36 @@ fn scaled(cut: RECT, size: (i32, i32), ratio: f32) -> RECT {
 /// The notification center and its place before Muelle moved it. Windows does
 /// not put it back by itself: it would open there from then on, also with
 /// Win+N, at a size made for that display.
-static HOME: Mutex<Option<(isize, RECT)>> = Mutex::new(None);
+static HOME: Mutex<Option<Away>> = Mutex::new(None);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Away {
+    id: isize,
+    home: RECT,
+    /// Muelle gave it another size too. If not, its size is Windows' business:
+    /// `home` may be from before it opened in full, and going back to that
+    /// cut its foot off the next time (#422).
+    resized: bool,
+}
+
+impl Away {
+    /// Muelle moves the panel again, now `rect`, and resizes it or not.
+    fn moved_again(&mut self, rect: RECT, resizing: bool) {
+        if resizing && !self.resized {
+            self.home = standing_at(self.home, (rect.right - rect.left, rect.bottom - rect.top));
+            self.resized = true;
+        }
+    }
+}
+
+/// A panel `size` large with its foot and its outer edge where `home` has them.
+fn standing_at(home: RECT, size: (i32, i32)) -> RECT {
+    RECT {
+        left: home.right - size.0,
+        top: home.bottom - size.1,
+        ..home
+    }
+}
 
 fn window_is_rtl(window: HWND) -> bool {
     // SAFETY: Read-only style query on a window handle.
@@ -153,7 +182,7 @@ pub(super) fn sanitize_home(rect: RECT, primary: RECT, primary_work: RECT, rtl: 
     }
 }
 
-pub(super) fn leaving_home(window: HWND, rect: RECT) {
+pub(super) fn leaving_home(window: HWND, rect: RECT, resizing: bool) {
     let id = window.0 as isize;
     let safe_rect = crate::system::primary_monitor().map_or(rect, |primary| {
         let work = RECT {
@@ -164,10 +193,17 @@ pub(super) fn leaving_home(window: HWND, rect: RECT) {
         };
         sanitize_home(rect, primary.screen, work, window_is_rtl(window))
     });
-    if let Ok(mut home) = HOME.lock()
-        && home.is_none_or(|(known, _)| known != id)
-    {
-        *home = Some((id, safe_rect));
+    if let Ok(mut away) = HOME.lock() {
+        match away.as_mut().filter(|away| away.id == id) {
+            Some(away) => away.moved_again(rect, resizing),
+            None => {
+                *away = Some(Away {
+                    id,
+                    home: safe_rect,
+                    resized: resizing,
+                });
+            }
+        }
     }
 }
 
@@ -175,22 +211,34 @@ pub(super) fn leaving_home(window: HWND, rect: RECT) {
 pub(super) fn hidden(window: HWND) {
     if HOME
         .try_lock()
-        .is_ok_and(|home| home.is_some_and(|(id, _)| id == window.0 as isize))
+        .is_ok_and(|away| away.is_some_and(|away| away.id == window.0 as isize))
     {
         restore();
     }
 }
 
 pub(super) fn restore() {
-    let Some((id, recorded)) = HOME.lock().ok().and_then(|mut home| home.take()) else {
+    let Some(away) = HOME.lock().ok().and_then(|mut away| away.take()) else {
         return;
     };
-    let window = HWND(id as *mut _);
+    let window = HWND(away.id as *mut _);
     let _dpi = super::PhysicalCoordinates::new();
     // SAFETY: Moves another process's window without waiting for it.
     let moved = unsafe {
         if !IsWindow(Some(window)).as_bool() {
             return;
+        }
+        let mut now = RECT::default();
+        let _ = GetWindowRect(window, &mut now);
+        let size = (now.right - now.left, now.bottom - now.top);
+        let recorded = if away.resized || size.0 <= 1 || size.1 <= 1 {
+            away.home
+        } else {
+            standing_at(away.home, size)
+        };
+        let mut flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
+        if !away.resized {
+            flags |= SWP_NOSIZE;
         }
         let home = crate::system::primary_monitor().map_or(recorded, |primary| {
             let work = RECT {
@@ -208,7 +256,7 @@ pub(super) fn restore() {
             home.top,
             home.right - home.left,
             home.bottom - home.top,
-            SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+            flags,
         )
     };
     if let Err(error) = moved {
@@ -240,6 +288,78 @@ mod tests {
             empty_above(rect(0, 0, 384, 1032), (576, 1500), Some(1.5)),
             0
         );
+    }
+
+    #[test]
+    fn a_panel_recorded_while_opening_keeps_the_size_it_reached() {
+        let rect = |left, top, right, bottom| RECT {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        // Caught 90 px short of its height; it goes home as tall as it is now.
+        let home = rect(1560, 90, 1920, 1032);
+        assert_eq!(standing_at(home, (360, 1032)), rect(1560, 0, 1920, 1032));
+        let mut away = Away {
+            id: 1,
+            home,
+            resized: false,
+        };
+        away.moved_again(rect(1200, 30, 1560, 1062), false);
+        assert_eq!((away.home, away.resized), (home, false));
+        // Taken to a display of another scale: its full size is what returns,
+        // not the one Muelle gives it there.
+        away.moved_again(rect(1200, 30, 1560, 1062), true);
+        away.moved_again(rect(2000, 30, 2540, 1500), true);
+        assert_eq!(away.home, rect(1560, 0, 1920, 1032));
+    }
+
+    #[test]
+    #[ignore = "Own hidden window only; never opens or moves an actual shell panel"]
+    fn going_home_never_shrinks_a_panel_muelle_did_not_resize() -> windows::core::Result<()> {
+        use windows::{
+            Win32::UI::WindowsAndMessaging::{
+                CreateWindowExW, DestroyWindow, SWP_NOMOVE, WINDOW_EX_STYLE, WS_POPUP,
+            },
+            core::w,
+        };
+        let _dpi = super::super::PhysicalCoordinates::new();
+        let Some(primary) = crate::system::primary_monitor() else {
+            return Ok(());
+        };
+        let (right, bottom) = (primary.screen.right, primary.screen.bottom);
+        // SAFETY: Creates, sizes, reads and destroys our own hidden window.
+        unsafe {
+            let window = CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                w!("STATIC"),
+                w!("Muelle isolated panel"),
+                WS_POPUP,
+                right - 300,
+                bottom - 200,
+                300,
+                200,
+                None,
+                None,
+                None,
+                None,
+            )?;
+            let mut rect = RECT::default();
+            let outcome = (|| {
+                GetWindowRect(window, &mut rect)?;
+                leaving_home(window, rect, false);
+                // Windows finishes opening it.
+                SetWindowPos(window, None, 0, 0, 300, 400, SWP_NOMOVE | SWP_NOACTIVATE)?;
+                restore();
+                GetWindowRect(window, &mut rect)
+            })();
+            let _ = DestroyWindow(window);
+            outcome?;
+            assert_eq!((rect.right, rect.bottom), (right, bottom));
+            assert_eq!(rect.bottom - rect.top, 400);
+        }
+        Ok(())
     }
 
     #[test]

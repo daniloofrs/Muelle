@@ -396,6 +396,7 @@ pub fn run() -> Result<()> {
             started: false,
             stage: None,
             backdrop_startup: super::backdrops::StartupRecovery::default(),
+            last_backdrop_recovery: None,
             recent_dedup: super::recent_dedup::RecentDedup::default(),
             hovering: false,
             hovered: None,
@@ -412,6 +413,7 @@ pub fn run() -> Result<()> {
             win_key: None,
             mascot: None,
             companion: super::companion::State::default(),
+            video: None,
             weather: super::weather::State::default(),
             clock: super::clock::State::default(),
             dock_media: super::dock_media::State::default(),
@@ -552,7 +554,7 @@ pub fn run() -> Result<()> {
         );
         SHOW_HOOK.store(show_hook.0 as isize, Ordering::Relaxed);
         LAST_FRONT.store(tracker::foreground_window(), Ordering::Relaxed);
-        let target: IDropTarget = DropTarget.into();
+        let target: IDropTarget = DropTarget::new(input).into();
         let phase = Instant::now();
         RegisterDragDrop(input, &target).context("inicio: registrar arrastrar/soltar")?;
         log_slow_startup("RegisterDragDrop", phase);
@@ -563,6 +565,7 @@ pub fn run() -> Result<()> {
         let phase = Instant::now();
         crate::search_worker::launch(app.config.search.enabled);
         log_slow_startup("search_worker::launch", phase);
+        app.schedule_video();
         app.sync_break_timer();
         let phase = Instant::now();
         app.sync_taskband();
@@ -627,6 +630,9 @@ pub fn run() -> Result<()> {
             app.taskbar_worker.take()
         })
     });
+    // With its own window and visuals: left to the end of the thread, it would
+    // outlive the compositor and hang the exit.
+    crate::mascot::roamer::stop();
     APP.set(None);
     // The shelf empties when the dock quits.
     crate::shelf::clear();

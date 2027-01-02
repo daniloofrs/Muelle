@@ -4,8 +4,8 @@ use windows::Win32::{
 };
 
 use super::fullscreen::{
-    fills_screen, fullscreen_owner_chain, intersects, is_lock_app, is_shell_overlay_host,
-    rect_matches_screen, rects_overlap_substantially,
+    content_fills, fills_screen, fullscreen_owner_chain, intersects, is_lock_app,
+    is_shell_overlay_host, rect_matches_screen, rects_overlap_substantially, window_is_on,
 };
 use super::*;
 
@@ -120,11 +120,14 @@ fn fullscreen_geometry_should_follow_content_instead_of_maximized_style()
     use windows::{
         Win32::{
             Foundation::LRESULT,
+            Graphics::Gdi::{
+                GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+            },
             System::LibraryLoader::GetModuleHandleW,
             UI::WindowsAndMessaging::{
-                CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, SW_SHOWNOACTIVATE,
-                SWP_FRAMECHANGED, SetWindowLongW, ShowWindow, UnregisterClassW, WM_NCCALCSIZE,
-                WNDCLASSW, WS_OVERLAPPEDWINDOW, WS_POPUP,
+                CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, SW_HIDE,
+                SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SetWindowLongW, ShowWindow, UnregisterClassW,
+                WM_NCCALCSIZE, WNDCLASSW, WS_OVERLAPPEDWINDOW, WS_POPUP,
             },
         },
         core::w,
@@ -330,6 +333,23 @@ fn fullscreen_geometry_should_follow_content_instead_of_maximized_style()
                 !fullscreen_owner_chain(controls.0, screen),
                 "leaving fullscreen must clear the owned controls too"
             );
+            // In front, this one would bring the bar back on its display only.
+            let mut display = MONITORINFO {
+                cbSize: size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            let nearest = MonitorFromWindow(owner.0, MONITOR_DEFAULTTONEAREST);
+            assert!(GetMonitorInfoW(nearest, &mut display).as_bool());
+            let display = display.rcMonitor;
+            assert!(window_is_on(owner.0, display));
+            let beside = RECT {
+                left: display.right,
+                right: display.right * 2 - display.left,
+                ..display
+            };
+            assert!(!window_is_on(owner.0, beside));
+            let _ = ShowWindow(owner.0, SW_HIDE);
+            assert!(!window_is_on(owner.0, display));
             Ok(())
         };
         let result = run();
@@ -757,4 +777,122 @@ fn helper_paths_require_the_expected_install_layout() {
         ))
     );
     assert!(squirrel_registration(Path::new(r"D:\Discord\app-dev\Discord.exe")).is_none());
+}
+
+/// Windows keeps "restore to maximized" set on a window that was minimized
+/// maximized, restored, and then made smaller. It only means something while
+/// the window is minimized (issue #464). The window is fully transparent.
+#[test]
+fn a_window_made_smaller_flies_from_where_it_is() -> windows::core::Result<()> {
+    use windows::{
+        Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, SW_HIDE, SW_RESTORE, SetWindowPlacement, ShowWindow,
+            WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_MINIMIZE, WS_OVERLAPPEDWINDOW,
+        },
+        core::w,
+    };
+    // SAFETY: Calls on a window this test creates and destroys. A layered
+    // window shows nothing until it is given its opacity.
+    unsafe {
+        let window = CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+            w!("STATIC"),
+            w!("Genie fixture"),
+            WS_OVERLAPPEDWINDOW | WS_MINIMIZE,
+            120,
+            90,
+            600,
+            400,
+            None,
+            None,
+            None,
+            None,
+        )?;
+        let mut placement = WINDOWPLACEMENT {
+            length: size_of::<WINDOWPLACEMENT>() as u32,
+            ..Default::default()
+        };
+        GetWindowPlacement(window, &mut placement)?;
+        placement.flags = WPF_RESTORETOMAXIMIZED;
+        placement.showCmd = SW_HIDE.0 as u32;
+        SetWindowPlacement(window, &placement)?;
+        let _ = ShowWindow(window, SW_RESTORE);
+        let maximized = IsZoomed(window).as_bool();
+        let from_maximized = rect_before_minimize(window.0 as isize, None);
+        let _ = ShowWindow(window, SW_RESTORE);
+        GetWindowPlacement(window, &mut placement)?;
+        let marked = placement.flags.0 & WPF_RESTORETOMAXIMIZED.0 != 0;
+        let now = screen_rect(window.0 as isize);
+        // What the Dock noted when it last looked is older than where it is.
+        let old = RECT {
+            left: 0,
+            top: 0,
+            right: 300,
+            bottom: 300,
+        };
+        let flown = rect_before_minimize(window.0 as isize, Some(old));
+        DestroyWindow(window)?;
+        assert!(maximized, "Windows did not restore it maximized");
+        assert!(marked, "Windows did not keep the mark");
+        let Some((rect, false)) = now else {
+            panic!("neither minimized nor maximized: {now:?}");
+        };
+        assert_eq!(flown, Some((rect, rect)));
+        assert!(from_maximized.is_some_and(|(whole, work)| whole != work && work != rect));
+    }
+    Ok(())
+}
+
+#[test]
+fn packaged_window_uses_its_own_registered_app_identity() {
+    let claude = "shell:AppsFolder\\Claude_pzs8sxrjxfjjc!Claude";
+    let artifact = "Anthropic.Claude.ArtifactApp.demo-123";
+
+    assert_eq!(
+        packaged_window_identity(claude.to_owned(), Some(artifact.to_owned()), |aumid| {
+            aumid == artifact
+        }),
+        format!("{APPS_FOLDER}{artifact}")
+    );
+    // Unregistered window AUMIDs stay grouped under the package.
+    assert_eq!(
+        packaged_window_identity(claude.to_owned(), Some(artifact.to_owned()), |_| false),
+        claude
+    );
+    // Same AUMID as the package (regardless of case) stays on the package
+    // without asking the shell.
+    assert_eq!(
+        packaged_window_identity(
+            claude.to_owned(),
+            Some("claude_pzs8sxrjxfjjc!claude".to_owned()),
+            |_| panic!("must not query shell for package's own AUMID")
+        ),
+        claude
+    );
+    // No window AUMID keeps the package identity.
+    assert_eq!(
+        packaged_window_identity(claude.to_owned(), None, |_| {
+            panic!("must not query shell without a window AUMID")
+        }),
+        claude
+    );
+}
+
+#[test]
+fn a_borderless_game_one_border_off_the_display_fills_it() {
+    let rect = |left, top, right, bottom| RECT {
+        left,
+        top,
+        right,
+        bottom,
+    };
+    for x in [0, -2560] {
+        let screen = rect(x, 0, x + 2560, 1440);
+        // As measured on Dota 2.
+        assert!(content_fills(rect(x - 8, -8, x + 2552, 1432), screen));
+        // Under a title bar, smaller, or on its way to another display.
+        assert!(!content_fills(rect(x, 31, x + 2560, 1440), screen));
+        assert!(!content_fills(rect(x - 8, -8, x + 2540, 1432), screen));
+        assert!(!content_fills(rect(x - 300, -8, x + 2260, 1432), screen));
+    }
 }

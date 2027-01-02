@@ -3,7 +3,7 @@ use std::{
     mem::size_of,
     sync::{
         OnceLock,
-        atomic::{AtomicU8, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -30,7 +30,10 @@ use windows::{
         },
         UI::{
             HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
-            Shell::{FOLDERID_Downloads, KF_FLAG_DEFAULT, SHGetKnownFolderPath},
+            Shell::{
+                FOLDERID_Downloads, FOLDERID_Screenshots, KF_FLAG_CREATE, KF_FLAG_DEFAULT,
+                KNOWN_FOLDER_FLAG, SHGetKnownFolderPath,
+            },
             WindowsAndMessaging::{
                 GetShellWindow, GetSystemMetrics, SM_SHUTTINGDOWN, SPI_GETCLIENTAREAANIMATION,
                 SystemParametersInfoW,
@@ -796,9 +799,20 @@ fn monitor_info(handle: HMONITOR) -> Option<Monitor> {
 /// Path to the user's Downloads folder, which may be on another drive.
 #[must_use]
 pub fn downloads_folder() -> Option<String> {
+    known_folder(&FOLDERID_Downloads, KF_FLAG_DEFAULT)
+}
+
+/// Path to the folder Windows saves screenshots in (`Pictures\Screenshots`,
+/// or wherever it was moved), created if no capture made it yet.
+#[must_use]
+pub fn screenshots_folder() -> Option<String> {
+    known_folder(&FOLDERID_Screenshots, KF_FLAG_CREATE)
+}
+
+fn known_folder(id: &windows::core::GUID, flags: KNOWN_FOLDER_FLAG) -> Option<String> {
     // SAFETY: The returned string is copied and freed with the allocator that created it.
     unsafe {
-        let raw = SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DEFAULT, None).ok()?;
+        let raw = SHGetKnownFolderPath(id, flags, None).ok()?;
         let path = raw.to_string().ok();
         CoTaskMemFree(Some(raw.as_ptr().cast()));
         path
@@ -822,7 +836,9 @@ pub enum UiLanguage {
     Korean,
     Persian,
     Turkish,
+    Vietnamese,
     Italian,
+    Indonesian,
 }
 
 /// The Windows display language, or English when Muelle has no text in it.
@@ -853,7 +869,9 @@ fn ui_language_from_id(language: u16) -> UiLanguage {
         0x12 => UiLanguage::Korean,
         0x29 => UiLanguage::Persian,
         0x1F => UiLanguage::Turkish,
+        0x2A => UiLanguage::Vietnamese,
         0x10 => UiLanguage::Italian,
+        0x21 => UiLanguage::Indonesian,
         _ => UiLanguage::English,
     }
 }
@@ -928,11 +946,29 @@ pub fn battery() -> Option<Battery> {
         })
 }
 
-/// Current date and time in the regional format of the user, e.g. "vie 13 nov  19:42".
+/// Current date and time in the regional format of the user, e.g. "vie 13 mar 19:42".
 #[must_use]
 pub fn clock_text() -> String {
     let (date, time) = now_text(w!("ddd d MMM"));
     format!("{date}  {time}")
+}
+
+/// Current date and time in Vietnamese format, e.g. "Chủ nhật, 27/12/2026  00:01 AM".
+#[must_use]
+pub fn clock_text_vi() -> String {
+    let (weekday_en, _) = now_text_locale(w!("en-US"), w!("ddd"));
+    let weekday_vi = match weekday_en.trim() {
+        "Sun" => "Chủ nhật",
+        "Mon" => "Thứ 2",
+        "Tue" => "Thứ 3",
+        "Wed" => "Thứ 4",
+        "Thu" => "Thứ 5",
+        "Fri" => "Thứ 6",
+        "Sat" => "Thứ 7",
+        other => other,
+    };
+    let (date, time) = now_text_locale(w!("vi-VN"), w!("dd/MM/yyyy"));
+    format!("{weekday_vi}, {date}  {time}")
 }
 
 /// What the Dock's clock shows, in the user's regional format.
@@ -981,6 +1017,49 @@ pub fn clock_lines(picture: windows::core::PCWSTR) -> ClockLines {
     }
 }
 
+/// The time and the date in Vietnamese format for the Dock's clock.
+#[must_use]
+pub fn clock_lines_vi() -> ClockLines {
+    use windows::Win32::Globalization::{GetTimeFormatEx, TIME_NOSECONDS, TIME_NOTIMEMARKER};
+    let (weekday_en, _) = now_text_locale(w!("en-US"), w!("ddd"));
+    let weekday_vi = match weekday_en.trim() {
+        "Sun" => "CN",
+        "Mon" => "Thứ 2",
+        "Tue" => "Thứ 3",
+        "Wed" => "Thứ 4",
+        "Thu" => "Thứ 5",
+        "Fri" => "Thứ 6",
+        "Sat" => "Thứ 7",
+        other => other,
+    };
+    let (date, full) = now_text_locale(w!("vi-VN"), w!("dd/MM"));
+    let mut bare = [0u16; 32];
+    // SAFETY: The buffer lives for the call, which returns the length written
+    // including the terminator (0 on failure).
+    let len = unsafe {
+        GetTimeFormatEx(
+            None,
+            TIME_NOSECONDS | TIME_NOTIMEMARKER,
+            None,
+            None,
+            Some(&mut bare),
+        )
+    };
+    let time = String::from_utf16_lossy(&bare[..(len - 1).max(0) as usize])
+        .trim()
+        .to_owned();
+    let marker = if time.is_empty() {
+        String::new()
+    } else {
+        full.replacen(&time, "", 1).trim().to_owned()
+    };
+    ClockLines {
+        time: if time.is_empty() { full } else { time },
+        marker,
+        date: format!("{weekday_vi}, {date}"),
+    }
+}
+
 /// The full date, as in "martes, 8 de diciembre de 2026".
 #[must_use]
 pub fn long_date() -> String {
@@ -988,7 +1067,16 @@ pub fn long_date() -> String {
     let mut date = [0u16; 96];
     // SAFETY: The buffer lives for the call, which returns the length written
     // including the terminator (0 on failure).
-    let len = unsafe { GetDateFormatEx(None, DATE_LONGDATE, None, None, Some(&mut date), None) };
+    let len = unsafe {
+        GetDateFormatEx(
+            date_locale_name(),
+            DATE_LONGDATE,
+            None,
+            None,
+            Some(&mut date),
+            None,
+        )
+    };
     String::from_utf16_lossy(&date[..(len - 1).max(0) as usize])
 }
 
@@ -1007,6 +1095,34 @@ pub fn clock_time(seconds: bool) -> String {
     // including the terminator (0 on failure).
     let len = unsafe { GetTimeFormatEx(None, flags, None, None, Some(&mut time)) };
     String::from_utf16_lossy(&time[..(len - 1).max(0) as usize])
+}
+
+/// Whether dates are written in Indonesian, whatever Windows' regional format
+/// is: Muelle's language asks for it (#497).
+static INDONESIAN_DATES: AtomicBool = AtomicBool::new(false);
+
+pub fn set_indonesian_dates(indonesian: bool) {
+    INDONESIAN_DATES.store(indonesian, Ordering::Relaxed);
+}
+
+/// The locale dates are written in, null for the user's regional format.
+fn date_locale_name() -> windows::core::PCWSTR {
+    if INDONESIAN_DATES.load(Ordering::Relaxed) {
+        w!("id-ID")
+    } else {
+        windows::core::PCWSTR::null()
+    }
+}
+
+/// The locale name dates are written in: Indonesian when Muelle is, otherwise
+/// the user's regional format.
+#[must_use]
+pub fn date_locale() -> Option<String> {
+    if INDONESIAN_DATES.load(Ordering::Relaxed) {
+        Some("id-ID".to_owned())
+    } else {
+        user_locale()
+    }
 }
 
 /// The user's Windows regional format locale name (e.g. "zh-CN", "en-US", "es-ES").
@@ -1034,7 +1150,35 @@ fn now_text(picture: windows::core::PCWSTR) -> (String, String) {
     let (date_len, time_len) = unsafe {
         (
             GetDateFormatEx(
+                date_locale_name(),
+                Default::default(),
                 None,
+                picture,
+                Some(&mut date),
+                None,
+            ),
+            GetTimeFormatEx(None, TIME_NOSECONDS, None, None, Some(&mut time)),
+        )
+    };
+    let text =
+        |buffer: &[u16], len: i32| String::from_utf16_lossy(&buffer[..(len - 1).max(0) as usize]);
+    (text(&date, date_len), text(&time, time_len))
+}
+
+/// The date in a specific locale and picture, and the time without seconds, now.
+fn now_text_locale(
+    locale: windows::core::PCWSTR,
+    picture: windows::core::PCWSTR,
+) -> (String, String) {
+    use windows::Win32::Globalization::{GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS};
+    let mut date = [0u16; 64];
+    let mut time = [0u16; 32];
+    // SAFETY: The buffers live for the calls, which return the length written
+    // including the terminator (0 on failure).
+    let (date_len, time_len) = unsafe {
+        (
+            GetDateFormatEx(
+                locale,
                 Default::default(),
                 None,
                 picture,
@@ -1075,8 +1219,10 @@ mod language_tests {
             (0x0412, UiLanguage::Korean),
             (0x0429, UiLanguage::Persian),
             (0x041F, UiLanguage::Turkish),
+            (0x042A, UiLanguage::Vietnamese),
             (0x0410, UiLanguage::Italian),
             (0x0810, UiLanguage::Italian),
+            (0x0421, UiLanguage::Indonesian),
             (0x0407, UiLanguage::German),
             (0x0807, UiLanguage::German),
             (0x0C07, UiLanguage::German),

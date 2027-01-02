@@ -60,12 +60,14 @@ mod scene;
 mod screen_corners;
 mod search_worker;
 mod shelf;
+mod shelf_watch;
 mod shell_work;
 mod strings;
 mod thumbnails;
 use muelle_shell::tiles;
 mod tray;
 mod usage;
+mod video_wallpaper;
 mod volume_osd;
 mod weather;
 
@@ -162,6 +164,7 @@ fn main() -> Result<()> {
         [accessories::FLAG, visibility] => accessories::worker_main(Some(visibility)),
         [accessories::USB_FLAG] => accessories::usb_worker_main(),
         [shell_work::FLAG] => shell_work::worker_main(),
+        [video_wallpaper::FLAG, video] => video_wallpaper::worker_main(video),
         [muelle_search::FLAG, dock] => {
             Ok(muelle_search::run(dock.parse().context("pid no válido")?)?)
         }

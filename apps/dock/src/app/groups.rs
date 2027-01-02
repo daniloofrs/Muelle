@@ -9,14 +9,14 @@ use windows::Win32::{
 
 use crate::{
     assets::fallback_name,
-    group_view::{DragGhost, GroupItem, GroupView, Placement, Released},
+    group_view::{Drag, DragGhost, GroupItem, GroupView, Placement, Released},
     menu,
     scene::Theme,
 };
 
 use super::{
     App, DRAG_POLL_MS, DRAG_TIMER, Dragging, HIDE_DELAY_MS, HIDE_TIMER, MenuRequest, MenuTarget,
-    Outside, Role,
+    Outside, Role, preferences::save_settings,
 };
 
 impl App {
@@ -107,15 +107,15 @@ impl App {
         }
     }
 
-    /// The pointer moved over the unfolded group: past the drag threshold,
-    /// the app pressed leaves the group.
+    /// The pointer moved over the unfolded group: the app pressed changes
+    /// places with the others or, taken away from them, leaves the group.
     pub(super) fn group_view_moved(&mut self, primary_down: bool) -> Result<()> {
         let Some(view) = &mut self.group_view else {
             return Ok(());
         };
         if !primary_down && view.has_pressed() {
             view.cancel_press();
-        } else if let Some((id, point)) = view.drag_started(primary_down)? {
+        } else if let Drag::Out(id, point) = view.drag(primary_down)? {
             return self.start_group_drag(id, point);
         }
         view.update()
@@ -176,6 +176,14 @@ impl App {
             Released::Item(id) => {
                 self.close_group_view();
                 self.click_app(id)
+            }
+            Released::Reordered(apps) => {
+                let group = view.group_id.clone();
+                if self.roster.order_group(&group, &apps) {
+                    save_settings(&self.roster, &self.config);
+                    self.refresh()?;
+                }
+                None
             }
             Released::Dismiss => {
                 self.close_group_view();

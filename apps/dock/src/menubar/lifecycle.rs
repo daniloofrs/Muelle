@@ -170,7 +170,6 @@ impl MenuBar {
             dimmed: false,
             appbar: AppBar::register(hwnd, APPBAR_CALLBACK),
             app_name: String::new(),
-            window_source: 0,
             window_color: None,
             music_tint_gradient: None,
             music_island_gradient: None,
@@ -272,8 +271,11 @@ impl MenuBar {
             opening: None,
             notice: None,
             notice_closing: false,
+            shelf_told: 0,
+            shelf_pulse: None,
             closed_island: Span::default(),
             placed_window: None,
+            window_region: None,
             pending_shrink: false,
             panel_span: Span::default(),
             walk_span: Span::default(),
@@ -300,6 +302,9 @@ impl MenuBar {
             status_tip: None,
             _network: primary
                 .then(|| NetworkWatch::new(hwnd.0 as isize, STATUS_CHANGED))
+                .flatten(),
+            _signal: primary
+                .then(|| muelle_shell::network::SignalWatch::new(hwnd.0 as isize, STATUS_CHANGED))
                 .flatten(),
             privacy_watch: primary
                 .then(|| status::watch_privacy(hwnd.0 as isize, REGISTRY_CHANGED))
@@ -385,35 +390,6 @@ impl MenuBar {
             return Ok(());
         }
         name.clone_into(&mut self.app_name);
-        self.refresh(gfx)
-    }
-
-    /// The window the bar's colour was last read from; 0 for none.
-    pub fn window_source(&self) -> isize {
-        self.window_source
-    }
-
-    /// The row of screen pixels just below the bar, where a maximized window
-    /// starts. `None` while a popup of the bar covers it.
-    pub fn tint_row(&self, screen: RECT, scale: f32) -> Option<i32> {
-        self.panel
-            .is_none()
-            .then(|| screen.top + Self::strip_height(scale) + 2)
-    }
-
-    /// Takes `color`, read from the window `source`; `None` returns the bar
-    /// to its theme.
-    pub fn set_window_color(
-        &mut self,
-        gfx: &Gfx,
-        source: isize,
-        color: Option<[u8; 3]>,
-    ) -> Result<()> {
-        self.window_source = source;
-        if self.window_color == color {
-            return Ok(());
-        }
-        self.window_color = color;
         self.refresh(gfx)
     }
 
@@ -1041,6 +1017,9 @@ impl MenuBar {
 
     /// The volume slider, output selector and per-app mixer under the speaker icon.
     pub(super) fn open_volume_panel(&mut self, gfx: &Gfx) -> Result<()> {
+        // The capsule never takes the focus, so quick settings and the like
+        // would stay open, covering it.
+        muelle_shell::launcher::dismiss_open_panel();
         self.audio_outputs =
             muelle_shell::audio_devices::devices(muelle_shell::audio_devices::Flow::Output);
         self.audio_sessions = muelle_shell::audio_sessions::active_sessions();

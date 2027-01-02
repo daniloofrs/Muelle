@@ -386,6 +386,21 @@ impl Roster {
         true
     }
 
+    /// Puts the apps of the group `id` in the order of `apps`. Returns `false`
+    /// if they are not the same apps, or already are in that order.
+    pub fn order_group(&mut self, id: &str, apps: &[String]) -> bool {
+        let Some(group) = self.groups.iter_mut().find(|group| group.id == id) else {
+            return false;
+        };
+        let same =
+            group.apps.len() == apps.len() && group.apps.iter().all(|app| apps.contains(app));
+        if !same || group.apps == apps {
+            return false;
+        }
+        group.apps = apps.to_vec();
+        true
+    }
+
     /// Puts a group's apps back in the dock, in its place and in its order.
     pub fn dissolve(&mut self, id: &str) {
         let Some(index) = self.groups.iter().position(|group| group.id == id) else {
@@ -911,6 +926,19 @@ mod tests {
         assert!(roster.ungroup("c"));
         assert_eq!(roster.pinned(), [group.as_str(), "c"]);
         assert_eq!(members(&roster, &group), ["a", "b"]);
+    }
+
+    #[test]
+    fn a_group_takes_a_new_order_only_of_its_own_apps() {
+        let (mut roster, group) = grouped();
+        roster.group_with("b", &group);
+        let order = |apps: [&str; 3]| apps.map(str::to_owned);
+        assert!(roster.order_group(&group, &order(["b", "a", "c"])));
+        assert_eq!(members(&roster, &group), ["b", "a", "c"]);
+        assert!(!roster.order_group(&group, &order(["b", "a", "c"])));
+        assert!(!roster.order_group(&group, &order(["b", "a", "x"])));
+        assert!(!roster.order_group(&group, &order(["b", "a", "c"])[..2]));
+        assert_eq!(members(&roster, &group), ["b", "a", "c"]);
     }
 
     #[test]

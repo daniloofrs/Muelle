@@ -1,8 +1,9 @@
 //! A dock group unfolded above its icon when it is clicked, as macOS fans
 //! out a Dock stack: a fan of icons with their names going up from the
 //! group or, when they do not fit, a grid on a panel. Clicking an app opens
-//! it as its own dock icon would; dragging one away takes it out of the
-//! group, and the dock carries on with the drag (see `App::start_group_drag`).
+//! it as its own dock icon would; dragging one along the others changes their
+//! order, and dragging it away takes it out of the group, and the dock carries
+//! on with the drag (see `App::start_group_drag`).
 
 use std::time::Instant;
 
@@ -10,6 +11,7 @@ use anyhow::Result;
 use muelle_core::frame::DockEdge;
 use muelle_shell::{system::animations_enabled, tracker};
 use windows::{
+    Foundation::TimeSpan,
     UI::{
         Color,
         Composition::{
@@ -40,7 +42,7 @@ use windows::{
             },
         },
     },
-    core::{Interface, w},
+    core::{Interface, h, w},
 };
 use windows_numerics::{Vector2, Vector3};
 
@@ -78,6 +80,8 @@ const GLOW: f32 = 6.0;
 const OPEN_SECONDS: f32 = 0.22;
 /// Each app sets off a little after the one below it.
 const STAGGER_SECONDS: f32 = 0.025;
+/// How long an app takes to make room for the one dragged.
+const SLIDE_MS: i64 = 180;
 
 /// One app of the group, as the dock knows it.
 pub struct GroupItem {
@@ -108,7 +112,17 @@ pub enum Released {
     Item(String),
     /// A click on the view's empty space: it closes.
     Dismiss,
+    /// An app was dropped among the others: the group's new order.
+    Reordered(Vec<String>),
     Nothing,
+}
+
+/// Where dragging an app has taken it.
+pub enum Drag {
+    /// Among the others, or not dragged at all.
+    Within,
+    /// Away from them, at this point of the screen.
+    Out(String, POINT),
 }
 
 /// Pure layout, shared by drawing and hit testing. Rectangles are in the
@@ -122,6 +136,36 @@ struct GroupLayout {
 }
 
 impl GroupLayout {
+    /// The place whose centre is nearest to that of an icon with its corner
+    /// at (`x`, `y`).
+    fn nearest(&self, x: f32, y: f32) -> Option<usize> {
+        let away = |icon: &RECT| (icon.left as f32 - x).powi(2) + (icon.top as f32 - y).powi(2);
+        (0..self.icons.len()).min_by(|&a, &b| away(&self.icons[a]).total_cmp(&away(&self.icons[b])))
+    }
+
+    /// Whether an icon dragged to (`x`, `y`) is still among the others: over
+    /// the grid's panel, or along the fan's column.
+    fn holds(&self, x: f32, y: f32) -> bool {
+        let Some(first) = self.icons.first() else {
+            return false;
+        };
+        let side = (first.right - first.left) as f32;
+        let (middle_x, middle_y) = (x + side / 2.0, y + side / 2.0);
+        let (width, height) = (
+            (self.bounds.right - self.bounds.left) as f32,
+            (self.bounds.bottom - self.bounds.top) as f32,
+        );
+        let within = |value: f32, end: f32| (0.0..end).contains(&value);
+        if self.fan {
+            let column = self
+                .nearest(x, y)
+                .is_some_and(|slot| (self.icons[slot].left as f32 - x).abs() <= side * 1.25);
+            column && within(middle_y, height)
+        } else {
+            within(middle_x, width) && within(middle_y, height)
+        }
+    }
+
     fn new(
         screen: RECT,
         anchor: RECT,
@@ -334,6 +378,17 @@ struct ItemVisual {
     root: ContainerVisual,
     highlight: SpriteVisual,
     attention: Option<AttentionBadge>,
+    /// How far its name reaches left of its icon, in the fan.
+    reach: i32,
+}
+
+/// An app dragged among the others.
+#[derive(Clone, Copy)]
+struct Moving {
+    /// Its place before the drag.
+    from: usize,
+    /// The pointer from the icon's corner.
+    grab: (f32, f32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -373,10 +428,13 @@ pub struct GroupView {
     scale: f32,
     theme: Theme,
     opened: Instant,
+    /// A drag ended the opening animation.
+    unfolded: bool,
     animated: bool,
     /// The app pressed, where the pointer was on screen, and whether async
     /// button polling can observe it.
     pressed: Option<Pressed>,
+    moving: Option<Moving>,
     mouse_was_down: bool,
     foreground: isize,
     /// The app lit when the unfolded view was last drawn. Once unfolded, only
@@ -434,7 +492,7 @@ impl GroupView {
                 None,
             )?
         };
-        let target: IDropTarget = crate::drop::DropTarget.into();
+        let target: IDropTarget = crate::drop::DropTarget::new(hwnd).into();
         // SAFETY: Registering drop target on this window while it lives.
         unsafe {
             let _ = RegisterDragDrop(hwnd, &target);
@@ -454,9 +512,11 @@ impl GroupView {
             scale: place.scale,
             theme: place.theme,
             opened: Instant::now(),
+            unfolded: false,
             drawn: None,
             animated: animations_enabled(),
             pressed: None,
+            moving: None,
             mouse_was_down: false,
             foreground: tracker::foreground_window(),
         };
@@ -597,13 +657,7 @@ impl GroupView {
                 children.InsertAtTop(&marker)?;
             }
 
-            let margin = glow as i32;
-            let mut target = RECT {
-                left: icon.left - margin,
-                top: icon.top - margin,
-                right: icon.right + margin,
-                bottom: icon.bottom + margin,
-            };
+            let mut reach = 0;
             if self.layout.fan {
                 let label = gfx.pill_brush(&item.name, s, theme.light, FAN_LABEL_MAX * s)?;
                 let name = c.CreateSpriteVisual()?;
@@ -612,7 +666,7 @@ impl GroupView {
                 let left = -(FAN_LABEL_GAP * s).round() - label.width;
                 name.SetOffset(v3(left, ((side - label.height) / 2.0).round()))?;
                 children.InsertAtTop(&name)?;
-                target.left = target.left.min(icon.left + left.floor() as i32);
+                reach = -(left.floor() as i32);
             } else if let Some(cell) = self.layout.cells.get(index) {
                 let width = (cell.right - cell.left) as f32;
                 let label = gfx.text_brush_fitted(
@@ -631,20 +685,39 @@ impl GroupView {
                     side + (GRID_ICON_TOP * s).round(),
                 ))?;
                 children.InsertAtTop(&name)?;
-                target = *cell;
             }
             layers.InsertAtTop(&app)?;
             self.visuals.push(ItemVisual {
                 root: app,
                 highlight,
                 attention: None,
+                reach,
             });
-            self.targets.push(target);
         }
+        self.aim();
         if let Some(target) = &self.target {
             target.SetRoot(&root)?;
         }
         Ok(())
+    }
+
+    /// Works out where each app answers the pointer, in the order they are.
+    fn aim(&mut self) {
+        let margin = (GLOW * self.scale).round() as i32;
+        self.targets = self
+            .visuals
+            .iter()
+            .zip(&self.layout.icons)
+            .enumerate()
+            .map(|(index, (visual, icon))| {
+                self.layout.cells.get(index).copied().unwrap_or(RECT {
+                    left: icon.left - margin.max(visual.reach),
+                    top: icon.top - margin,
+                    right: icon.right + margin,
+                    bottom: icon.bottom + margin,
+                })
+            })
+            .collect();
     }
 
     /// Moves the apps along their opening animation and lights the one
@@ -659,9 +732,17 @@ impl GroupView {
         );
         // The last app starts unfolding last; the panel fades in with the first.
         let last_start = self.visuals.len().saturating_sub(1) as f32 * STAGGER_SECONDS;
-        let moving = self.animated && elapsed < last_start + OPEN_SECONDS;
+        let moving = self.animated && !self.unfolded && elapsed < last_start + OPEN_SECONDS;
+        // Unfolded, the apps are only moved by a drag.
+        if moving || self.drawn.is_none() {
+            self.draw(elapsed, start)?;
+        }
         if moving || self.drawn != Some(lit) {
-            self.draw(elapsed, start, lit)?;
+            for (index, visual) in self.visuals.iter().enumerate() {
+                visual
+                    .highlight
+                    .SetOpacity(if lit == Some(index) { 1.0 } else { 0.0 })?;
+            }
         }
         self.drawn = (!moving).then_some(lit);
         // Quick while unfolding; then just often enough to follow the pointer.
@@ -681,7 +762,7 @@ impl GroupView {
         Ok(())
     }
 
-    fn draw(&self, elapsed: f32, start: (f32, f32), lit: Option<usize>) -> Result<()> {
+    fn draw(&self, elapsed: f32, start: (f32, f32)) -> Result<()> {
         for (index, (visual, icon)) in self.visuals.iter().zip(&self.layout.icons).enumerate() {
             let progress = if self.animated {
                 ((elapsed - index as f32 * STAGGER_SECONDS) / OPEN_SECONDS).clamp(0.0, 1.0)
@@ -708,9 +789,6 @@ impl GroupView {
                 from_y + (top - from_y) * eased,
             ))?;
             visual.root.SetOpacity(eased)?;
-            visual
-                .highlight
-                .SetOpacity(if lit == Some(index) { 1.0 } else { 0.0 })?;
         }
         if let Some(panel) = &self.panel {
             let progress = if self.animated {
@@ -787,15 +865,12 @@ impl GroupView {
         self.pressed.is_some()
     }
 
-    /// The app pressed, once the pointer has moved far enough to drag it,
-    /// and where the pointer is.
-    pub fn drag_started(&self, button_down: bool) -> Result<Option<(String, POINT)>> {
-        let Some(press) = self.pressed else {
-            return Ok(None);
+    /// The app pressed follows the pointer once it has moved far enough, and
+    /// the others make room for it. Taken away from them, it is the dock's.
+    pub fn drag(&mut self, button_down: bool) -> Result<Drag> {
+        let Some(press) = self.pressed.filter(|_| button_down) else {
+            return Ok(Drag::Within);
         };
-        if !button_down {
-            return Ok(None);
-        }
         let mut point = POINT::default();
         // SAFETY: Read-only queries.
         let threshold = unsafe {
@@ -804,27 +879,125 @@ impl GroupView {
         };
         let moved =
             (point.x - press.at.x).abs() > threshold || (point.y - press.at.y).abs() > threshold;
-        Ok(moved
-            .then(|| self.ids.get(press.index).cloned())
-            .flatten()
-            .map(|id| (id, point)))
+        if self.moving.is_none() && !moved {
+            return Ok(Drag::Within);
+        }
+        let local = self.to_local(point);
+        let moving = match self.moving {
+            Some(moving) => moving,
+            None => {
+                let (Some(icon), Some(visual)) = (
+                    self.layout.icons.get(press.index).copied(),
+                    self.visuals.get(press.index),
+                ) else {
+                    return Ok(Drag::Within);
+                };
+                let at = self.to_local(press.at);
+                // Above the others, which end unfolding at once.
+                let layers = visual.root.Parent()?.Children()?;
+                layers.Remove(&visual.root)?;
+                layers.InsertAtTop(&visual.root)?;
+                self.animated = false;
+                self.drawn = None;
+                self.update()?;
+                self.animated = animations_enabled();
+                self.unfolded = true;
+                Moving {
+                    from: press.index,
+                    grab: ((at.x - icon.left) as f32, (at.y - icon.top) as f32),
+                }
+            }
+        };
+        self.moving = Some(moving);
+        let (x, y) = (
+            local.x as f32 - moving.grab.0,
+            local.y as f32 - moving.grab.1,
+        );
+        if !self.layout.holds(x, y) {
+            let id = self.ids.get(press.index).cloned();
+            return Ok(id.map_or(Drag::Within, |id| Drag::Out(id, point)));
+        }
+        if let Some(slot) = self
+            .layout
+            .nearest(x, y)
+            .filter(|&slot| slot != press.index)
+        {
+            self.move_app(press.index, slot)?;
+            self.pressed = Some(Pressed {
+                index: slot,
+                ..press
+            });
+        }
+        if let Some(visual) = self.pressed.and_then(|press| self.visuals.get(press.index)) {
+            visual.root.SetOffset(v3(x, y))?;
+        }
+        Ok(Drag::Within)
     }
 
-    pub fn drag_started_from_tick(&self) -> Result<Option<(String, POINT)>> {
-        let Some(press) = self.pressed else {
-            return Ok(None);
+    pub fn drag_from_tick(&mut self) -> Result<Drag> {
+        let down =
+            self.pressed.is_some_and(|press| press.async_observable) && app::primary_button_down();
+        self.drag(down)
+    }
+
+    /// Puts the app at `from` in the place `to`; those between slide over.
+    fn move_app(&mut self, from: usize, to: usize) -> Result<()> {
+        // A screen too small for them all leaves some without a place.
+        if from.max(to) >= self.visuals.len() {
+            return Ok(());
+        }
+        let id = self.ids.remove(from);
+        self.ids.insert(to, id);
+        let visual = self.visuals.remove(from);
+        self.visuals.insert(to, visual);
+        self.aim();
+        self.drawn = Some(None);
+        for index in from.min(to)..=from.max(to) {
+            if index != to {
+                self.slide(index)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Takes the app at `index` to its place.
+    fn slide(&self, index: usize) -> Result<()> {
+        let (Some(visual), Some(icon)) = (self.visuals.get(index), self.layout.icons.get(index))
+        else {
+            return Ok(());
         };
-        self.drag_started(press.async_observable && app::primary_button_down())
+        let place = v3(icon.left as f32, icon.top as f32);
+        if !self.animated {
+            return Ok(visual.root.SetOffset(place)?);
+        }
+        let compositor = visual.root.Compositor()?;
+        let ease = compositor.CreateCubicBezierEasingFunction(v2(0.2, 0.0), v2(0.0, 1.0))?;
+        let slide = compositor.CreateVector3KeyFrameAnimation()?;
+        slide.InsertKeyFrameWithEasingFunction(1.0, place, &ease)?;
+        slide.SetDuration(TimeSpan {
+            Duration: SLIDE_MS * 10_000,
+        })?;
+        visual.root.StartAnimation(h!("Offset"), &slide)?;
+        Ok(())
     }
 
     pub fn release(&mut self) -> Result<Released> {
         let point = self.local_cursor()?;
         let pressed = self.pressed.take();
+        let moving = self.moving.take();
         if pressed.is_some() {
             // SAFETY: Releasing the capture taken in `press`.
             unsafe {
                 let _ = ReleaseCapture();
             }
+        }
+        if let (Some(press), Some(moving)) = (pressed, moving) {
+            self.slide(press.index)?;
+            return Ok(if press.index == moving.from {
+                Released::Nothing
+            } else {
+                Released::Reordered(self.ids.clone())
+            });
         }
         let hit = self.hit(point);
         Ok(match pressed {
@@ -841,7 +1014,15 @@ impl GroupView {
 
     /// The mouse was taken away mid-press (Alt+Tab, a system dialog).
     pub fn cancel_press(&mut self) {
-        self.pressed = None;
+        if let (Some(press), Some(moving)) = (self.pressed.take(), self.moving.take()) {
+            // Dropped nowhere: everything goes back.
+            let back = self
+                .move_app(press.index, moving.from)
+                .and_then(|()| self.slide(moving.from));
+            if let Err(error) = back {
+                eprintln!("muelle: orden de un grupo: {error:#}");
+            }
+        }
         // SAFETY: Release only this popup's capture, never a newer owner's.
         unsafe {
             if GetCapture() == self.hwnd {
@@ -1146,6 +1327,23 @@ mod tests {
                 .map(|(other, _)| other)
                 .collect();
             assert_eq!(under, [index]);
+        }
+    }
+
+    #[test]
+    fn a_dragged_app_takes_the_nearest_place_and_leaves_only_past_the_others() {
+        for count in [4, 23] {
+            let layout = GroupLayout::new(SCREEN, anchor(900), DockEdge::Bottom, 1.0, 48.0, count);
+            for (index, icon) in layout.icons.iter().enumerate() {
+                let (x, y) = (icon.left as f32 + 9.0, icon.top as f32 - 9.0);
+                assert_eq!(layout.nearest(x, y), Some(index));
+                assert!(layout.holds(x, y));
+            }
+            let first = layout.icons[0];
+            // Down to the dock, or well to a side.
+            let end = (layout.bounds.bottom - layout.bounds.top) as f32;
+            assert!(!layout.holds(first.left as f32, end));
+            assert!(!layout.holds(first.left as f32 - 700.0, first.top as f32));
         }
     }
 

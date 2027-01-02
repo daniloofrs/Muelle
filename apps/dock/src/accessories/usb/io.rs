@@ -7,8 +7,9 @@ use windows::{
     Win32::{
         Devices::HumanInterfaceDevice::{
             HIDD_ATTRIBUTES, HIDP_BUTTON_CAPS, HIDP_CAPS, HIDP_VALUE_CAPS, HidD_FreePreparsedData,
-            HidD_GetAttributes, HidD_GetFeature, HidD_GetPreparsedData, HidD_SetFeature,
-            HidP_GetButtonCaps, HidP_GetCaps, HidP_GetValueCaps, HidP_Output, PHIDP_PREPARSED_DATA,
+            HidD_GetAttributes, HidD_GetFeature, HidD_GetPreparsedData, HidD_GetProductString,
+            HidD_SetFeature, HidP_GetButtonCaps, HidP_GetCaps, HidP_GetValueCaps, HidP_Output,
+            PHIDP_PREPARSED_DATA,
         },
         Foundation::{
             ERROR_ACCESS_DENIED, ERROR_IO_PENDING, GENERIC_READ, GENERIC_WRITE, HANDLE,
@@ -74,6 +75,13 @@ impl Hid {
                 attributes.VendorID == profile.vendor && attributes.ProductID == profile.product,
                 "HID identity changed"
             );
+            if profile.required_product_name().is_some() {
+                let product = product_string(*metadata);
+                ensure!(
+                    profile.accepts_product_name(product.as_deref()),
+                    "HID product name mismatch"
+                );
+            }
             let mut data = PHIDP_PREPARSED_DATA::default();
             ensure!(
                 HidD_GetPreparsedData(*metadata, &mut data),
@@ -147,6 +155,13 @@ impl Hid {
                 attributes.VendorID == profile.vendor && attributes.ProductID == profile.product,
                 "HID identity changed"
             );
+            if profile.required_product_name().is_some() {
+                let product = product_string(*metadata);
+                ensure!(
+                    profile.accepts_product_name(product.as_deref()),
+                    "HID product name mismatch"
+                );
+            }
             let mut data = PHIDP_PREPARSED_DATA::default();
             ensure!(
                 HidD_GetPreparsedData(*metadata, &mut data),
@@ -221,6 +236,26 @@ impl Hid {
             Ok(bytes as usize)
         }
     }
+}
+
+fn product_string(handle: HANDLE) -> Option<String> {
+    let mut buffer = [0u16; 128];
+    // SAFETY: `buffer` is writable and its byte size fits in `u32`.
+    let ok = unsafe {
+        HidD_GetProductString(
+            handle,
+            buffer.as_mut_ptr().cast(),
+            (buffer.len() * size_of::<u16>()) as u32,
+        )
+    };
+    if !ok {
+        return None;
+    }
+    let len = buffer
+        .iter()
+        .position(|&ch| ch == 0)
+        .unwrap_or(buffer.len());
+    Some(String::from_utf16_lossy(&buffer[..len]).trim().to_owned())
 }
 
 fn output_report_present(
@@ -469,6 +504,13 @@ impl FeatureHid {
                 attributes.VendorID == profile.vendor && attributes.ProductID == profile.product,
                 "HID identity changed"
             );
+            if profile.required_product_name().is_some() {
+                let product = product_string(*metadata);
+                ensure!(
+                    profile.accepts_product_name(product.as_deref()),
+                    "HID product name mismatch"
+                );
+            }
             let mut data = PHIDP_PREPARSED_DATA::default();
             ensure!(
                 HidD_GetPreparsedData(*metadata, &mut data),
@@ -731,6 +773,16 @@ pub fn query(paths: &[String]) -> Result<Vec<Reading>> {
             hid.reply = HIDPP_REPLY;
             hid.until = Instant::now() + HIDPP_BUDGET;
             Ok(protocol::compx(&mut hid)?.into_iter().collect())
+        }
+        Model::AulaSonix => {
+            ensure!(collections.len() == 1, "unexpected AULA SONiX collections");
+            let mut hid = collections
+                .into_iter()
+                .next()
+                .ok_or_else(|| anyhow::anyhow!("missing HID collection"))?;
+            hid.reply = HIDPP_REPLY;
+            hid.until = Instant::now() + HIDPP_BUDGET;
+            Ok(protocol::aula_sonix(&mut hid)?.into_iter().collect())
         }
         model => {
             ensure!(collections.len() == 1, "unexpected headset collections");

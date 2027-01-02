@@ -32,7 +32,9 @@ pub enum Language {
     Ko,
     Fa,
     Tr,
+    Vi,
     It,
+    Id,
     /// Follow the Windows display language. Also what a language added by a
     /// newer version reads as, so the file stays valid for older versions
     /// (serde requires this fallback to be the last variant).
@@ -300,6 +302,9 @@ pub struct Config {
     pub menu_bar_weather: bool,
     /// Show supported AI providers' plan usage in the menu bar.
     pub ai_usage: bool,
+    /// Keep showing AI usage indicators when a supported app continues running
+    /// in the background without a visible window (issue #473). Off by default.
+    pub ai_usage_background: bool,
     /// Show what is playing (title, controls) in the menu bar. With this and
     /// `ai_usage` off there is no island at all (issue #28).
     pub menu_bar_music: bool,
@@ -334,6 +339,10 @@ pub struct Config {
     /// On by default so unread notifications remain visible even while the Dock
     /// is hidden; can be disabled in Settings for a minimal bar.
     pub menu_bar_notifications: bool,
+    /// The keyboard layout / input language indicator (EN, RU, …) in the
+    /// menu bar (issue #501). On by default; off, it is not drawn and the
+    /// input layout is not polled. The Dock's status card is unaffected.
+    pub menu_bar_input_language: bool,
     /// What clicking the clock opens: an app, a shortcut, a document or a URI
     /// (e.g. the Clock app or a calendar). `None` keeps the notification
     /// center and calendar, as on the Windows taskbar.
@@ -412,8 +421,6 @@ pub struct Config {
     /// Which phrase shows: its place in the list, counted on from the hour or
     /// the day while they change by themselves (see the Dock's `quote`).
     pub quote_offset: u8,
-    /// The notch grows into its popup, as one piece.
-    pub menu_bar_island_merged: bool,
     /// The grown notch takes the colour of what is playing, as a solid shape,
     /// instead of the theme's material.
     pub menu_bar_island_cover_tint: bool,
@@ -432,6 +439,12 @@ pub struct Config {
     /// be dragged into another app later. Emptied when the dock quits. Off by
     /// default: it shows nothing until it is enabled and a file is dropped.
     pub menu_bar_shelf: bool,
+    /// New captures saved in `Pictures\Screenshots` go to the shelf by
+    /// themselves. Off by default; only while the shelf takes files.
+    pub shelf_auto_screenshots: bool,
+    /// New images saved in Downloads go to the shelf by themselves. Off by
+    /// default; only while the shelf takes files.
+    pub shelf_auto_downloads: bool,
     /// Opt-in peripheral monitoring. Off means no accessory reader or queries.
     pub accessory_battery: bool,
     /// Weather card; enabled by default.
@@ -498,8 +511,7 @@ pub struct Config {
     pub bounce_on_open: bool,
     /// The soft highlight that sweeps across the Dock's glass. On by default.
     pub dock_shimmer: bool,
-    /// The Santa hat and the snow on the Dock. Without them the frost on its
-    /// glass and the cold mist stay. Off by default.
+    /// The Santa hat, snow, glass frost and mist on the Dock. Off by default.
     pub holiday_theme: bool,
     /// The day, the date and the time on the desktop.
     pub desktop_date: crate::DesktopDate,
@@ -521,6 +533,9 @@ pub struct Config {
     /// the menu bar now and then. On by default; does not prevent automatic
     /// hiding or animate in energy saver.
     pub mascot_always_visible: bool,
+    /// The mascot leaves the Dock and wanders over the desktop, on top of the
+    /// windows. Off by default.
+    pub mascot_roams: bool,
     /// The mascot also suggests a break after 90 minutes of work without a
     /// pause. Off by default: a reminder is only welcome when asked for.
     pub mascot_break_reminder: bool,
@@ -579,6 +594,17 @@ impl Config {
     #[must_use]
     pub fn shelf(&self) -> bool {
         (self.menu_bar && self.menu_bar_shelf) || self.dock_shelf
+    }
+
+    /// Which folders feed the shelf by themselves: new captures, new
+    /// downloaded images. Neither while nothing takes files for it.
+    #[must_use]
+    pub fn shelf_auto(&self) -> (bool, bool) {
+        let shelf = self.shelf();
+        (
+            shelf && self.shelf_auto_screenshots,
+            shelf && self.shelf_auto_downloads,
+        )
     }
 
     /// The cards shown at the Dock's end, in their saved order. A card the
@@ -956,6 +982,7 @@ impl Default for Config {
             menu_bar_smart_hide: false,
             menu_bar_weather: false,
             ai_usage: true,
+            ai_usage_background: false,
             menu_bar_music: true,
             menu_bar_music_visualizer: true,
             menu_bar_local_music: true,
@@ -969,6 +996,7 @@ impl Default for Config {
             menu_bar_island_style: IslandStyle::Notch,
             menu_bar_island_hover_expand: false,
             menu_bar_notifications: true,
+            menu_bar_input_language: true,
             menu_bar_system_monitor: false,
             menu_bar_system_monitor_temps: true,
             menu_bar_all_displays: true,
@@ -999,13 +1027,14 @@ impl Default for Config {
             quotes: Vec::new(),
             quote_change: QuoteChange::Never,
             quote_offset: 0,
-            menu_bar_island_merged: true,
             menu_bar_island_cover_tint: false,
             menu_bar_island_dark_popups: true,
             menu_bar_island_ai_notices: true,
             menu_bar_island_antigravity_notices: false,
             menu_bar_island_ai_notices_sound: false,
             menu_bar_shelf: false,
+            shelf_auto_screenshots: false,
+            shelf_auto_downloads: false,
             menu_bar_clock_target: None,
             menu_bar_circle: true,
             menu_bar_circle_menu: true,
@@ -1044,6 +1073,7 @@ impl Default for Config {
             mascot_design: None,
             mascot_designs: Vec::new(),
             mascot_always_visible: true,
+            mascot_roams: false,
             mascot_break_reminder: false,
             check_updates: true,
             auto_update: true,

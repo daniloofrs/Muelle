@@ -22,8 +22,9 @@ use windows::Win32::{
 use super::{
     App, DRAG_TIMER, DROP_RUN, Dragging, DropAction, HIDE_DELAY_MS, HIDE_TIMER, MERGE_SIDE,
     Outside, REMOVE_DISTANCE, Role, SPRING_DELAY_MS, SPRING_TIMER,
+    folders::move_folder,
     input::{group_is_foreground, primary_button_down},
-    preferences::{explorer_id, save_settings},
+    preferences::{explorer_id, save_pinned_folders, save_settings},
     window_of,
 };
 
@@ -54,6 +55,7 @@ impl App {
                 let id = press.id.clone();
                 // A picker the press left open goes once the icon is dragged.
                 self.close_preview();
+                self.close_folder_stack();
                 self.drag = Some(Dragging {
                     id,
                     point,
@@ -78,6 +80,14 @@ impl App {
             ghost.move_to(point);
         }
         let id = drag.id.clone();
+        if self
+            .config
+            .pinned_folders
+            .iter()
+            .any(|folder| folder.path == id)
+        {
+            return self.drag_folder(&id);
+        }
         let pinned = self.roster.is_pinned(&id);
         let group = self.roster.is_group(&id);
         let separator = is_separator_id(&id);
@@ -172,6 +182,32 @@ impl App {
         }
         self.roster.pin_before(&id, before);
         self.refresh()
+    }
+
+    /// Pinned folders move among themselves only, live as apps do.
+    fn drag_folder(&mut self, id: &str) -> Result<()> {
+        let Some(stage) = &self.stage else {
+            return Ok(());
+        };
+        let state = magnify(
+            &stage.layout,
+            self.cursor,
+            self.amount.value,
+            &stage.magnifier,
+        );
+        let before = self
+            .entries
+            .iter()
+            .zip(&state.rects)
+            .filter(|(entry, rect)| {
+                entry.role == Role::PinnedFolder && rect.x + rect.width / 2.0 > self.cursor
+            })
+            .filter_map(|(entry, _)| entry.id.as_deref())
+            .find(|other| *other != id);
+        if move_folder(&mut self.config.pinned_folders, id, before) {
+            return self.refresh();
+        }
+        self.render()
     }
 
     /// Hover driven by a drag from another app: OLE takes the mouse, so the
@@ -539,7 +575,9 @@ impl App {
             }
             return Ok(None);
         };
-        if let Some(target) = &drag.merge {
+        if self.pinned_folder(&drag.id).is_some() {
+            save_pinned_folders(&self.config);
+        } else if let Some(target) = &drag.merge {
             self.roster.group_with(&drag.id, target);
         } else if drag.removing {
             self.roster.unpin(&drag.id);
@@ -568,6 +606,9 @@ impl App {
         let Some(drag) = self.drag.take() else {
             return Ok(());
         };
+        if self.pinned_folder(&drag.id).is_some() {
+            save_pinned_folders(&self.config);
+        }
         self.roster.tidy_separators();
         save_settings(&self.roster, &self.config);
         self.leave_if_outside(drag.point)?;

@@ -79,6 +79,8 @@ pub(super) fn save_cache(path: &Path, snapshot: &Snapshot) {
 pub(super) struct RefreshPlan {
     pub(super) providers: ActiveProviders,
     pub(super) antigravity: bool,
+    #[serde(default)]
+    pub(super) include_background: bool,
 }
 
 impl RefreshPlan {
@@ -142,6 +144,7 @@ pub(super) fn plan_refresh(
     RefreshPlan {
         providers,
         antigravity: antigravity_due,
+        include_background: false,
     }
 }
 
@@ -155,6 +158,7 @@ pub struct Monitor {
     /// The last scan of the running clients, and when it was made.
     pub(super) clients: Arc<Mutex<(ActiveClients, Option<Instant>)>>,
     pub(super) scanning: Arc<AtomicBool>,
+    pub(super) include_background: Arc<AtomicBool>,
     pub(super) hwnd: isize,
     pub(super) changed_message: u32,
 }
@@ -172,9 +176,25 @@ impl Monitor {
             last_active: Cell::new(ActiveClients::default()),
             clients: Arc::new(Mutex::new((ActiveClients::default(), None))),
             scanning: Arc::new(AtomicBool::new(false)),
+            include_background: Arc::new(AtomicBool::new(false)),
             hwnd,
             changed_message,
         }
+    }
+
+    /// Updates whether background AI desktop apps without a visible window
+    /// keep their usage indicators (issue #473). Returns `true` if the value
+    /// changed and invalidates the cached process scan so the next check picks
+    /// up the new mode immediately.
+    pub fn set_include_background(&self, include: bool) -> bool {
+        if self.include_background.swap(include, Ordering::AcqRel) == include {
+            return false;
+        }
+        self.clients
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .1 = None;
+        true
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -209,11 +229,12 @@ impl Monitor {
             let clients = Arc::clone(&self.clients);
             let scanning = Arc::clone(&self.scanning);
             let alive = Arc::clone(&self.alive);
+            let include_background = self.include_background.load(Ordering::Acquire);
             let (hwnd, message) = (self.hwnd, self.changed_message);
             let spawned = thread::Builder::new()
                 .name("muelle-clients".into())
                 .spawn(move || {
-                    let fresh = active_clients();
+                    let fresh = active_clients(include_background);
                     let changed = {
                         let mut stored = clients
                             .lock()
@@ -289,7 +310,7 @@ impl Monitor {
             self.mark_inactive();
             return;
         }
-        let plan = plan_refresh(
+        let mut plan = plan_refresh(
             active,
             self.last_active.get(),
             self.last_started.get().map(|then| then.elapsed()),
@@ -298,6 +319,7 @@ impl Monitor {
                 .map(|then| then.elapsed()),
             force,
         );
+        plan.include_background = self.include_background.load(Ordering::Acquire);
         if !plan.providers.any() {
             if active != self.last_active.get() {
                 self.record_active(active);
@@ -339,14 +361,14 @@ impl Monitor {
 }
 
 pub fn worker_main(scope: Option<&str>) -> anyhow::Result<()> {
-    let active = active_clients();
-    let plan = match scope {
-        Some(scope) => serde_json::from_str(scope)?,
-        None => RefreshPlan {
-            providers: active.providers,
-            antigravity: active.antigravity,
-        },
-    };
+    let parsed: Option<RefreshPlan> = scope.map(serde_json::from_str).transpose()?;
+    let include_background = parsed.is_some_and(|plan| plan.include_background);
+    let active = active_clients(include_background);
+    let plan = parsed.unwrap_or(RefreshPlan {
+        providers: active.providers,
+        antigravity: active.antigravity,
+        include_background,
+    });
     serde_json::to_writer(std::io::stdout().lock(), &fetch_all(plan, active))?;
     // This one-shot process exits before the Dock's normal log drain runs.
     muelle_shell::log::flush();

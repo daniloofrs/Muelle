@@ -356,6 +356,30 @@ export function SearchSection({
             onChange={(launchDim) => onChange({ launchDim })}
           />
         </SubRow>
+        <SubRow
+          label={t.searchShowPinned}
+          hint={t.searchShowPinnedHint}
+          open={search.enabled && search.style !== "spotlight"}
+        >
+          <Toggle
+            label={t.searchShowPinned}
+            checked={search.launchShowPinned}
+            onChange={(launchShowPinned) => onChange({ launchShowPinned })}
+          />
+        </SubRow>
+        <SubRow
+          label={t.searchShowRecommended}
+          hint={t.searchShowRecommendedHint}
+          open={search.enabled && search.style !== "spotlight"}
+        >
+          <Toggle
+            label={t.searchShowRecommended}
+            checked={search.launchShowRecommended}
+            onChange={(launchShowRecommended) =>
+              onChange({ launchShowRecommended })
+            }
+          />
+        </SubRow>
         {/* Launchpad alone opens with the Windows key and leaves the shortcut free. */}
         <SubRow
           label={t.searchShortcut}
@@ -493,7 +517,6 @@ export function SearchSection({
             </Row>
             {toggle("compact", t.searchCompact)}
             {toggle("headers", t.searchHeaders)}
-            <p className="card-note row-hint">{t.searchWindowHint}</p>
           </Card>
           <Card title={t.searchGroupResults}>
             {toggle("showApps", t.searchShowApps, undefined, "apps")}

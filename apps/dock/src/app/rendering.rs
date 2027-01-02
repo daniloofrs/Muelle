@@ -375,6 +375,8 @@ impl App {
     /// another display changes nothing on the bar, and redrawing it took
     /// 25-50 ms of that move.
     pub(super) fn refresh_dock(&mut self) -> Result<()> {
+        self.icons
+            .sync_system_theme(muelle_shell::system::uses_light_theme());
         self.sync_display_apps();
         let monitor = self
             .dock_monitor()

@@ -1,7 +1,7 @@
 use super::*;
 use super::{
     claude::parse_claude,
-    clients::{ActiveClients, console_image},
+    clients::{ActiveClients, classify_claude_process, console_image},
     codex::{parse_codex, parse_local_codex},
     gemini::{agy_executable, parse_antigravity, parse_antigravity_legacy, parse_gemini},
     monitor::{ANTIGRAVITY_REFRESH_INTERVAL, RefreshPlan, merge, plan_refresh},
@@ -34,6 +34,42 @@ fn claude_native_console_and_desktop_images_are_distinguished_without_path_guess
     fs::write(&file.0, b"MZ")?;
     assert_eq!(console_image(&file.0), None);
     Ok(())
+}
+
+#[test]
+fn claude_background_mode_includes_windowless_desktop_only_when_opted_in() {
+    // Claude Code CLI (console subsystem) is always active without a window.
+    assert_eq!(
+        classify_claude_process(Some(true), false, || unreachable!(
+            "CLI needs no window scan"
+        )),
+        Some(false)
+    );
+    assert_eq!(
+        classify_claude_process(Some(true), true, || unreachable!(
+            "CLI needs no window scan"
+        )),
+        Some(false)
+    );
+
+    // Claude Desktop (GUI subsystem) requires a visible window by default.
+    assert_eq!(classify_claude_process(Some(false), false, || false), None);
+    assert_eq!(
+        classify_claude_process(Some(false), false, || true),
+        Some(true)
+    );
+
+    // When background apps are enabled (#473), windowless Claude Desktop stays active.
+    assert_eq!(
+        classify_claude_process(Some(false), true, || unreachable!(
+            "background mode accepts GUI claude.exe without scanning windows"
+        )),
+        Some(true)
+    );
+
+    // Unreadable PE images fall back to the window check even in background mode.
+    assert_eq!(classify_claude_process(None, true, || false), None);
+    assert_eq!(classify_claude_process(None, true, || true), Some(true));
 }
 
 #[test]
@@ -371,6 +407,7 @@ fn antigravity_refreshes_at_lower_cadence_without_blocking_other_providers() {
     let antigravity = RefreshPlan {
         providers: agy_only.providers,
         antigravity: true,
+        include_background: false,
     };
     let mut codex = RefreshPlan::default();
     codex.providers.0[Provider::Codex as usize] = true;
@@ -417,6 +454,7 @@ fn antigravity_refreshes_at_lower_cadence_without_blocking_other_providers() {
         RefreshPlan {
             providers: both.providers,
             antigravity: true,
+            include_background: false,
         }
     );
 }

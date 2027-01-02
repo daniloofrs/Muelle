@@ -25,6 +25,7 @@ use windows::Win32::{
     },
 };
 
+use crate::group_view::Drag;
 use crate::menubar::{MenuBar, StatusMenu};
 use crate::{edge_watch, folder_menu, multi_window_view::MultiWindowAction};
 
@@ -94,6 +95,11 @@ pub(super) unsafe extern "system" fn on_win_event(
 ) {
     if object != OBJID_WINDOW.0 {
         return;
+    }
+    if event == EVENT_SYSTEM_FOREGROUND || event == EVENT_SYSTEM_MOVESIZEEND {
+        crate::mascot::roamer::windows_reordered();
+    } else if child == 0 && event != EVENT_OBJECT_NAMECHANGE {
+        crate::mascot::roamer::window_changed(hwnd);
     }
     if event == EVENT_SYSTEM_MINIMIZESTART {
         with_app("minimizar", |app| app.on_minimize_start(hwnd.0 as isize));
@@ -839,8 +845,9 @@ pub fn menu_bar_accessories_reset() {
 
 pub fn multi_window_view_tick() {
     with_app("vistas de ventanas", |app| {
+        let on_icon = app.pointer_on_preview_icon();
         if let Some(view) = &mut app.preview
-            && !view.tick(&app.last_rects)?
+            && !view.tick(on_icon, &app.last_rects)?
         {
             app.close_preview();
             app.render()?;
@@ -932,8 +939,8 @@ pub fn group_view_tick() {
         }
         // Capture from a background popup does not guarantee mouse-move
         // delivery once the pointer leaves it. Poll only its active press.
-        if let Some(view) = &app.group_view
-            && let Some((id, point)) = view.drag_started_from_tick()?
+        if let Some(view) = &mut app.group_view
+            && let Drag::Out(id, point) = view.drag_from_tick()?
         {
             app.start_group_drag(id, point)?;
         }
@@ -1124,10 +1131,19 @@ pub fn menu_bar_dismiss_island() {
     });
 }
 
-/// The island's shelf changed: the primary bar redraws, and its copies.
+/// The island's shelf changed: the primary bar redraws, and its copies,
+/// and tells of a file that came by itself.
 pub fn menu_bar_shelf_changed() {
     with_app("estantería de la isla", |app| match &mut app.menubar {
-        Some(bar) => bar.refresh(&app.gfx),
+        Some(bar) => bar.shelf_changed(&app.gfx),
+        None => Ok(()),
+    });
+}
+
+/// The notice of a file that came to the shelf has been up long enough.
+pub fn menu_bar_shelf_notice_tick() {
+    with_app("aviso de la estantería", |app| match &mut app.menubar {
+        Some(bar) => bar.shelf_notice_tick(&app.gfx),
         None => Ok(()),
     });
 }
@@ -1320,6 +1336,10 @@ pub(super) unsafe extern "system" fn wndproc(
             // FindWindow can return either dock HWND. Both must accept Settings'
             // notification; broadcast duplicates share one queued brush update.
             queue_backdrop_refresh(main_window());
+            with_app("fondo de video", |app| {
+                app.schedule_video();
+                Ok(())
+            });
         }
         WM_DWMCOLORIZATIONCOLORCHANGED | WM_THEMECHANGED => {
             BACKDROP_HOST_REBUILD.store(true, Ordering::Relaxed);
@@ -1386,7 +1406,9 @@ pub(super) unsafe extern "system" fn wndproc(
         }
         // On battery or charging, or energy saver turned on or off: glass may
         // have to become solid, or the other way round.
-        WM_POWERBROADCAST if w.0 == PBT_APMPOWERSTATUSCHANGE || w.0 == PBT_POWERSETTINGCHANGE => {
+        WM_POWERBROADCAST if hwnd == main_window()
+            && (w.0 == PBT_APMPOWERSTATUSCHANGE || w.0 == PBT_POWERSETTINGCHANGE) =>
+        {
             if w.0 == PBT_APMPOWERSTATUSCHANGE
                 && system::battery().is_some_and(|battery| battery.charging)
             {
@@ -1412,8 +1434,8 @@ pub(super) unsafe extern "system" fn wndproc(
             if host_now == 1 && host_prev == 0 {
                 BACKDROP_HOST_REBUILD.store(true, Ordering::Relaxed);
             }
-            // SAFETY: `hwnd` is our window; scheduling the same timer resets it.
-            unsafe { SetTimer(Some(hwnd), REFRESH_TIMER, REFRESH_DELAY_MS, None) };
+            // SAFETY: `main_window()` is our live UI window; scheduling the same timer resets it.
+            unsafe { SetTimer(Some(main_window()), REFRESH_TIMER, REFRESH_DELAY_MS, None) };
         }
         WM_TIMER if w.0 == BIN_TIMER => {
             // SAFETY: `hwnd` is this live window on its owning UI thread.
@@ -1494,12 +1516,12 @@ pub(super) unsafe extern "system" fn wndproc(
             }
             with_app("genio", App::ready_stand_in);
         }
-        WM_TIMER if w.0 == super::tint::TIMER => {
+        WM_TIMER if w.0 == super::video::TIMER => {
             // SAFETY: `hwnd` is this live window on its owning UI thread.
             unsafe {
-                let _ = KillTimer(Some(hwnd), super::tint::TIMER);
+                let _ = KillTimer(Some(hwnd), super::video::TIMER);
             }
-            with_app("color de la barra superior", App::update_bar_tint);
+            with_app("fondo de video", App::update_video);
         }
         WM_TIMER if w.0 == SPRING_TIMER => {
             with_app_then("arrastre sobre una app", App::spring_open);
@@ -1586,30 +1608,32 @@ pub(super) unsafe extern "system" fn wndproc(
         WM_TIMER if w.0 == WELCOME_TIMER => with_app("bienvenida", App::welcome),
         WM_TIMER if w.0 == BREAK_TIMER => with_app("descanso", App::break_tick),
         // Unlocked: maybe the first time today (see `App::welcome`).
-        WM_WTSSESSION_CHANGE if w.0 == WTS_SESSION_LOCK as usize => {
+        WM_WTSSESSION_CHANGE if hwnd == main_window() && w.0 == WTS_SESSION_LOCK as usize => {
             with_app("pausar mascota", |app| {
                 app.companion_locked(true);
+                app.schedule_video();
                 app.weather_locked(true);
                 app.pause_local_music();
                 Ok(())
             });
         }
-        WM_WTSSESSION_CHANGE if w.0 == WTS_SESSION_UNLOCK as usize => {
+        WM_WTSSESSION_CHANGE if hwnd == main_window() && w.0 == WTS_SESSION_UNLOCK as usize => {
             with_app("desbloqueo", |app| {
                 app.taskbar_attempts = 0;
                 // Re-reserve AppBar work area immediately after unlock even if
                 // Explorer has not finished showing/hiding the taskbar yet.
                 app.invalidate_appbars();
                 app.companion_locked(false);
+                app.schedule_video();
                 app.weather_locked(false);
                 app.weather_resumed()?;
                 app.arm_welcome();
                 Ok(())
             });
-            queue_backdrop_recovery(hwnd);
-            // SAFETY: `hwnd` is this live window on its owning UI thread.
+            queue_backdrop_recovery(main_window());
+            // SAFETY: `main_window()` is this live window on its owning UI thread.
             unsafe {
-                SetTimer(Some(hwnd), TASKBAR_TIMER, TASKBAR_DELAY_MS, None);
+                SetTimer(Some(main_window()), TASKBAR_TIMER, TASKBAR_DELAY_MS, None);
             }
         }
         edge_watch::CHANGED => with_app("borde de pantalla", App::edge_changed),
@@ -1649,6 +1673,7 @@ pub(super) unsafe extern "system" fn wndproc(
             }
             match w.0 {
                 REFRESH_TIMER => with_app("recomposición del dock", |app| {
+                    app.schedule_video();
                     app.apply_edge_settings();
                     app.sync_menu_bar_displays();
                     let displays_changed = DISPLAYS_CHANGED.swap(false, Ordering::Relaxed);
@@ -1685,7 +1710,7 @@ pub(super) unsafe extern "system" fn wndproc(
             app.taskbar_taken(w.0 != 0, l.0 != 0)
         }),
         0x001E => with_app("horario del clima", App::weather_resumed), // WM_TIMECHANGE
-        WM_POWERBROADCAST if w.0 == 4 => {
+        WM_POWERBROADCAST if hwnd == main_window() && w.0 == 4 => {
             // PBT_APMSUSPEND
             with_app("suspender clima", |app| {
                 app.weather_suspended(true);
@@ -1693,7 +1718,7 @@ pub(super) unsafe extern "system" fn wndproc(
                 Ok(())
             });
         }
-        WM_POWERBROADCAST if w.0 == PBT_APMRESUMEAUTOMATIC => {
+        WM_POWERBROADCAST if hwnd == main_window() && w.0 == PBT_APMRESUMEAUTOMATIC => {
             BACKDROP_HOST_REBUILD.store(true, Ordering::Relaxed);
             with_app("reanudar reserva de espacio", |app| {
                 app.taskbar_attempts = 0;
@@ -1710,10 +1735,10 @@ pub(super) unsafe extern "system" fn wndproc(
                 app.arm_welcome();
                 Ok(())
             });
-            // SAFETY: `hwnd` is this live window on its owning UI thread.
+            // SAFETY: `main_window()` is this live window on its owning UI thread.
             unsafe {
-                SetTimer(Some(hwnd), REFRESH_TIMER, REFRESH_DELAY_MS, None);
-                SetTimer(Some(hwnd), TASKBAR_TIMER, TASKBAR_DELAY_MS, None);
+                SetTimer(Some(main_window()), REFRESH_TIMER, REFRESH_DELAY_MS, None);
+                SetTimer(Some(main_window()), TASKBAR_TIMER, TASKBAR_DELAY_MS, None);
             }
             // Timers do not count the time asleep: aim it again by the clock.
             with_app("actualización", |app| {
@@ -1734,6 +1759,9 @@ pub(super) unsafe extern "system" fn wndproc(
             }
         }
         _ if CONFIG_CHANGED.get() == Some(&msg) => with_app("ajustes", |app| {
+            if w.0 == muelle_shell::dock_link::RESTORED {
+                return app.restore_backup();
+            }
             app.reload_config()?;
             if w.0 == muelle_shell::dock_link::PREVIEW_MASCOT {
                 app.preview_mascot();
@@ -1850,6 +1878,7 @@ pub(super) unsafe extern "system" fn wndproc(
                     // Its tray is another one, with every icon added again.
                     bar.tray_changed(&app.gfx, true)?;
                 }
+                app.restart_video();
                 Ok(())
             });
             // SAFETY: `hwnd` is this live window on its owning UI thread.
@@ -1896,15 +1925,7 @@ pub(super) unsafe extern "system" fn wndproc(
             // Terminals and browsers retitle their windows many times a minute.
             // The dock shows no titles, so only a window it does not list yet
             // (an app that declares its identity late) needs a new look.
-            // A new title in front may be another tab, with another colour.
-            HSHELL_REDRAW if is_tracked(l.0) => {
-                if l.0 == tracker::foreground_window() {
-                    with_app("color de la barra superior", |app| {
-                        app.schedule_bar_tint();
-                        Ok(())
-                    });
-                }
-            }
+            HSHELL_REDRAW if is_tracked(l.0) => {}
             // The input language indicator of the menu bar and Dock status card.
             HSHELL_LANGUAGE => {
                 menu_bar_refresh();

@@ -65,9 +65,14 @@ impl App {
         let wanted = (self.config.menu_bar && self.config.ai_usage) || self.config.dock_usage;
         if !wanted {
             self.dock_usage.monitor = None;
-        } else if self.dock_usage.monitor.is_none() {
-            self.dock_usage.monitor =
-                Some(Rc::new(Monitor::new(self.input.0 as isize, USAGE_CHANGED)));
+        } else {
+            let monitor = self
+                .dock_usage
+                .monitor
+                .get_or_insert_with(|| Rc::new(Monitor::new(self.input.0 as isize, USAGE_CHANGED)));
+            if monitor.set_include_background(self.config.ai_usage_background) {
+                let _ = monitor.active_providers();
+            }
         }
         if !self.config.dock_usage {
             self.dock_usage.model = None;

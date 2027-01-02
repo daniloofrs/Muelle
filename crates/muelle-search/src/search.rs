@@ -6,6 +6,7 @@ use std::time::SystemTime;
 use muelle_config::{SearchConfig, SearchKeyword};
 
 use crate::calc;
+use crate::categories::APPS_FOLDER;
 use crate::contents;
 use crate::dictionary::Definition;
 use crate::history::History;
@@ -41,11 +42,13 @@ pub struct Entry {
     pub modified: Option<SystemTime>,
     /// Replaces the usual second line.
     note: Option<Box<str>>,
-    /// The lowercased name, then `words`, in one allocation: the index holds
-    /// up to 200,000 of these.
+    /// The lowercased name, then `words`, then `program`, in one allocation:
+    /// the index holds up to 200,000 of these.
     keys: Box<str>,
     /// Where `words` starts in `keys`.
     words_at: u32,
+    /// Where `program` starts in `keys`.
+    program_at: u32,
     /// Precomputed path-depth penalty for files and folders.
     depth_penalty: i32,
     /// Cached check for `"uninstall"` in the lowercased name.
@@ -60,6 +63,12 @@ impl Entry {
         let is_uninstall = keys.contains("uninstall");
         let words_at = keys.len() as u32;
         keys.push_str(&split_words(&name));
+        let program_at = keys.len() as u32;
+        if kind == Kind::App
+            && let Some(program) = program_name(&target)
+        {
+            keys.push_str(&split_words(program));
+        }
         let depth_penalty = if matches!(kind, Kind::File | Kind::Folder) {
             target.bytes().filter(|&b| b == b'\\').count().min(20) as i32 * 4
         } else {
@@ -72,6 +81,7 @@ impl Entry {
             modified: None,
             keys: keys.into_boxed_str(),
             words_at,
+            program_at,
             depth_penalty,
             is_uninstall,
             note: None,
@@ -86,7 +96,12 @@ impl Entry {
     /// The lowercased name with word boundaries (including camel case) as
     /// spaces.
     fn words(&self) -> &str {
-        &self.keys[self.words_at as usize..]
+        &self.keys[self.words_at as usize..self.program_at as usize]
+    }
+
+    /// The name of an app's program, split like `words`. Empty if unknown.
+    fn program(&self) -> &str {
+        &self.keys[self.program_at as usize..]
     }
 
     /// The first character of each word, for initialism matching ("vsc").
@@ -127,6 +142,27 @@ impl Entry {
             Kind::Definition | Kind::FullDefinition | Kind::Notice => String::new(),
         }
     }
+}
+
+/// The program behind an app, which unlike the shown name is the same in every
+/// language: `cmd` for `{GUID}\cmd.exe`, `Notepad` for
+/// `Microsoft.WindowsNotepad_8wekyb3d8bbwe!App`.
+fn program_name(target: &str) -> Option<&str> {
+    let id = target.strip_prefix(APPS_FOLDER)?;
+    if let Some((_, file)) = id.rsplit_once('\\') {
+        return Some(file.rsplit_once('.').map_or(file, |(stem, _)| stem));
+    }
+    let package = id.split_once('!').map_or(id, |(family, _)| {
+        family.rsplit_once('_').map_or(family, |(name, _)| name)
+    });
+    let (_, name) = package.rsplit_once('.')?;
+    // Windows' own apps would otherwise all be found by "windows".
+    let name = name
+        .strip_prefix("Windows")
+        .filter(|rest| !rest.is_empty())
+        .unwrap_or(name);
+    // Leaves out generated ids and version numbers.
+    name.starts_with(char::is_alphabetic).then_some(name)
 }
 
 fn split_words(name: &str) -> String {
@@ -200,7 +236,8 @@ fn starts_with(mut text: impl Iterator<Item = char>, prefix: &str) -> Option<boo
         .then(|| text.next().is_none())
 }
 
-/// How well `q` (already lowercased and trimmed) matches the entry's name.
+/// How well `q` (already lowercased and trimmed) matches the entry's name, or
+/// else the name of an app's program.
 fn match_score(q: &PreparedQuery<'_>, entry: &Entry) -> Option<i32> {
     let query = q.query;
     let name = entry.lower();
@@ -231,6 +268,15 @@ fn match_score(q: &PreparedQuery<'_>, entry: &Entry) -> Option<i32> {
     }
     if name.contains(query) {
         return Some(400);
+    }
+    // "cmd" finds "Command Prompt" in any language. A whole program name comes
+    // before a file or folder called the same; the start of one comes after
+    // the apps whose shown name has that word.
+    if q.alnum_sep_only
+        && !q.alnum.is_empty()
+        && let Some(whole) = starts_with(entry.program().chars().filter(|&c| c != ' '), &q.alnum)
+    {
+        return Some(if whole { 890 } else { 550 });
     }
     // Loose subsequence matching is only useful on the short app list; on
     // thousands of file names it mostly produces noise.
@@ -1286,6 +1332,53 @@ mod tests {
         assert_eq!(key("vis", &history).as_deref(), Some("vis"));
         let rows = search("yt cats", &apps, &history, &settings());
         assert_eq!(rows[0].badge.as_deref(), Some("yt"));
+    }
+
+    #[test]
+    fn apps_with_translated_names_are_found_by_program() {
+        let app = |name: &str, id: &str| Entry::new(Kind::App, name, format!("{APPS_FOLDER}{id}"));
+        let entries = [
+            app(
+                "コマンド プロンプト",
+                "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\cmd.exe",
+            ),
+            app(
+                "服务",
+                "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\services.msc",
+            ),
+            app("メモ帳", "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App"),
+            app("电卓", "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"),
+            app("エクスプローラー", "Microsoft.Windows.Explorer"),
+            app(
+                "Windows PowerShell",
+                "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe",
+            ),
+            app(
+                "PowerShell 7 (x64)",
+                "Microsoft.AutoGenerated.{A49227EA-5AF0-D494-A3F1-0918A278ED71}",
+            ),
+            // A folder named like a program does not hide the program.
+            Entry::new(Kind::Folder, "cmd", "C:\\Work\\cmd"),
+        ];
+        assert_eq!(top("cmd", &entries), "コマンド プロンプト");
+        assert_eq!(top("CMD", &entries), "コマンド プロンプト");
+        assert_eq!(top("services", &entries), "服务");
+        assert_eq!(top("notepad", &entries), "メモ帳");
+        assert_eq!(top("calc", &entries), "电卓");
+        assert_eq!(top("explorer", &entries), "エクスプローラー");
+        // Apps found by their shown name keep their order.
+        assert_eq!(top("powershell", &entries), "PowerShell 7 (x64)");
+        let apps = [
+            app("ChatGPT", "OpenAI.Codex_2p2nqsd0c76g0!App"),
+            app("Visual Studio Code", "Microsoft.VisualStudioCode"),
+        ];
+        assert_eq!(top("code", &apps), "Visual Studio Code");
+        assert_eq!(top("codex", &apps), "ChatGPT");
+        // Neither the folder nor the publisher of an app is its program.
+        for query in ["1ac1", "v1.0", "microsoft", "8wek", "exe"] {
+            let found = search(query, &entries, &History::default(), &settings());
+            assert!(found.iter().all(|r| r.entry.kind != Kind::App), "{query}");
+        }
     }
 
     #[test]

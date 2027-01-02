@@ -14,7 +14,7 @@ use windows::core::w;
 use crate::search::Entry;
 use crate::shell;
 
-const APPS_FOLDER: &str = "shell:AppsFolder\\";
+pub const APPS_FOLDER: &str = "shell:AppsFolder\\";
 /// Start leaves the apps of a smaller category under "Other".
 const SMALLEST: usize = 3;
 /// Far more than Windows' list takes, in case the file is not what it seems.

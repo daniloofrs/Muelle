@@ -1,7 +1,7 @@
 //! What the launcher shows while it is open.
 
 use crate::categories::Category;
-use crate::launchpad::{self, Apps, Popup, SEARCH_TOP, Screen, Slot};
+use crate::launchpad::{self, Apps, SEARCH_TOP, Screen, Slot};
 use crate::search::Entry;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,12 +36,13 @@ pub struct Launch {
     pub searching: bool,
     pub page: usize,
     pub selected: Option<Slot>,
-    pub popup: Option<Popup>,
-    /// The menu item waiting for a second click.
-    pub confirming: Option<usize>,
     pub user: String,
     /// Hidden apps are listed, to bring them back.
     pub show_hidden: bool,
+    /// Whether the "Pinned" section is shown.
+    pub show_pinned: bool,
+    /// Whether the "Recommended" section is shown.
+    pub show_recommended: bool,
     /// The app whose icon is off its place on the grid.
     pub hold: Option<(Slot, Held)>,
 }
@@ -63,7 +64,16 @@ impl Launch {
         } else {
             Apps::Cards(&sizes)
         };
-        let (pinned, recommended) = (self.pinned.len(), self.recommended.len());
+        let pinned = if self.show_pinned {
+            self.pinned.len()
+        } else {
+            0
+        };
+        let recommended = if self.show_recommended {
+            self.recommended.len()
+        } else {
+            0
+        };
         launchpad::screen(width, height, pinned, recommended, apps, self.page)
     }
 
@@ -123,11 +133,11 @@ impl Launch {
 
     /// Lets go of the icon whose menu has closed, or which was `released`
     /// before one opened. `true` if it now has to settle back.
-    pub fn let_go(&mut self, released: bool) -> bool {
+    pub fn let_go(&mut self, released: bool, menu_open: bool) -> bool {
         let Some((slot, held)) = self.hold else {
             return false;
         };
-        let closed = held == Held::Open && self.popup.is_none();
+        let closed = held == Held::Open && !menu_open;
         if !closed && !(released && held == Held::Pressed) {
             return false;
         }
@@ -135,5 +145,111 @@ impl Launch {
         // No highlight appears around it until the pointer moves again.
         self.selected = None;
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::launchpad::Heading;
+    use crate::search::Kind;
+
+    fn app(name: &str) -> Entry {
+        Entry::new(Kind::App, name, name)
+    }
+
+    fn launch(show_pinned: bool, show_recommended: bool) -> Launch {
+        Launch {
+            width: 1536.0,
+            height: 863.0,
+            pinned: (0..4).map(|i| app(&format!("Pinned {i}"))).collect(),
+            recommended: vec![
+                (app("New app"), "Recently added".to_string()),
+                (app("New file"), "Yesterday".to_string()),
+            ],
+            apps: (0..20).map(|i| app(&format!("App {i}"))).collect(),
+            groups: Vec::new(),
+            inside: None,
+            searching: false,
+            page: 0,
+            selected: None,
+            user: "Muelle".into(),
+            show_hidden: false,
+            show_pinned,
+            show_recommended,
+            hold: None,
+        }
+    }
+
+    fn has_heading(screen: &Screen, wanted: Heading) -> bool {
+        screen
+            .headings
+            .iter()
+            .any(|(heading, _)| *heading == wanted)
+    }
+
+    #[test]
+    fn hidden_sections_leave_the_layout_and_keep_their_items() {
+        let all = launch(true, true);
+        let shown = all.screen();
+        assert!(has_heading(&shown, Heading::Pinned));
+        assert!(has_heading(&shown, Heading::Recommended));
+        let first_app = shown.area(Slot::App(0)).expect("first app shown").top;
+
+        // Only Recommended: Pinned takes no room, and its items are still there
+        // for when the switch is turned back on.
+        let no_pins = launch(false, true);
+        let screen = no_pins.screen();
+        assert!(!has_heading(&screen, Heading::Pinned));
+        assert!(screen.area(Slot::Pinned(0)).is_none());
+        assert_eq!(no_pins.pinned.len(), 4);
+        assert!(has_heading(&screen, Heading::Recommended));
+        assert!(screen.area(Slot::Recommended(0)).is_some());
+        let pinned_heading = shown
+            .headings
+            .iter()
+            .find(|(heading, _)| *heading == Heading::Pinned)
+            .unwrap()
+            .1
+            .top;
+        let recommended_heading = screen
+            .headings
+            .iter()
+            .find(|(heading, _)| *heading == Heading::Recommended)
+            .unwrap()
+            .1
+            .top;
+        assert_eq!(
+            recommended_heading, pinned_heading,
+            "Recommended takes Pinned's place at the top"
+        );
+        assert!(screen.area(Slot::App(0)).unwrap().top < first_app);
+
+        // Only Pinned: Recommended goes away and All apps moves up too.
+        let no_recommended = launch(true, false);
+        let screen = no_recommended.screen();
+        assert!(has_heading(&screen, Heading::Pinned));
+        assert!(!has_heading(&screen, Heading::Recommended));
+        assert!(screen.area(Slot::Recommended(0)).is_none());
+        assert_eq!(no_recommended.recommended.len(), 2);
+        assert!(screen.area(Slot::App(0)).unwrap().top < first_app);
+
+        // Neither: All apps starts right under the search field, with no gap.
+        let bare = launch(false, false).screen();
+        assert!(!has_heading(&bare, Heading::Pinned));
+        assert!(!has_heading(&bare, Heading::Recommended));
+        assert!(has_heading(&bare, Heading::AllApps));
+        let all_apps = bare
+            .headings
+            .iter()
+            .find(|(heading, _)| *heading == Heading::AllApps)
+            .expect("All apps heading")
+            .1
+            .top;
+        assert!(all_apps < screen.area(Slot::App(0)).unwrap().top);
+        assert!(
+            all_apps < shown.area(Slot::Recommended(0)).unwrap().top,
+            "without sections All apps takes the top"
+        );
     }
 }

@@ -34,7 +34,7 @@ for (const file of readdirSync(source).filter((name) => /\.tsx?$/.test(name))) {
     }),
   );
 }
-const texts = Object.fromEntries(["en", "es", "fr", "de", "zh", "zh-TW", "hi", "ar", "bn", "pt", "ru", "ko", "fa", "tr", "it"].map((language) => [
+const texts = Object.fromEntries(["en", "es", "fr", "de", "zh", "zh-TW", "hi", "ar", "bn", "pt", "ru", "ko", "fa", "tr", "it", "vi", "id"].map((language) => [
   language, JSON.parse(readFileSync(path.join(source, "i18n", `${language}.json`), "utf8")),
 ]));
 const base = {
@@ -76,6 +76,8 @@ const base = {
     style: "spotlight",
     launchBlur: true,
     launchDim: 30,
+    launchShowPinned: true,
+    launchShowRecommended: true,
     theme: "dock",
     glass: true,
     opacity: 80,
@@ -146,12 +148,16 @@ function fixture(
     now = 0,
     close;
   const loaded = { ...base, ...config };
-  const gallery = section === "gallery";
+  const live = section === "live";
+  const spotlight = section === "spotlight";
+  const gallery = section === "gallery" || live;
   const weather = section === "weather";
   const making = section === "mascotMaker";
   const weatherCalls = [];
   const wallpaperCalls = [],
     wallpaperPreviews = [],
+    liveCalls = [],
+    cleanups = [],
     slideshowCalls = [],
     clockPicks = [],
     mascotPreviews = [],
@@ -180,7 +186,7 @@ function fixture(
       const index = stateIndex++;
       if (!(index in states))
         states[index] =
-          !gallery && !weather && !making && index === 0
+          !gallery && !weather && !making && !spotlight && index === 0
             ? { ...loaded }
             : !gallery && !weather && !making && initial === "dock"
               ? section
@@ -316,6 +322,19 @@ function fixture(
             return typeof galleryNative.selection === "function"
               ? galleryNative.selection()
               : (galleryNative.selection ?? null);
+          case "live_wallpapers":
+            liveCalls.push({ query: args.query, path: args.path });
+            return galleryNative.list(args);
+          case "live_wallpaper_selection":
+            return galleryNative.liveSelection ?? null;
+          case "apply_live_wallpaper":
+            liveCalls.push({ apply: args.live });
+            return galleryNative.applyLive?.(args.live, (value) =>
+              args.progress.onmessage(value),
+            );
+          case "cancel_live_wallpaper":
+            liveCalls.push("cancel");
+            return;
           case "apply_wallpaper":
             wallpaperCalls.push({ ...args });
             return galleryNative.apply?.(args.id);
@@ -374,8 +393,13 @@ function fixture(
           id === "react" &&
           (filename === path.join(source, "App.tsx") ||
             (making && filename === path.join(source, "MascotMaker.tsx")) ||
+            (spotlight &&
+              filename === path.join(source, "FeatureSpotlight.tsx")) ||
             (gallery &&
-              filename === path.join(source, "WallpaperGallery.tsx")) ||
+              [
+                path.join(source, "WallpaperGallery.tsx"),
+                path.join(source, "LiveWallpapers.tsx"),
+              ].includes(filename)) ||
             (weather &&
               filename === path.join(source, "WeatherSettings.tsx")) ||
             (section === "searchSection" &&
@@ -400,14 +424,22 @@ function fixture(
   }
   const { App } = load(path.join(source, "App.tsx"));
   const { WallpaperGallery } = load(path.join(source, "WallpaperGallery.tsx"));
+  const { LiveWallpapers } = load(path.join(source, "LiveWallpapers.tsx"));
   const { WeatherSettings } = load(path.join(source, "WeatherSettings.tsx"));
   const { SearchSection } = load(path.join(source, "SearchSection.tsx"));
   const { MascotMaker } = load(path.join(source, "MascotMaker.tsx"));
   function render() {
     stateIndex = refIndex = 0;
     effects.length = 0;
+    if (spotlight)
+      return load(path.join(source, "FeatureSpotlight.tsx")).FeatureSpotlight({
+        t: texts.en,
+        items: load(path.join(source, "whatsNew.ts")).FEATURE_ANNOUNCEMENTS,
+        onSelect() {},
+        onDismiss() {},
+      });
     return gallery
-      ? WallpaperGallery({
+      ? (live ? LiveWallpapers : WallpaperGallery)({
           texts: texts[loaded.language],
           onApplied: (preview) => wallpaperPreviews.push(preview),
         })
@@ -453,6 +485,19 @@ function fixture(
     themes: nativeWindow.themes,
     wallpaperCalls,
     wallpaperPreviews,
+    liveCalls,
+    async turn(ms) {
+      await this.rerun();
+      await this.advance(ms);
+      await this.rerun();
+    },
+    /** Renders again and runs every effect anew, as if all had changed. */
+    async rerun() {
+      cleanups.splice(0).forEach((clean) => clean?.());
+      render();
+      cleanups.push(...effects.map((effect) => effect()));
+      await settle();
+    },
     slideshowCalls,
     clockPicks,
     mascotPreviews,
@@ -476,9 +521,9 @@ function fixture(
     },
     async mount() {
       render();
-      const cleanup = effects.map((effect) => effect());
+      cleanups.push(...effects.map((effect) => effect()));
       await settle();
-      return () => cleanup.forEach((fn) => fn?.());
+      return () => cleanups.splice(0).forEach((fn) => fn?.());
     },
     change(label, value) {
       find(
@@ -641,6 +686,144 @@ const wallpaperButtons = (view) =>
     .sort(
       (a, b) => a.props["data-wallpaper-id"] - b.props["data-wallpaper-id"],
     );
+
+const liveButtons = (view) =>
+  [...elements(view.body())].filter(
+    (node) => node.type === "button" && "data-live-wallpaper-id" in node.props,
+  );
+const liveItem = (id, more = {}) => ({
+  id,
+  title: `Video ${id}`,
+  file: `video-${id}.3840x2160.jpg`,
+  uhd: true,
+  ...more,
+});
+/** Mounts the video gallery and brings it into view. */
+async function liveView(native) {
+  const seen = [];
+  globalThis.IntersectionObserver = class {
+    constructor(callback) {
+      seen.push(() => callback([{ isIntersecting: true }]));
+    }
+    observe() {}
+    disconnect() {}
+  };
+  const view = fixture("live", {}, undefined, native);
+  const body = view.body();
+  [...elements(body)].find(
+    (node) => node.props.className === "live-wallpapers",
+  ).props.ref.current = {};
+  await view.mount();
+  return { view, show: () => seen[0]() };
+}
+
+test("the video gallery asks its site for nothing until it is about to be seen", async () => {
+  const { view, show } = await liveView({
+    list: () => ({ items: [liveItem(1)], next: null }),
+  });
+  assert.deepEqual(view.liveCalls, []);
+  show();
+  await view.rerun();
+  assert.deepEqual(view.liveCalls, [{ query: "", path: "/" }]);
+  assert.equal(liveButtons(view).length, 1);
+  // Only pictures until the pointer rests on one, and by link.
+  const html = renderToStaticMarkup(view.body());
+  assert.ok(!html.includes("<video"));
+  assert.ok(
+    html.includes(
+      'src="https://motionbgs.com/i/c/364x205/media/1/video-1.3840x2160.jpg.webp"',
+    ),
+  );
+  liveButtons(view)[0].props.onPointerEnter();
+  liveButtons(view)[0].props.onPointerLeave();
+  await view.advance(1000);
+  assert.ok(
+    !renderToStaticMarkup(view.body()).includes("<video"),
+    "a pointer passing by loads no clip",
+  );
+  liveButtons(view)[0].props.onPointerEnter();
+  await view.advance(180);
+  assert.ok(
+    renderToStaticMarkup(view.body()).includes(
+      'src="https://motionbgs.com/media/1/video-1.960x540.mp4"',
+    ),
+  );
+  liveButtons(view)[0].props.onPointerLeave();
+  assert.ok(!renderToStaticMarkup(view.body()).includes("<video"));
+});
+
+test("only the chosen video downloads, can be cancelled, and a failure keeps the old mark", async () => {
+  let report, finish, fail;
+  const { view, show } = await liveView({
+    list: () => ({ items: [liveItem(1), liveItem(2)], next: null }),
+    preview: () => "data:image/jpeg;base64,TkVX",
+    applyLive: (_, progress) => {
+      report = progress;
+      return new Promise((resolve, reject) => {
+        finish = resolve;
+        fail = reject;
+      });
+    },
+  });
+  show();
+  await view.rerun();
+  assert.ok(!view.liveCalls.some((call) => call.apply));
+  const first = liveButtons(view)[0].props.onClick();
+  void first;
+  report({ received: 30, total: 60 });
+  assert.ok(liveButtons(view).every((button) => button.props.disabled));
+  assert.ok(renderToStaticMarkup(view.body()).includes("50 %"));
+  view.button(texts.en.liveWallpaperCancel);
+  assert.equal(view.liveCalls.at(-1), "cancel");
+  fail("cancelled");
+  await settle();
+  assert.equal(liveButtons(view)[0].props["aria-pressed"], false);
+  assert.ok(
+    !renderToStaticMarkup(view.body()).includes(texts.en.wallpaperApplyError),
+    "cancelling is not an error",
+  );
+  liveButtons(view)[1].props.onClick();
+  finish();
+  await settle();
+  assert.equal(liveButtons(view)[1].props["aria-pressed"], true);
+  assert.deepEqual(view.wallpaperPreviews, ["data:image/jpeg;base64,TkVX"]);
+  liveButtons(view)[0].props.onClick();
+  fail("offline");
+  await settle();
+  assert.equal(liveButtons(view)[1].props["aria-pressed"], true);
+  assert.ok(
+    renderToStaticMarkup(view.body()).includes(texts.en.wallpaperApplyError),
+  );
+});
+
+test("more videos come four rows at a time and then from the next page, without repeats", async () => {
+  const { view, show } = await liveView({
+    list: ({ path }) =>
+      path === "/"
+        ? {
+            items: Array.from({ length: 15 }, (_, index) => liveItem(index)),
+            next: "/2/",
+          }
+        : { items: [liveItem(14), liveItem(15)], next: null },
+  });
+  show();
+  await view.rerun();
+  assert.equal(liveButtons(view).length, 12);
+  view.button(texts.en.liveWallpaperMore);
+  await settle();
+  assert.deepEqual(view.liveCalls.at(-1), { query: "", path: "/2/" });
+  assert.equal(liveButtons(view).length, 16);
+  assert.ok(
+    !renderToStaticMarkup(view.body()).includes(texts.en.liveWallpaperMore),
+  );
+});
+
+test("every language names every list of the video gallery", () => {
+  for (const [language, text] of Object.entries(texts)) {
+    assert.equal(text.liveWallpaperCategories.length, 13, language);
+    assert.ok(text.liveWallpaperCategories.every(Boolean), language);
+  }
+});
 
 const rotationToggle = (view) =>
   [...elements(view.body())].find(
@@ -1049,6 +1232,7 @@ test("retired Windows status-item overrides expose no controls and create no sav
             texts[language].menuBarSystemMonitor,
             texts[language].weatherShow,
             texts[language].menuBarNotifications,
+            texts[language].menuBarInputLanguage,
             texts[language].menuBarAllDisplays,
             texts[language].menuBarDimInactive,
             texts[language].menuBarSystemMonitorTemps,
@@ -1082,11 +1266,11 @@ test("retired Windows status-item overrides expose no controls and create no sav
             texts[language].menuBarUsageSeparate,
             texts[language].islandHoverExpand,
             texts[language].musicVisualizer,
-            texts[language].menuBarIslandMerged,
             texts[language].menuBarIslandCoverTint,
             texts[language].menuBarIslandDarkPopups,
             texts[language].menuBarUsagePercent,
             texts[language].menuBarUsageWeekly,
+            texts[language].aiUsageBackground,
             texts[language].menuBarUsageManualSpacing,
           ],
         );
@@ -1477,11 +1661,6 @@ test("the player design and the merged island show only where they apply, and ea
                 state,
               );
               assert.equal(
-                Boolean(row(view, t.menuBarIslandMerged)?.props.open),
-                islandShown && menuBarIslandStyle !== "bubble",
-                state,
-              );
-              assert.equal(
                 Boolean(row(view, t.menuBarIslandDarkPopups)?.props.open),
                 islandShown || usageSeparate,
                 state,
@@ -1498,13 +1677,11 @@ test("the player design and the merged island show only where they apply, and ea
       );
     assert.equal(control(t.menuBarPlayerStyle).props.value, "classic");
     assert.deepEqual(control(t.menuBarPlayerStyle).props.options.map((option) => option.value), ["classic", "card"]);
-    assert.equal(control(t.menuBarIslandMerged).props.checked, true);
     assert.equal(control(t.menuBarIslandDarkPopups).props.checked, true);
     assert.equal(control(t.menuBarIslandAiNotices).props.checked, true);
     assert.equal(control(t.menuBarShelf).props.checked, false);
     for (const [label, value, patch] of [
       [t.menuBarPlayerStyle, "card", { menuBarPlayerStyle: "card" }],
-      [t.menuBarIslandMerged, false, { menuBarIslandMerged: false }],
       [t.menuBarIslandDarkPopups, false, { menuBarIslandDarkPopups: false }],
       [t.menuBarIslandAiNotices, true, { menuBarIslandAiNotices: true }],
       [t.menuBarShelf, true, { menuBarShelf: true }],
@@ -1598,6 +1775,27 @@ test("the menu bar icon starts as Windows and a refused picture says why without
     await settle();
     assert.equal(view.calls.length, saved);
     assert.equal(view.iconPicks.at(-1).current, native.icon);
+  } finally {
+    unmount();
+  }
+});
+
+test("the input language indicator is on by default and can be turned off", async () => {
+  const view = fixture("menubar", { menuBarInputLanguage: undefined });
+  const tile = () =>
+    [...elements(view.body())].find(
+      (node) =>
+        node.props.label === texts.en.menuBarInputLanguage &&
+        "checked" in node.props,
+    ).props.checked;
+  const unmount = await view.mount();
+  try {
+    assert.equal(tile(), true);
+    view.change(texts.en.menuBarInputLanguage, false);
+    view.fire(32);
+    await settle();
+    assert.equal(tile(), false);
+    assert.deepEqual(view.calls, [{ menuBarInputLanguage: false }]);
   } finally {
     unmount();
   }
@@ -1823,8 +2021,15 @@ test("Santa is the default mascot, all saved choices stay available, and the pic
     );
     // On by default, as in the dock.
     assert.equal(companion.props.checked, true);
+    const roams = [...elements(view.body())].find(
+      (node) =>
+        node.props.label === texts.en.mascotRoams && "checked" in node.props,
+    );
+    // It stays on the Dock unless let out.
+    assert.equal(roams.props.checked, false);
     view.change(texts.en.mascotCharacter, "cat");
     view.change(texts.en.mascotAlwaysVisible, false);
+    view.change(texts.en.mascotRoams, true);
     view.change(texts.en.mascotBreak, true);
     view.fire(32);
     await settle();
@@ -1832,6 +2037,7 @@ test("Santa is the default mascot, all saved choices stay available, and the pic
       {
         mascotCharacter: "cat",
         mascotAlwaysVisible: false,
+        mascotRoams: true,
         mascotBreakReminder: true,
       },
     ]);
@@ -1934,12 +2140,42 @@ test("a mascot chosen on the site is shown before it is used, also with the masc
     undefined,
     { mascotLink: link },
   );
-  const unmount = await view.mount();
+  const prevDocument = globalThis.document;
+  const scrollCalls = [];
+  const fakeAnchor = {
+    scrollIntoView(opts) {
+      scrollCalls.push(opts);
+    },
+  };
+  globalThis.document = {
+    querySelector(selector) {
+      if (selector === '[data-spotlight-target="mascot-maker"]') {
+        return {
+          closest(parentSelector) {
+            return parentSelector === ".subrow" ? fakeAnchor : null;
+          },
+          scrollIntoView(opts) {
+            scrollCalls.push(opts);
+          },
+        };
+      }
+      return null;
+    },
+  };
+  let unmount = await view.mount();
   const maker = () =>
     [...elements(view.body())].find((node) => "onUse" in node.props);
   try {
     await settle();
+    unmount();
+    unmount = await view.mount();
     assert.equal(maker()?.props.link, link);
+    assert.ok(
+      scrollCalls.length >= 1 &&
+        scrollCalls[0].behavior === "smooth" &&
+        scrollCalls[0].block === "center",
+      "opening a mascot deep link scrolls directly to the mascot section",
+    );
     view.fire(32);
     await settle();
     assert.deepEqual(
@@ -1960,6 +2196,7 @@ test("a mascot chosen on the site is shown before it is used, also with the masc
     ]);
   } finally {
     unmount();
+    globalThis.document = prevDocument;
   }
 });
 
@@ -4180,9 +4417,11 @@ test("mascot maker requires a description to copy the prompt and uses text shimm
 
 test("sidebar feature spotlight guides users to new features, supports minimalist multi-release rotation, and scrolls directly to the target", async () => {
   const t = texts.en;
-  const { pendingAnnouncements, FEATURE_ANNOUNCEMENTS } = await import(
-    "../src/whatsNew.ts"
-  );
+  const { pendingAnnouncements, FEATURE_ANNOUNCEMENTS: announced } =
+    await import("../src/whatsNew.ts");
+  const videos = "live-wallpapers-0.1.61";
+  assert.equal(announced[0].id, videos, "the newest feature comes first");
+  const FEATURE_ANNOUNCEMENTS = announced.slice(1);
 
   // Multi-release filtering & ordering.
   const catalog = [
@@ -4220,11 +4459,10 @@ test("sidebar feature spotlight guides users to new features, supports minimalis
   );
 
   // Minimalist multi-announcement dots (no 1/2 counter), hover pause, and dismissal callback.
-  const { FeatureSpotlight } = await import("../src/FeatureSpotlight.tsx");
-  let jumpedTo = null;
+  const { SpotlightCard } = await import("../src/FeatureSpotlight.tsx");
   let dismissedId = null;
   const pauseStates = [];
-  const multiTree = FeatureSpotlight({
+  const multiTree = SpotlightCard({
     t,
     items: catalog,
     index: 0,
@@ -4232,21 +4470,23 @@ test("sidebar feature spotlight guides users to new features, supports minimalis
     onDismiss: (id) => {
       dismissedId = id;
     },
-    onJump: (idx) => {
-      jumpedTo = idx;
-    },
-    onPauseChange: (paused) => {
+    onHold: (paused) => {
       pauseStates.push(paused);
     },
   });
   const multiHtml = renderToStaticMarkup(multiTree);
   assert.ok(!multiHtml.includes("1/2"), "minimalist card omits numeric 1/2 counter");
   const dots = [...elements(multiTree)].filter(
-    (node) => node.type === "button" && node.props.className === "spotlight-dot-btn",
+    (node) => node.props.className === "spotlight-dot",
   );
   assert.equal(dots.length, 2, "multi-release spotlight shows one minimal dot per announcement");
-  dots[1].props.onClick();
-  assert.equal(jumpedTo, 1);
+  assert.deepEqual(
+    [...elements(multiTree)]
+      .filter((node) => node.type === "button")
+      .map((node) => node.props.className),
+    ["spotlight-dismiss", "spotlight-action"],
+    "the dots only show the turn: they are no extra buttons",
+  );
   multiTree.props.onMouseEnter();
   multiTree.props.onMouseLeave();
   assert.deepEqual(pauseStates, [true, false]);
@@ -4289,7 +4529,10 @@ test("sidebar feature spotlight guides users to new features, supports minimalis
           typeof node.type === "function" &&
           node.type.name === "FeatureSpotlight",
       );
-      return comp ? comp.type(comp.props) : null;
+      const items = comp?.props.items.filter(({ id }) => id !== videos);
+      return items?.length
+        ? SpotlightCard({ ...comp.props, items, index: 0, onHold() {} })
+        : null;
     };
     const rendered = spotlightNode();
     assert.ok(rendered, "custom mascot spotlight appears in the sidebar");
@@ -4302,7 +4545,7 @@ test("sidebar feature spotlight guides users to new features, supports minimalis
     );
     const sidebarHtml = renderToStaticMarkup(sidebar);
     assert.ok(
-      sidebarHtml.indexOf('data-spotlight-id="custom-mascots-0.1.55"') <
+      sidebarHtml.indexOf(`data-spotlight-id="${videos}"`) <
         sidebarHtml.indexOf(t.githubTitle),
       "spotlight card sits above the GitHub card",
     );
@@ -4340,5 +4583,62 @@ test("sidebar feature spotlight guides users to new features, supports minimalis
     }
   } finally {
     globalThis.document = prevDocument;
+  }
+});
+
+test("the sidebar card takes turns by itself without drawing the rest of the window", async () => {
+  const view = fixture("spotlight");
+  const cleanup = await view.mount();
+  const shown = () => view.render().props;
+  assert.equal(shown().index, 0);
+  await view.turn(5500);
+  assert.equal(shown().index, 1);
+  await view.turn(5500);
+  assert.equal(shown().index, 0, "it starts over after the last");
+  shown().onHold(true);
+  await view.turn(20000);
+  assert.equal(shown().index, 0, "it waits under the pointer");
+  shown().onDismiss(shown().items[0].id);
+  await view.turn(5500);
+  assert.equal(shown().index, 1, "closing one lets go of it");
+  cleanup();
+  assert.equal(view.timers.size, 0);
+});
+
+test("aiUsageBackground is off by default and persists from Island and Dock usage controls", async () => {
+  const island = fixture("island", {
+    menuBar: true,
+    aiUsage: true,
+    aiUsageBackground: false,
+  });
+  const unmountIsland = await island.mount();
+  try {
+    const toggle = [...elements(island.body())].find(
+      (node) =>
+        node.props?.label === texts.en.aiUsageBackground &&
+        "checked" in node.props,
+    );
+    assert.ok(toggle, "toggle is rendered in the Island AI usage card");
+    assert.equal(toggle.props.checked, false);
+    island.change(texts.en.aiUsageBackground, true);
+    island.fire(32);
+    await settle();
+    assert.deepEqual(island.calls, [{ aiUsageBackground: true }]);
+  } finally {
+    unmountIsland();
+  }
+
+  const dock = fixture("dock", {
+    dockUsage: true,
+    aiUsageBackground: false,
+  });
+  const unmountDock = await dock.mount();
+  try {
+    dock.change(texts.en.aiUsageBackground, true);
+    dock.fire(32);
+    await settle();
+    assert.deepEqual(dock.calls, [{ aiUsageBackground: true }]);
+  } finally {
+    unmountDock();
   }
 });

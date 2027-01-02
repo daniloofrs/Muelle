@@ -110,21 +110,37 @@ pub fn update_preferences(
     path: &Path,
     patch: serde_json::Map<String, serde_json::Value>,
 ) -> Result<Config, ConfigError> {
+    const DOCKS: [&str; 6] = [
+        "version",
+        "pinned",
+        "groups",
+        "pinnedFolders",
+        "recent",
+        "taskbarPins",
+    ];
+    merge(path, patch, &DOCKS)
+}
+
+/// Brings back a backup the user saved (issue #511): preferences, and what
+/// they pinned too. Recent apps and the taskbar's pins are this computer's.
+pub fn restore_backup(
+    path: &Path,
+    backup: serde_json::Map<String, serde_json::Value>,
+) -> Result<Config, ConfigError> {
+    merge(path, backup, &["version", "recent", "taskbarPins"])
+}
+
+/// Writes the known fields of `patch`, except those in `kept`.
+fn merge(
+    path: &Path,
+    patch: serde_json::Map<String, serde_json::Value>,
+    kept: &[&str],
+) -> Result<Config, ConfigError> {
     update(path, |saved| {
         let mut fields = serde_json::to_value(saved.unwrap_or_default())?;
         if let Some(fields) = fields.as_object_mut() {
             for (key, value) in patch {
-                if fields.contains_key(&key)
-                    && !matches!(
-                        key.as_str(),
-                        "version"
-                            | "pinned"
-                            | "groups"
-                            | "pinnedFolders"
-                            | "recent"
-                            | "taskbarPins"
-                    )
-                {
+                if fields.contains_key(&key) && !kept.contains(&key.as_str()) {
                     fields.insert(key, value);
                 }
             }

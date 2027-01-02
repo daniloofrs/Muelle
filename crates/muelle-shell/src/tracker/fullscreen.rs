@@ -3,7 +3,10 @@
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, POINT, RECT},
-        Graphics::Gdi::ClientToScreen,
+        Graphics::Gdi::{
+            ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+            MonitorFromWindow,
+        },
         System::Threading::GetCurrentProcessId,
         UI::WindowsAndMessaging::{
             EnumWindows, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetClientRect, GetForegroundWindow,
@@ -15,7 +18,7 @@ use windows::{
     core::BOOL,
 };
 
-use super::{covers, is_cloaked, is_desktop, is_task_switcher, process_image};
+use super::{covers, is_cloaked, is_desktop, is_switch_transient, is_task_switcher, process_image};
 
 /// Returns `true` if the foreground window covers the entire `screen`
 /// (for example, video, presentation, or game). The desktop does not count,
@@ -57,10 +60,45 @@ pub fn foreground_is_fullscreen(screen: RECT) -> bool {
 /// another display. The window in front counts first; otherwise the top app
 /// window on `screen` decides. Without this, clicking on one display brought
 /// the menu bar back over a game or video still full screen on the other.
+/// What the user opened in front of the game itself, such as Start with the
+/// Windows key, takes them out of it: the bar shows, as the taskbar would.
 #[must_use]
 pub fn display_is_fullscreen(screen: RECT) -> bool {
     foreground_is_fullscreen(screen)
-        || top_window_on(screen).is_some_and(|hwnd| fullscreen_owner_chain(hwnd, screen))
+        || (!foreground_is_on(screen)
+            && top_window_on(screen).is_some_and(|hwnd| fullscreen_owner_chain(hwnd, screen)))
+}
+
+/// Whether the user works on `screen`: the window in front is one they see
+/// there. The desktop spans every display, so it says nothing.
+fn foreground_is_on(screen: RECT) -> bool {
+    // SAFETY: Read-only queries on the foreground window.
+    let front = unsafe { GetForegroundWindow() };
+    window_is_on(front, screen)
+}
+
+/// By its display and not by its rectangle: a maximized window reaches a few
+/// pixels into the display beside it.
+pub(super) fn window_is_on(hwnd: HWND, screen: RECT) -> bool {
+    let mut monitor = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: Read-only queries with a stack output of the size it states.
+    unsafe {
+        !hwnd.is_invalid()
+            && !is_desktop(hwnd)
+            && !is_switch_transient(hwnd)
+            && IsWindowVisible(hwnd).as_bool()
+            && !IsIconic(hwnd).as_bool()
+            && !is_cloaked(hwnd)
+            && GetMonitorInfoW(
+                MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST),
+                &mut monitor,
+            )
+            .as_bool()
+            && monitor.rcMonitor == screen
+    }
 }
 
 /// The highest window in z-order that shows on `screen` and could be an app
@@ -302,7 +340,7 @@ pub(super) fn fills_screen(hwnd: HWND, screen: RECT) -> bool {
         };
         ClientToScreen(hwnd, &mut top_left).as_bool()
             && ClientToScreen(hwnd, &mut bottom_right).as_bool()
-            && covers(
+            && content_fills(
                 RECT {
                     left: top_left.x,
                     top: top_left.y,
@@ -312,4 +350,17 @@ pub(super) fn fills_screen(hwnd: HWND, screen: RECT) -> bool {
                 screen,
             )
     }
+}
+
+/// Whether the content of a window that covers `screen` fills it too. Some
+/// borderless games are as large as the display but sit a window border up and
+/// to the left of it (Dota 2, issue #508).
+pub(super) fn content_fills(content: RECT, screen: RECT) -> bool {
+    /// The border of a window at 300 % scaling.
+    const BORDER: i32 = 24;
+    covers(content, screen)
+        || (content.right - content.left >= screen.right - screen.left
+            && content.bottom - content.top >= screen.bottom - screen.top
+            && (0..=BORDER).contains(&(screen.left - content.left))
+            && (0..=BORDER).contains(&(screen.top - content.top)))
 }

@@ -9,8 +9,6 @@
 
   Linux support is under development. Read [our letter to Linux users](https://github.com/crafter-station/Muelle/blob/linux-port/LINUX.md).
 
-  **English** · [Español](README.es.md) · [Français](README.fr.md) · [فارسی](README.fa.md) · [Deutsch](README.de.md)
-
 </div>
 
 > [!NOTE]
@@ -71,7 +69,7 @@
 - Dock and menu bar visibility: always visible, automatic, or intelligent
   (hidden only while the active window reaches under them).
 - Appearance: follow Windows, or pick Light, Dark, Frosted glass, Clear or
-  Liquid Glass; plus a wallpaper gallery with optional automatic changes.
+  Liquid Glass; plus a wallpaper gallery with optional automatic changes and live video backgrounds.
   Previews are bundled; originals download once and Windows handles rotation offline.
 - An optional system monitor in the menu bar: CPU, memory and network speed.
 - An optional Dock card with the battery of your mouse, keyboard and headset.
@@ -91,6 +89,9 @@
   the recycle bin and a daily hello. Santa is the default; Claude's crab, a cat,
   a fox, a capybara, a mochi and a girl remain available. Saved choices are kept;
   an optional break reminder is off by default.
+- Let the mascot out in Settings → Dock → *Roams the desktop*: it walks on top of
+  your windows, floats on a balloon, climbs the sides of the screen and hangs from
+  the menu bar. Pick it up, throw it, or pull it while it hangs. Off by default.
 - Optional battery levels for compatible connected mice and headsets. Enable
   Settings → Menu bar → *Show accessory battery*; it is off by default.
 - A top menu bar with the app in front, clock, network, volume and battery, the

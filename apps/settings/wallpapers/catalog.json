@@ -56,11 +56,11 @@
   {
     "id": 7,
     "name": "desktop-07.jpg",
-    "source": "replacements/desktop-07.jpg",
-    "bytes": 825828,
-    "sha256": "84f9d7536c3f0b7541794370666bfb1dc7655f778621955be2c9159412f63823",
-    "width": 3344,
-    "height": 1882
+    "source": "replacements/desktop-07-v2.jpg",
+    "bytes": 1321204,
+    "sha256": "4969a8db8e6804cd5dd0de5a3f03bbee50b7045c55a6ed628884604185cb1812",
+    "width": 2400,
+    "height": 1600
   },
   {
     "id": 8,

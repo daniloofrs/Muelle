@@ -10,6 +10,7 @@ mod programs;
 mod switching;
 mod tooltip;
 
+pub use flyouts::dismiss_open_panel;
 pub use focus::{PanelFocus, take_focus_from_panel};
 pub use hidden_icons::{
     close_hidden_icons, follow_hidden_icons, hidden_icons_lost_focus, hidden_icons_open,
@@ -218,6 +219,19 @@ pub fn open_sound_from(origin: Origin) {
     } else {
         let _ = open_from("ms-settings:sound", origin);
     }
+}
+
+/// Opens the Windows 11 Bluetooth quick settings flyout anchored to `origin`,
+/// falling back to the Bluetooth settings page on Windows 10 or older builds.
+pub fn open_bluetooth_from(origin: Origin) {
+    if crate::system::is_windows_11() {
+        panels::arm(origin);
+        if open_from("ms-controlcenter:bluetooth", origin).is_ok() {
+            return;
+        }
+        panels::cancel();
+    }
+    let _ = open_from("ms-settings:bluetooth", origin);
 }
 
 /// Opens the notification center and calendar: Win+N on Windows 11. Windows

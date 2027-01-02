@@ -6,7 +6,10 @@
 use std::{
     cell::Cell,
     path::PathBuf,
-    sync::{Mutex, PoisonError},
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::SystemTime,
 };
 
@@ -87,6 +90,8 @@ thread_local! {
 }
 /// What a worker read of the wallpaper, until the window's thread takes it.
 static READ: Mutex<Option<Sample>> = Mutex::new(None);
+/// Prevents overlapping sampling threads when a live wallpaper engine is slow.
+static SAMPLING: AtomicBool = AtomicBool::new(false);
 
 pub struct Widget {
     pub hwnd: HWND,
@@ -100,6 +105,8 @@ pub struct Widget {
     sample: Option<Sample>,
     /// The wallpaper Windows showed when it was last read.
     wallpaper: Option<SystemTime>,
+    /// Whether a live wallpaper host (e.g. Wallpaper Engine) was active last check.
+    live_wallpaper: bool,
     drawn: Option<Drawn>,
     /// Empty room around the text, in pixels.
     margin: i32,
@@ -156,6 +163,7 @@ impl Widget {
             own: None,
             sample: None,
             wallpaper: None,
+            live_wallpaper: false,
             drawn: None,
             margin: 0,
             size: (0, 0),
@@ -378,25 +386,43 @@ impl Widget {
         false
     }
 
-    /// Whether Windows shows another picture than the one last read, as its
-    /// slideshow does without telling.
+    /// Whether Windows shows another picture than the one last read (as its
+    /// slideshow does without telling), or a live wallpaper engine is active on
+    /// this monitor (#518).
     pub fn wallpaper_changed(&mut self) -> bool {
         let now = wallpaper_stamp();
-        now != std::mem::replace(&mut self.wallpaper, now)
+        let file_changed = now != std::mem::replace(&mut self.wallpaper, now);
+        let live = muelle_shell::imagery::has_live_wallpaper(self.hwnd.0 as isize);
+        let live_changed = live != std::mem::replace(&mut self.live_wallpaper, live);
+        file_changed || live || live_changed
     }
 
     /// Reads the wallpaper behind the text on a worker; `Event::Sampled`
     /// follows.
     pub fn read_wallpaper(&self, monitor: &Monitor) {
+        if SAMPLING
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
         let (hwnd, screen) = (self.hwnd.0 as isize, monitor.screen);
         let (margin, mut rect) = (self.margin, RECT::default());
         // SAFETY: Our own live window.
         if unsafe { GetWindowRect(self.hwnd, &mut rect) }.is_err() {
+            SAMPLING.store(false, Ordering::Release);
             return;
         }
         let spawned = std::thread::Builder::new()
             .name("muelle-date".into())
             .spawn(move || {
+                struct Reset;
+                impl Drop for Reset {
+                    fn drop(&mut self) {
+                        SAMPLING.store(false, Ordering::Release);
+                    }
+                }
+                let _reset = Reset;
                 let (width, height) = (
                     (screen.right - screen.left).max(1) as f32,
                     (screen.bottom - screen.top).max(1) as f32,
@@ -415,6 +441,7 @@ impl Widget {
                 }
             });
         if let Err(error) = spawned {
+            SAMPLING.store(false, Ordering::Release);
             muelle_shell::log::line(&format!("color de la fecha del escritorio: {error}"));
         }
     }

@@ -20,14 +20,14 @@ use super::{
     App, CMD_ADD_FOLDER, CMD_ADD_SEPARATOR, CMD_CLOSE_WINDOW, CMD_EMPTY_BIN, CMD_END_TASK,
     CMD_FOLDER_SORT_ADDED, CMD_FOLDER_SORT_KIND, CMD_FOLDER_SORT_MODIFIED, CMD_FOLDER_SORT_NAME,
     CMD_FOLDER_VIEW_FAN, CMD_FOLDER_VIEW_GRID, CMD_FOLDER_VIEW_LIST, CMD_FORGET_RECENT,
-    CMD_HIDE_FIXED, CMD_ICON_COLOR, CMD_JUMP, CMD_OPEN, CMD_PINNED_FOLDER_REMOVE, CMD_QUIT_APP,
-    CMD_QUIT_DOCK, CMD_REMOVE_SEPARATOR, CMD_RESTART_DOCK, CMD_REVEAL,
+    CMD_HIDE_FIXED, CMD_ICON_COLOR, CMD_JUMP, CMD_JUMP_PIN, CMD_OPEN, CMD_PINNED_FOLDER_REMOVE,
+    CMD_QUIT_APP, CMD_QUIT_DOCK, CMD_REMOVE_SEPARATOR, CMD_RESTART_DOCK, CMD_REVEAL,
     CMD_RUN_AS_ADMIN, CMD_SETTINGS, CMD_START_APPS, CMD_START_COMPUTER_MANAGEMENT,
     CMD_START_DESKTOP, CMD_START_DEVICE_MANAGER, CMD_START_DISK_MANAGEMENT, CMD_START_EVENT_VIEWER,
     CMD_START_MOBILITY, CMD_START_NETWORK, CMD_START_RUN, CMD_START_SHELL, CMD_START_SHELL_ADMIN,
     CMD_START_SYSTEM, CMD_TASK_MANAGER, CMD_TOGGLE_HIDING, CMD_TOGGLE_PIN, CMD_UNGROUP, CMD_WINDOW,
-    CMD_WINDOWS_SETTINGS, MAIN_WINDOW, MENU_TITLE_CHARS, MENU_WINDOWS, MenuRequest, MenuTarget,
-    Outside, Role, Stage, active_app_menu,
+    CMD_WINDOWS_SETTINGS, JumpEntry, MAIN_WINDOW, MENU_TITLE_CHARS, MENU_WINDOWS, MenuRequest,
+    MenuTarget, Outside, Role, Stage, active_app_menu,
     events::menu_bar_refresh,
     icon_tiles,
     lifecycle::{main_window, request_quit},
@@ -603,11 +603,7 @@ impl App {
         id: &str,
         role: Role,
         windows: &[isize],
-    ) -> (
-        Vec<MenuItem>,
-        Option<PreparedEndTask>,
-        Vec<jumplist::Target>,
-    ) {
+    ) -> (Vec<MenuItem>, Option<PreparedEndTask>, Vec<JumpEntry>) {
         let is_file = !id.starts_with("shell:") && !id.starts_with("::");
         let t = text();
         let mut items = Vec::new();
@@ -634,6 +630,7 @@ impl App {
                     Vec::new()
                 };
                 for group in groups {
+                    let pinned = group.section == jumplist::Section::Pinned;
                     items.push(MenuItem::Header(match group.section {
                         jumplist::Section::Pinned => t.jump_pinned.to_owned(),
                         jumplist::Section::Frequent => t.jump_frequent.to_owned(),
@@ -648,14 +645,27 @@ impl App {
                                 target,
                                 icon,
                             } => {
-                                items.push(MenuItem::Action {
-                                    command: CMD_JUMP + jump.len() as u32,
-                                    label: shorten(&label, MENU_TITLE_CHARS).replace('&', "&&"),
-                                    checked: false,
-                                    enabled: true,
-                                    icon,
+                                let index = jump.len() as u32;
+                                let command = CMD_JUMP + index;
+                                let label = shorten(&label, MENU_TITLE_CHARS).replace('&', "&&");
+                                items.push(if target.file().is_some() {
+                                    MenuItem::Pinnable {
+                                        command,
+                                        label,
+                                        icon,
+                                        pin: CMD_JUMP_PIN + index,
+                                        pinned,
+                                    }
+                                } else {
+                                    MenuItem::Action {
+                                        command,
+                                        label,
+                                        checked: false,
+                                        enabled: true,
+                                        icon,
+                                    }
                                 });
-                                jump.push(target);
+                                jump.push(JumpEntry { target, pinned });
                             }
                             jumplist::Entry::Separator => items.push(MenuItem::Separator),
                         }
@@ -1008,9 +1018,16 @@ impl App {
             CMD_END_TASK => end_task.map(Outside::EndTask),
             CMD_EMPTY_BIN => Some(Outside::EmptyBin),
             command if role == Role::Start => start_command(command, has_windows_terminal()),
+            command if command >= CMD_JUMP_PIN => {
+                if let Some(entry) = jump.into_iter().nth((command - CMD_JUMP_PIN) as usize) {
+                    self.jump_lists
+                        .set_pinned(id, windows, entry.target, !entry.pinned);
+                }
+                None
+            }
             command if command >= CMD_JUMP => {
-                let target = jump.into_iter().nth((command - CMD_JUMP) as usize);
-                target.map(|target| {
+                let entry = jump.into_iter().nth((command - CMD_JUMP) as usize);
+                entry.map(|JumpEntry { target, .. }| {
                     self.start_bounce(id.clone(), None);
                     Outside::OpenJump {
                         target,
@@ -1169,7 +1186,7 @@ mod tests {
             .iter()
             .map(|item| match item {
                 MenuItem::Action { label, .. } => label.as_str(),
-                MenuItem::Header(label) => label.as_str(),
+                MenuItem::Header(label) | MenuItem::Pinnable { label, .. } => label.as_str(),
                 MenuItem::Separator => "---",
             })
             .collect()
